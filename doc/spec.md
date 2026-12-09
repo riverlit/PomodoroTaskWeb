@@ -1,6 +1,6 @@
-# PomodoroTaskWeb — 技術與功能規格書（v0.1 規劃版）
+# PomodoroTaskWeb — 技術與功能規格書（v0.2 實作版）
 
-本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v1.1.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，供後續各階段開發、測試與跨裝置同步設計使用。
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v1.1.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–3** 實際落地之系統架構、API 協議與資安設計。
 
 ---
 
@@ -20,34 +20,47 @@
 
 ---
 
-## 2. 系統架構與目錄規劃
+## 2. 系統架構與目錄規劃（實際架構：Cloudflare Workers + Static Assets + D1）
 
 ```text
 PomodoroTaskWeb/
+├── .gitignore                  # 排除 .dev.vars、.env、.wrangler/、*.db 與備份檔
+├── wrangler.toml               # Cloudflare Workers + Static Assets + D1 (DB) 設定
+├── schema.sql                  # Cloudflare D1（SQLite）多用戶資料表與索引定義
+├── start-dev.ps1               # 本機靜態伺服器快速啟動腳本（localhost:8080）
 ├── doc/
 │   ├── spec.md                 # 本技術與功能規格書
-│   └── dev-plan.md             # 分階段開發與測試計畫
-├── web/                        # PWA 靜態前端（部署至 Cloudflare Pages）
-│   ├── index.html              # 主頁面（改寫自 PomodoroTaskClock/ui/pomodoro.html）
-│   ├── manifest.webmanifest    # PWA Manifest（圖示、standalone 顯示模式、主題色）
-│   ├── sw.js                   # Service Worker（App Shell 離線快取策略）
-│   ├── icons/                  # PWA 192x192 / 512x512 / apple-touch-icon
-│   ├── css/
-│   │   └── app.css             # 核心樣式 + 手機 RWD 斷點（抽屜改 Bottom Sheet / 全螢幕）
-│   └── js/
-│       ├── app.js              # UI 互動與畫面渲染（改寫自 pomodoro.js，抽離 IPC 依賴）
-│       ├── storage-idb.js      # IndexedDB 資料層（CRUD、查詢、統計、Routine、匯出入）
-│       ├── timer-engine.js     # endAt 時間戳防漂移番茄鐘狀態機
-│       ├── sound.js            # Web Audio 柔和合成音 + 本機音檔（選用）
-│       ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、Android 輔助提醒
-│       └── sync-client.js      # Phase 3：Cloudflare Workers 增量雙向同步客戶端
-└── worker/                     # Phase 3：Cloudflare Workers + D1 同步後端
-    ├── wrangler.toml           # Cloudflare 部署與 D1 綁定設定
-    ├── schema.sql              # D1（SQLite）多用戶資料表與索引定義
-    └── src/
-        ├── index.js            # 路由、CORS、大小限制、錯誤處理
-        ├── auth.js             # 50 人獨立帳號／邀請制 Token 或 OAuth + JWT 驗證
-        └── sync.js             # 增量雙向同步 API（/api/sync/pull, /api/sync/push）
+│   ├── dev-plan.md             # 分階段開發與驗證進度
+│   └── deploy.md               # Cloudflare Workers + D1 部署與維運指南
+├── src/
+│   └── worker.js               # Cloudflare Worker 統一入口（/api/* 路由，其餘交由 ASSETS）
+├── functions/
+│   ├── _lib/
+│   │   ├── crypto.js           # PBKDF2-SHA256 (100k + Salt)、HS256 JWT、定時比對
+│   │   └── http.js             # JSON 讀寫上限、參數驗證與強制 JWT 驗簽（requireAuth）
+│   └── api/
+│       ├── auth/
+│       │   ├── register.js     # 註冊（支援 INVITE_CODE / ALLOWED_EMAILS / MAX_USERS）
+│       │   ├── login.js        # 登入（統一錯誤訊息防枚舉、簽發 HS256 JWT）
+│       │   ├── me.js           # 驗證目前 JWT 與身分
+│       │   ├── change-password.js      # 使用者自助變更密碼（驗舊密碼）
+│       │   └── admin-reset-password.js # 管理員協助重設朋友臨時密碼
+│       └── sync.js             # POST /api/sync 增量雙向 LWW 同步端點
+└── web/                        # PWA 靜態前端（由 Cloudflare Static Assets 直接託管，不消耗 Worker 次數）
+    ├── _headers                # 嚴格 CSP 與安全標頭（script-src 'self'，sw.js 不快取）
+    ├── index.html              # 主頁面（含 RWD、Bottom Sheet、雲端同步視窗）
+    ├── manifest.webmanifest    # PWA Manifest（圖示、standalone、主題色）
+    ├── sw.js                   # Service Worker（App Shell 離線快取，明確排除 /api/*）
+    ├── icons/                  # favicon.svg、icon-192.png、icon-512.png、apple-touch-icon.png
+    ├── css/
+    │   └── app.css             # 核心樣式 + <= 900px 手機 RWD 斷點
+    └── js/
+        ├── app.js              # UI 互動與畫面渲染（零 Tauri IPC）
+        ├── storage-idb.js      # IndexedDB 資料層、桌面相容匯出入、增量同步與安全快照
+        ├── timer-engine.js     # endAtMs 時間戳防漂移番茄鐘狀態機與離線結算
+        ├── sound.js            # Web Audio 柔和合成音 + 本機自訂音檔（IndexedDB）
+        ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、通知／震動、Android Deep Link
+        └── sync-client.js      # 增量雙向同步客戶端（相對路徑 /api/*、3 秒 debounce）
 ```
 
 ---
@@ -142,9 +155,8 @@ PomodoroTaskWeb/
 ```
 
 * **相容策略**：
-  * 匯入舊版無 `syncId` 的桌面 JSON 時，自動依內容簽章或新 UUID 補齊 `syncId`，並沿用「合併匯入（去重補入）」與「覆蓋還原（二次確認）」兩種模式。
-  * 匯出 JSON 給桌面版時，輸出標準欄位，確保桌面版 `v1.1.0` 可直接無痛匯入（多餘欄位如 `syncId` 會被桌面版 `serde` 安全忽略）。
-  * CSV 匯出維持 UTF-8 BOM，含 `專注總時長(分鐘)` 與 `補記耗時(分鐘)`。
+  * 匯入舊版無 `syncId` 的桌面 JSON 時，自動補齊 `syncId` 與 `categorySyncId`／`taskSyncId`，並沿用「合併匯入（去重補入）」與「覆蓋還原（二次確認）」兩種模式。
+  * Web 版匯出檔名區分為 `pomodoro-backup-web_YYYYMMDD.json` 與 `pomodoro-tasks-web_YYYYMMDD.csv`（UTF-8 BOM，含 `編號/單號`、`專注總時長(分鐘)`、`休息總時長(分鐘)`、`補記耗時(分鐘)`），並維持桌面版 `v1.1.0` 100% 相容格式。
 
 ---
 
@@ -214,10 +226,15 @@ PomodoroTaskWeb/
 * 服務對象：**50 人以內群組（模式 A：各自獨立帳號與資料空間，互不干擾）**。
 * 費用目標：**\$0**（Cloudflare Pages + Workers + D1 免費層，不綁信用卡）。
 
-### 5.2 D1 資料表與索引設計（`worker/schema.sql`）
-* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`, `is_active INTEGER`, `created_at TEXT`
-* `categories` / `tasks` / `sessions`：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`，主鍵 `(user_id, sync_id)`。
-* **強制建立複合索引**：`CREATE INDEX idx_tasks_user_updated ON tasks(user_id, updated_at);`（同用於 `categories` 與 `sessions`），確保每次增量拉取只讀異動列數，節省 D1 免費讀取額度。
+### 5.2 D1 資料表與索引設計（`schema.sql`）
+* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`（首位註冊者自動為 `'admin'`，其餘為 `'user'`）, `is_active INTEGER`, `created_at TEXT`
+* `categories` / `tasks` / `sessions`：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`、`server_updated_at TEXT NOT NULL`，主鍵 `(user_id, sync_id)`。
+* **強制建立複合索引**：`CREATE INDEX idx_tasks_user_server_updated ON tasks(user_id, server_updated_at);`（同用於 `categories` 與 `sessions`），確保增量拉取避免跨裝置時鐘誤差且只讀取異動列數，大幅節省 D1 免費額度。
+* **認證與帳號管理端點**：
+  * `POST /api/auth/register`：Fail-Closed（未設 `INVITE_CODE` 與 `ALLOWED_EMAILS` 時關閉註冊）、支援邀請碼／Email 白名單／`MAX_USERS`（預設 50）。
+  * `POST /api/auth/login`、`GET /api/auth/me`
+  * `POST /api/auth/change-password`：驗證 JWT 與舊密碼後更新密碼並換發新 JWT。
+  * `POST /api/auth/admin-reset-password`：嚴格即時驗證 D1 `role = 'admin'`，供管理員協助忘記密碼之成員設定臨時密碼。
 
 ### 5.3 同步協議（Incremental LWW）
 * `POST /api/sync`（單次請求合併 push + pull，減少請求次數）：
