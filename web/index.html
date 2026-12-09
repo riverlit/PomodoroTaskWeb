@@ -531,6 +531,43 @@
             <button type="button" class="btn primary" id="btnSyncNow" style="flex:1;">🔄 立即同步</button>
             <button type="button" class="btn" id="btnDownloadSafetySnapshot" title="下載同步前自動保留的本機 JSON 快照">💾 安全快照</button>
           </div>
+
+          <details class="shortcut-guide" id="syncChangePwDetails" style="margin-top:2px;">
+            <summary>🔑 變更密碼</summary>
+            <form id="syncChangePwForm" class="sync-form" style="margin-top:8px;">
+              <div class="field">
+                <label>目前密碼</label>
+                <input type="password" id="syncCurrentPw" required autocomplete="current-password" placeholder="請輸入目前密碼">
+              </div>
+              <div class="field">
+                <label>新密碼（至少 8 碼）</label>
+                <input type="password" id="syncNewPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請輸入新密碼">
+              </div>
+              <div class="field">
+                <label>確認新密碼</label>
+                <input type="password" id="syncConfirmPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請再次輸入新密碼">
+              </div>
+              <div class="sync-error-box hidden" id="syncChangePwError"></div>
+              <button type="submit" class="btn primary" id="btnSyncChangePwSubmit">確認變更密碼</button>
+            </form>
+          </details>
+
+          <details class="shortcut-guide hidden" id="syncAdminResetDetails" style="margin-top:2px;">
+            <summary>🛠 管理員重設朋友密碼</summary>
+            <form id="syncAdminResetForm" class="sync-form" style="margin-top:8px;">
+              <div class="field">
+                <label>朋友帳號 Email</label>
+                <input type="email" id="syncAdminTargetEmail" required autocomplete="off" placeholder="friend@example.com">
+              </div>
+              <div class="field">
+                <label>設定臨時密碼（至少 8 碼）</label>
+                <input type="text" id="syncAdminTempPw" required minlength="8" maxlength="128" autocomplete="off" placeholder="例如 TempPass2026">
+              </div>
+              <div class="sync-error-box hidden" id="syncAdminResetError"></div>
+              <button type="submit" class="btn primary" id="btnSyncAdminResetSubmit">重設該帳號密碼</button>
+            </form>
+          </details>
+
           <button type="button" class="btn danger" id="btnSyncLogout" style="width:100%;">登出（保留本機離線資料）</button>
         </div>
       </div>

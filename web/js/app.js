@@ -2179,6 +2179,10 @@ function wireEvents() {
     if (state.loggedIn && state.user) {
       document.getElementById('syncUserEmail').textContent = state.user.email || '';
       document.getElementById('syncUserRole').textContent = state.user.role === 'admin' ? '管理員' : '成員';
+      const adminBox = document.getElementById('syncAdminResetDetails');
+      if (adminBox) {
+        adminBox.classList.toggle('hidden', state.user.role !== 'admin');
+      }
       const lastEl = document.getElementById('syncLastTime');
       if (lastEl) {
         lastEl.textContent = state.lastSyncAt
@@ -2276,6 +2280,62 @@ function wireEvents() {
       await syncClient.logout();
       renderSyncUI(syncClient.getState());
       showToast('已登出雲端同步（本機資料完整保留）');
+    }
+  });
+
+  document.getElementById('syncChangePwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('syncChangePwError');
+    const submitBtn = document.getElementById('btnSyncChangePwSubmit');
+    errBox.classList.add('hidden');
+
+    const currentPassword = document.getElementById('syncCurrentPw').value;
+    const newPassword = document.getElementById('syncNewPw').value;
+    const confirmPassword = document.getElementById('syncConfirmPw').value;
+
+    if (newPassword !== confirmPassword) {
+      errBox.textContent = '兩次輸入的新密碼不一致';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    try {
+      await syncClient.changePassword({ currentPassword, newPassword });
+      document.getElementById('syncCurrentPw').value = '';
+      document.getElementById('syncNewPw').value = '';
+      document.getElementById('syncConfirmPw').value = '';
+      document.getElementById('syncChangePwDetails').open = false;
+      showToast('密碼已更新 ✓');
+    } catch (err) {
+      errBox.textContent = String(err.message || err);
+      errBox.classList.remove('hidden');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('syncAdminResetForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('syncAdminResetError');
+    const submitBtn = document.getElementById('btnSyncAdminResetSubmit');
+    errBox.classList.add('hidden');
+
+    const email = document.getElementById('syncAdminTargetEmail').value.trim();
+    const temporaryPassword = document.getElementById('syncAdminTempPw').value;
+
+    submitBtn.disabled = true;
+    try {
+      const res = await syncClient.adminResetPassword({ email, temporaryPassword });
+      document.getElementById('syncAdminTargetEmail').value = '';
+      document.getElementById('syncAdminTempPw').value = '';
+      document.getElementById('syncAdminResetDetails').open = false;
+      showToast(`已重設 ${res.email} 的臨時密碼 ✓`, { duration: 4000 });
+    } catch (err) {
+      errBox.textContent = String(err.message || err);
+      errBox.classList.remove('hidden');
+    } finally {
+      submitBtn.disabled = false;
     }
   });
 

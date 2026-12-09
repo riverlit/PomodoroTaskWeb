@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ptw-app-shell-v3';
+const CACHE_NAME = 'ptw-app-shell-v5';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

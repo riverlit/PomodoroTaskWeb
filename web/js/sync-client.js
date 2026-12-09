@@ -158,6 +158,27 @@ export class SyncClient {
     this._emitStatus();
   }
 
+  async changePassword({ currentPassword, newPassword }) {
+    const data = await this._apiRequest('/api/auth/change-password', {
+      method: 'POST',
+      auth: true,
+      body: { currentPassword, newPassword }
+    });
+    if (data && data.token) {
+      this.meta = { ...this.meta, token: data.token };
+      await db.saveSyncMeta(this.meta);
+    }
+    return true;
+  }
+
+  async adminResetPassword({ email, temporaryPassword }) {
+    return this._apiRequest('/api/auth/admin-reset-password', {
+      method: 'POST',
+      auth: true,
+      body: { email, temporaryPassword }
+    });
+  }
+
   schedulePush() {
     if (!this.isLoggedIn()) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);

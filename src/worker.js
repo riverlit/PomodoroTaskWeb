@@ -7,6 +7,8 @@
 import { onRequestPost as handleRegister } from '../functions/api/auth/register.js';
 import { onRequestPost as handleLogin } from '../functions/api/auth/login.js';
 import { onRequestGet as handleMe } from '../functions/api/auth/me.js';
+import { onRequestPost as handleChangePassword } from '../functions/api/auth/change-password.js';
+import { onRequestPost as handleAdminResetPassword } from '../functions/api/auth/admin-reset-password.js';
 import { onRequestPost as handleSync } from '../functions/api/sync.js';
 import { errorResponse } from '../functions/_lib/http.js';
 
@@ -25,6 +27,12 @@ export default {
       }
       if (pathname === '/api/auth/me' && method === 'GET') {
         return await handleMe({ request, env, ctx });
+      }
+      if (pathname === '/api/auth/change-password' && method === 'POST') {
+        return await handleChangePassword({ request, env, ctx });
+      }
+      if (pathname === '/api/auth/admin-reset-password' && method === 'POST') {
+        return await handleAdminResetPassword({ request, env, ctx });
       }
       if (pathname === '/api/sync' && method === 'POST') {
         return await handleSync({ request, env, ctx });
