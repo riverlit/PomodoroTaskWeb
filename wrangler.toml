@@ -12,5 +12,7 @@ directory = "./web"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
-# In Cloudflare Dashboard -> Workers & Pages -> pomodorotaskweb -> Settings -> Bindings,
-# bind your D1 database with Variable name: DB
+[[d1_databases]]
+binding = "DB"
+database_name = "pomodoro-task-web-db"
+database_id = "62802e07-4878-474c-8cce-bcb142bbcee7"
