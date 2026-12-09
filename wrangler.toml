@@ -1,15 +1,16 @@
-# Cloudflare Pages + D1 configuration (for local dev with Wrangler or dashboard reference)
+# Cloudflare Workers + Static Assets + D1 configuration
 # NOTE: Do NOT put secrets (JWT_SECRET, INVITE_CODE, ALLOWED_EMAILS) in this file!
 # Put local dev secrets in `.dev.vars` (gitignored) and production secrets in
-# Cloudflare Dashboard -> Pages -> Settings -> Environment variables.
+# Cloudflare Dashboard -> Workers & Pages -> pomodorotaskweb -> Settings -> Variables and Secrets.
 
 name = "pomodorotaskweb"
+main = "src/worker.js"
 compatibility_date = "2025-01-01"
-pages_build_output_dir = "web"
 
-# In Cloudflare Pages Dashboard -> Settings -> Functions -> D1 database bindings,
+[assets]
+directory = "./web"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# In Cloudflare Dashboard -> Workers & Pages -> pomodorotaskweb -> Settings -> Bindings,
 # bind your D1 database with Variable name: DB
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "pomodoro-task-web-db"
-# database_id = "<YOUR_D1_DATABASE_ID>"
