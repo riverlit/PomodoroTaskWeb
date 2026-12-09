@@ -1,0 +1,2346 @@
+/**
+ * PomodoroTaskWeb — Main Application Controller
+ * Pure static ES Module PWA (zero framework, zero Tauri IPC).
+ */
+
+import * as db from './storage-idb.js';
+import { TimerEngine } from './timer-engine.js';
+import { SyncClient } from './sync-client.js';
+import { playSoundSlot, stopSound, unlockAudio } from './sound.js';
+import { requestNotificationPermission } from './mobile-bridge.js';
+
+// ---------- App UI State ----------
+let timer = null;
+let syncClient = null;
+let syncAuthMode = 'login'; // 'login' | 'register'
+let pomoSnap = null;
+let pomoSettings = { ...db.DEFAULT_SETTINGS };
+let categories = [];
+let queryResult = null;
+
+let currentRange = 'daily'; // daily | weekly | monthly | yearly | all
+let anchorDate = db.logicalTodayStr(0);
+let selectedCategoryFilter = null; // null = all, -1 = uncategorized, >0 = category id
+let statusFilter = 'all';
+let searchKeyword = '';
+let selectedTaskId = null;
+let drawerMode = 'edit'; // 'edit' | 'copy'
+let newTaskCatId = null;
+let detailCatId = null;
+let newTaskSchedule = { type: 'day', date: anchorDate };
+let detailSchedule = { type: 'none', date: null };
+let activePopoverCallback = null;
+let popoverState = {
+  mode: 'day',
+  viewYear: new Date().getFullYear(),
+  viewMonth: new Date().getMonth(),
+  selectedType: 'day',
+  selectedDate: anchorDate
+};
+let overdueExpanded = true;
+let toastTimer = null;
+let pendingSoundSlot = null;
+let pendingImportMode = 'merge';
+
+const CALENDAR_SVG = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect><line x1="3" y1="8.5" x2="17" y2="8.5"></line><line x1="7" y1="2.5" x2="7" y2="5.5"></line><line x1="13" y1="2.5" x2="13" y2="5.5"></line><circle cx="7" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="10" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="13" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="7" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="10" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle></svg>`;
+
+// ---------- Date & Format Helpers ----------
+function todayStr() {
+  return db.logicalTodayStr(pomoSettings ? pomoSettings.dayStartHour : 0);
+}
+
+function parseYmdSafe(s) {
+  return db.parseYmd(s) || db.parseYmd(todayStr()) || new Date();
+}
+
+function weekdayZh(ymd) {
+  const names = ['日', '一', '二', '三', '四', '五', '六'];
+  return names[parseYmdSafe(ymd).getDay()];
+}
+
+function mondayOfYmd(ymd) {
+  const d = parseYmdSafe(ymd);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return db.formatYmd(d);
+}
+
+function formatWeekRangeShort(mondayYmd) {
+  const mon = parseYmdSafe(mondayYmd);
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  const m1 = String(mon.getMonth() + 1).padStart(2, '0');
+  const d1 = String(mon.getDate()).padStart(2, '0');
+  const m2 = String(sun.getMonth() + 1).padStart(2, '0');
+  const d2 = String(sun.getDate()).padStart(2, '0');
+  return `${m1}/${d1}～${m2}/${d2}`;
+}
+
+function formatScheduleLabel(type, date) {
+  if (!date || type === 'none') return '未排期';
+  if (type === 'week') return `${formatWeekRangeShort(date)} (週)`;
+  if (type === 'month') {
+    const [y, m] = date.split('-');
+    return `${y}年${Number(m)}月`;
+  }
+  if (type === 'year') return `${date.slice(0, 4)}年`;
+  return date;
+}
+
+function formatRepeatLabel(rule, interval) {
+  switch (rule) {
+    case 'daily': return '每天';
+    case 'weekdays': return '週一～五';
+    case 'weekly': return '每週';
+    case 'monthly': return '每月';
+    case 'yearly': return '每年';
+    case 'custom_days': return `每 ${Math.max(1, Number(interval) || 1)} 天`;
+    default: return '';
+  }
+}
+
+function formatCountdown(secs) {
+  const s = Math.max(0, Math.floor(secs || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function formatDurationZh(mins) {
+  const m = Math.max(0, Math.round(Number(mins) || 0));
+  if (m < 60) return `${m}分`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r > 0 ? `${h}小時${r}分` : `${h}小時`;
+}
+
+function formatDurationShortZh(mins) {
+  const m = Math.max(0, Math.round(Number(mins) || 0));
+  if (m < 60) return `${m}分`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r > 0 ? `${h}時${r}分` : `${h}時`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function downloadBlob(content, fileName, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showToast(msg, options) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  const opts = options || {};
+  const actions = Array.isArray(opts.actions) ? opts.actions : [];
+  const duration = typeof opts.duration === 'number'
+    ? opts.duration
+    : (actions.length > 0 ? 8000 : 2600);
+
+  el.innerHTML = '';
+  const msgSpan = document.createElement('span');
+  msgSpan.textContent = msg;
+  el.appendChild(msgSpan);
+
+  if (actions.length > 0) {
+    const wrap = document.createElement('span');
+    wrap.className = 'toast-actions';
+    for (const act of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action-btn';
+      btn.textContent = act.label;
+      btn.addEventListener('click', async () => {
+        if (toastTimer) clearTimeout(toastTimer);
+        el.classList.add('hidden');
+        if (typeof act.onClick === 'function') {
+          await act.onClick();
+        }
+      });
+      wrap.appendChild(btn);
+    }
+    el.appendChild(wrap);
+  }
+
+  el.classList.remove('hidden');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
+}
+
+// ---------- Schedule Popover ----------
+function renderScheduleButton(btnEl, sched) {
+  if (!btnEl) return;
+  const label = formatScheduleLabel(sched.type, sched.date);
+  btnEl.innerHTML = `${CALENDAR_SVG}<span>${escapeHtml(label)}</span>`;
+}
+
+function closeSchedulePopover() {
+  const pop = document.getElementById('schedulePopover');
+  const backdrop = document.getElementById('popoverBackdrop');
+  if (pop) pop.classList.add('hidden');
+  if (backdrop) backdrop.classList.add('hidden');
+  activePopoverCallback = null;
+}
+
+function openSchedulePopover(anchorBtn, currentSched, onApply) {
+  closeAllCustomDropdowns();
+  const pop = document.getElementById('schedulePopover');
+  const backdrop = document.getElementById('popoverBackdrop');
+  if (!pop) return;
+
+  activePopoverCallback = onApply;
+  const baseDate = currentSched.date
+    ? (currentSched.type === 'year'
+      ? `${currentSched.date.slice(0, 4)}-01-01`
+      : currentSched.type === 'month'
+        ? `${currentSched.date.slice(0, 7)}-01`
+        : currentSched.date)
+    : anchorDate;
+  const d = parseYmdSafe(baseDate);
+
+  popoverState = {
+    mode: currentSched.type === 'none' ? 'day' : currentSched.type,
+    viewYear: d.getFullYear(),
+    viewMonth: d.getMonth(),
+    selectedType: currentSched.type,
+    selectedDate: currentSched.date
+  };
+
+  renderSchedulePopover();
+  pop.classList.remove('hidden');
+
+  if (window.innerWidth <= 900) {
+    if (backdrop) backdrop.classList.remove('hidden');
+    pop.style.left = '';
+    pop.style.top = '';
+  } else {
+    if (backdrop) backdrop.classList.add('hidden');
+    const rect = anchorBtn.getBoundingClientRect();
+    const popW = pop.offsetWidth || 280;
+    const popH = pop.offsetHeight || 300;
+    let left = rect.left;
+    let top = rect.bottom + 5;
+    if (left + popW > window.innerWidth - 10) {
+      left = Math.max(10, window.innerWidth - popW - 10);
+    }
+    if (top + popH > window.innerHeight - 10) {
+      top = Math.max(10, rect.top - popH - 5);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+}
+
+function renderSchedulePopover() {
+  const pop = document.getElementById('schedulePopover');
+  if (!pop) return;
+
+  const { mode, viewYear, viewMonth, selectedType, selectedDate } = popoverState;
+  const today = todayStr();
+  const thisMonday = mondayOfYmd(today);
+
+  let html = `
+    <div class="sp-modes">
+      <button type="button" class="sp-mode-btn ${mode === 'day' ? 'active' : ''}" data-sp-mode="day">日</button>
+      <button type="button" class="sp-mode-btn ${mode === 'week' ? 'active' : ''}" data-sp-mode="week">週</button>
+      <button type="button" class="sp-mode-btn ${mode === 'month' ? 'active' : ''}" data-sp-mode="month">月</button>
+      <button type="button" class="sp-mode-btn ${mode === 'year' ? 'active' : ''}" data-sp-mode="year">年</button>
+      <button type="button" class="sp-mode-btn ${selectedType === 'none' ? 'active' : ''}" data-sp-mode="none">未排期</button>
+    </div>
+  `;
+
+  if (mode === 'day' || mode === 'week') {
+    html += `
+      <div class="sp-nav">
+        <button type="button" class="btn sm" id="spPrev">◀</button>
+        <span class="sp-nav-title">${viewYear} 年 ${viewMonth + 1} 月</span>
+        <button type="button" class="btn sm" id="spNext">▶</button>
+      </div>
+      <div class="sp-weekdays">
+        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+      </div>
+      <div class="sp-days-grid ${mode === 'week' ? 'week-mode' : 'day-mode'}">
+    `;
+
+    const firstOfMonth = new Date(viewYear, viewMonth, 1);
+    const firstDayOffset = (firstOfMonth.getDay() + 6) % 7;
+    const gridStart = new Date(viewYear, viewMonth, 1 - firstDayOffset);
+
+    for (let w = 0; w < 6; w++) {
+      const weekMon = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + w * 7);
+      const weekMonYmd = db.formatYmd(weekMon);
+      const isSelectedWeek = mode === 'week' && selectedType === 'week' && selectedDate === weekMonYmd;
+
+      html += `<div class="cal-week-row ${isSelectedWeek ? 'selected-week' : ''}" data-monday="${weekMonYmd}">`;
+      for (let i = 0; i < 7; i++) {
+        const cellDate = new Date(weekMon.getFullYear(), weekMon.getMonth(), weekMon.getDate() + i);
+        const cellYmd = db.formatYmd(cellDate);
+        const isOther = cellDate.getMonth() !== viewMonth;
+        const isToday = cellYmd === today;
+        const isSelDay = mode === 'day' && selectedType === 'day' && selectedDate === cellYmd;
+        html += `
+          <div class="cal-day ${isOther ? 'other-month' : ''} ${isToday ? 'today' : ''} ${isSelDay ? 'selected-day' : ''}"
+               data-day="${cellYmd}">
+            ${cellDate.getDate()}
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+    html += `
+      <div class="sp-footer">
+        <button type="button" class="btn sm" id="spQuickNow">${mode === 'week' ? '選擇本週' : '選擇今天'}</button>
+        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+      </div>
+    `;
+  } else if (mode === 'month') {
+    html += `
+      <div class="sp-nav">
+        <button type="button" class="btn sm" id="spPrev">◀</button>
+        <span class="sp-nav-title">${viewYear} 年</span>
+        <button type="button" class="btn sm" id="spNext">▶</button>
+      </div>
+      <div class="sp-grid-4">
+    `;
+    for (let m = 1; m <= 12; m++) {
+      const ym = `${viewYear}-${String(m).padStart(2, '0')}`;
+      const isSel = selectedType === 'month' && selectedDate === ym;
+      html += `<button type="button" class="sp-cell-btn ${isSel ? 'selected' : ''}" data-month="${ym}">${m} 月</button>`;
+    }
+    html += `
+      </div>
+      <div class="sp-footer">
+        <button type="button" class="btn sm" id="spQuickNow">選擇本月</button>
+        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+      </div>
+    `;
+  } else if (mode === 'year') {
+    const startY = Math.floor(viewYear / 12) * 12;
+    html += `
+      <div class="sp-nav">
+        <button type="button" class="btn sm" id="spPrev">◀</button>
+        <span class="sp-nav-title">${startY} ～ ${startY + 11}</span>
+        <button type="button" class="btn sm" id="spNext">▶</button>
+      </div>
+      <div class="sp-grid-4">
+    `;
+    for (let y = startY; y < startY + 12; y++) {
+      const ys = String(y);
+      const isSel = selectedType === 'year' && selectedDate === ys;
+      html += `<button type="button" class="sp-cell-btn ${isSel ? 'selected' : ''}" data-year="${ys}">${y}</button>`;
+    }
+    html += `
+      </div>
+      <div class="sp-footer">
+        <button type="button" class="btn sm" id="spQuickNow">選擇今年</button>
+        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+      </div>
+    `;
+  }
+
+  pop.innerHTML = html;
+
+  pop.querySelectorAll('.sp-mode-btn[data-sp-mode]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = btn.dataset.spMode;
+      if (m === 'none') {
+        if (activePopoverCallback) activePopoverCallback({ type: 'none', date: null });
+        closeSchedulePopover();
+        return;
+      }
+      popoverState.mode = m;
+      renderSchedulePopover();
+    });
+  });
+
+  const prevBtn = document.getElementById('spPrev');
+  const nextBtn = document.getElementById('spNext');
+  if (prevBtn) {
+    prevBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (mode === 'day' || mode === 'week') {
+        popoverState.viewMonth -= 1;
+        if (popoverState.viewMonth < 0) {
+          popoverState.viewMonth = 11;
+          popoverState.viewYear -= 1;
+        }
+      } else if (mode === 'month') {
+        popoverState.viewYear -= 1;
+      } else if (mode === 'year') {
+        popoverState.viewYear -= 12;
+      }
+      renderSchedulePopover();
+    });
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (mode === 'day' || mode === 'week') {
+        popoverState.viewMonth += 1;
+        if (popoverState.viewMonth > 11) {
+          popoverState.viewMonth = 0;
+          popoverState.viewYear += 1;
+        }
+      } else if (mode === 'month') {
+        popoverState.viewYear += 1;
+      } else if (mode === 'year') {
+        popoverState.viewYear += 12;
+      }
+      renderSchedulePopover();
+    });
+  }
+
+  if (mode === 'day') {
+    pop.querySelectorAll('.cal-day[data-day]').forEach((cell) => {
+      cell.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activePopoverCallback) activePopoverCallback({ type: 'day', date: cell.dataset.day });
+        closeSchedulePopover();
+      });
+    });
+  } else if (mode === 'week') {
+    pop.querySelectorAll('.cal-week-row[data-monday]').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activePopoverCallback) activePopoverCallback({ type: 'week', date: row.dataset.monday });
+        closeSchedulePopover();
+      });
+    });
+  } else if (mode === 'month') {
+    pop.querySelectorAll('.sp-cell-btn[data-month]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activePopoverCallback) activePopoverCallback({ type: 'month', date: btn.dataset.month });
+        closeSchedulePopover();
+      });
+    });
+  } else if (mode === 'year') {
+    pop.querySelectorAll('.sp-cell-btn[data-year]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activePopoverCallback) activePopoverCallback({ type: 'year', date: btn.dataset.year });
+        closeSchedulePopover();
+      });
+    });
+  }
+
+  const quickNow = document.getElementById('spQuickNow');
+  if (quickNow) {
+    quickNow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nowD = new Date();
+      if (mode === 'day') {
+        if (activePopoverCallback) activePopoverCallback({ type: 'day', date: today });
+      } else if (mode === 'week') {
+        if (activePopoverCallback) activePopoverCallback({ type: 'week', date: thisMonday });
+      } else if (mode === 'month') {
+        const ym = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}`;
+        if (activePopoverCallback) activePopoverCallback({ type: 'month', date: ym });
+      } else if (mode === 'year') {
+        if (activePopoverCallback) activePopoverCallback({ type: 'year', date: String(nowD.getFullYear()) });
+      }
+      closeSchedulePopover();
+    });
+  }
+
+  const setNone = document.getElementById('spSetNone');
+  if (setNone) {
+    setNone.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (activePopoverCallback) activePopoverCallback({ type: 'none', date: null });
+      closeSchedulePopover();
+    });
+  }
+}
+
+// ---------- Focus Quality 3-State Toggle ----------
+function renderQualityToggleHtml(sessionId, currentQuality, mini) {
+  const q = currentQuality || '';
+  const opts = [
+    { key: 'distracted', label: '分心' },
+    { key: 'normal', label: '普通' },
+    { key: 'flow', label: '心流' }
+  ];
+  const buttons = opts.map((o) => `
+    <button type="button"
+            class="q-seg ${q === o.key ? 'active' : ''}"
+            data-quality="${o.key}"
+            title="${q === o.key ? '再次點擊可清除紀錄' : `標記為「${o.label}」（可拖曳滑選）`}">${o.label}</button>
+  `).join('');
+  return `<div class="quality-toggle ${mini ? 'mini' : ''}" data-session-id="${sessionId}" data-current-quality="${escapeHtml(q)}">${buttons}</div>`;
+}
+
+function wireQualityToggles(rootEl, onUpdated) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll('.quality-toggle[data-session-id]').forEach((wrap) => {
+    const sessionId = Number(wrap.dataset.sessionId);
+    if (!sessionId) return;
+
+    const applyQuality = async (nextQuality) => {
+      try {
+        const updated = await db.updateSessionFocusQuality(sessionId, nextQuality);
+        timer.syncLastWorkSessionQuality(sessionId, updated.focusQuality);
+        const val = updated.focusQuality || '';
+        wrap.dataset.currentQuality = val;
+        wrap.querySelectorAll('.q-seg').forEach((seg) => {
+          const isAct = seg.dataset.quality === val;
+          seg.classList.toggle('active', isAct);
+          seg.title = isAct ? '再次點擊可清除紀錄' : `標記為「${seg.textContent}」（可拖曳滑選）`;
+        });
+        if (onUpdated) onUpdated(updated);
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    };
+
+    const segFromPoint = (clientX) => {
+      const segs = [...wrap.querySelectorAll('.q-seg')];
+      for (const seg of segs) {
+        const rect = seg.getBoundingClientRect();
+        if (clientX >= rect.left && clientX <= rect.right) return seg;
+      }
+      return null;
+    };
+
+    wrap.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startSeg = e.target.closest('.q-seg') || segFromPoint(e.clientX);
+      if (!startSeg) return;
+      const startQuality = startSeg.dataset.quality;
+      const origQuality = wrap.dataset.currentQuality || '';
+      let hoveredQuality = startQuality;
+      let dragged = false;
+
+      const highlightPreview = (q) => {
+        wrap.querySelectorAll('.q-seg').forEach((seg) => {
+          seg.classList.toggle('active', seg.dataset.quality === q);
+        });
+      };
+
+      const onMove = (me) => {
+        const overSeg = segFromPoint(me.clientX);
+        if (overSeg && overSeg.dataset.quality !== hoveredQuality) {
+          hoveredQuality = overSeg.dataset.quality;
+          dragged = true;
+          highlightPreview(hoveredQuality);
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+
+        const finalQuality = (!dragged && origQuality === startQuality) ? null : hoveredQuality;
+        applyQuality(finalQuality);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  });
+}
+
+// ---------- Pomodoro Header Rendering ----------
+function renderPomodoro() {
+  if (!pomoSnap) return;
+
+  const timerEl = document.getElementById('timerDisplay');
+  const toggleBtn = document.getElementById('btnPomoToggle');
+  const fillEl = document.getElementById('pomoProgressFill');
+  const activeLabel = document.getElementById('activeTaskLabel');
+  const cycleInfo = document.getElementById('cycleInfo');
+
+  timerEl.textContent = formatCountdown(pomoSnap.remainingSeconds);
+
+  const isBreak = pomoSnap.phase === 'shortBreak' || pomoSnap.phase === 'longBreak';
+  timerEl.className = 'timer-display ' + (
+    pomoSnap.status === 'paused' ? 'paused' : (isBreak ? 'break' : 'work')
+  );
+
+  document.querySelectorAll('#phaseTabs .phase-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.phase === pomoSnap.phase);
+  });
+
+  if (pomoSnap.status === 'running') {
+    toggleBtn.textContent = '⏸ 暫停';
+  } else if (pomoSnap.status === 'paused') {
+    toggleBtn.textContent = '▶ 繼續';
+  } else {
+    toggleBtn.textContent = '▶ 開始';
+  }
+  toggleBtn.className = 'btn ' + (isBreak ? 'break-btn' : 'work-btn');
+
+  const settleBtn = document.getElementById('btnPomoSettle');
+  if (settleBtn) {
+    const elapsed = Math.max(0, (pomoSnap.totalSeconds || 0) - (pomoSnap.remainingSeconds || 0));
+    const canSettle = pomoSnap.phase === 'work' && pomoSnap.status !== 'idle' && elapsed >= 60;
+    settleBtn.classList.toggle('hidden', !canSettle);
+  }
+
+  const total = Math.max(1, pomoSnap.totalSeconds || 1);
+  const doneRatio = Math.max(0, Math.min(1, 1 - (pomoSnap.remainingSeconds / total)));
+  fillEl.style.width = `${(doneRatio * 100).toFixed(1)}%`;
+  fillEl.style.backgroundColor = pomoSnap.status === 'paused'
+    ? '#c79332'
+    : (isBreak ? '#2f9e73' : '#e05a47');
+
+  if (pomoSnap.activeTaskId && pomoSnap.activeTaskTitle) {
+    const hasEst = pomoSnap.activeTaskEstimatedPomodoros !== null && pomoSnap.activeTaskEstimatedPomodoros !== undefined;
+    const estPart = hasEst ? `/${pomoSnap.activeTaskEstimatedPomodoros}` : '';
+    activeLabel.innerHTML = `
+      <span class="active-task-badge">
+        <span title="${escapeHtml(pomoSnap.activeTaskTitle)}">${escapeHtml(pomoSnap.activeTaskTitle)}</span>
+        <small>🍅 ${pomoSnap.activeTaskCompletedPomodoros}${estPart}</small>
+        <button type="button" class="unbind-btn" id="btnUnbindTask" title="解除綁定（切換回自由專注）">✕</button>
+      </span>
+    `;
+    const unbindBtn = document.getElementById('btnUnbindTask');
+    if (unbindBtn) {
+      unbindBtn.addEventListener('click', async () => {
+        await timer.selectTask(null, false);
+        renderTaskList();
+      });
+    }
+  } else {
+    activeLabel.textContent = '自由專注（未綁定任務）';
+  }
+
+  const interval = pomoSettings ? pomoSettings.longBreakInterval : 4;
+  if (pomoSettings && pomoSettings.longBreakEnabled) {
+    cycleInfo.textContent = `本輪進度：${pomoSnap.completedCyclesInRound} / ${interval} 顆番茄`;
+  } else {
+    cycleInfo.textContent = `已完成輪次：${pomoSnap.completedCyclesInRound} 顆番茄`;
+  }
+
+  const breakQualityRow = document.getElementById('breakQualityRow');
+  if (breakQualityRow) {
+    if (isBreak && pomoSnap.lastWorkSessionId) {
+      const taskLabel = pomoSnap.lastWorkSessionTitle
+        ? `剛才專注「${pomoSnap.lastWorkSessionTitle}」品質：`
+        : '剛才這輪專注品質：';
+      const curSid = Number(breakQualityRow.dataset.renderedSid || 0);
+      const curQ = breakQualityRow.dataset.renderedQ || '';
+      const nextQ = pomoSnap.lastWorkSessionQuality || '';
+      if (breakQualityRow.classList.contains('hidden') || curSid !== pomoSnap.lastWorkSessionId || curQ !== nextQ) {
+        breakQualityRow.dataset.renderedSid = String(pomoSnap.lastWorkSessionId);
+        breakQualityRow.dataset.renderedQ = nextQ;
+        breakQualityRow.innerHTML = `
+          <span class="break-quality-label" title="${escapeHtml(taskLabel)}">✨ ${escapeHtml(taskLabel)}</span>
+          ${renderQualityToggleHtml(pomoSnap.lastWorkSessionId, nextQ, false)}
+        `;
+        breakQualityRow.classList.remove('hidden');
+        wireQualityToggles(breakQualityRow, (updated) => {
+          breakQualityRow.dataset.renderedQ = updated.focusQuality || '';
+        });
+      }
+    } else {
+      breakQualityRow.classList.add('hidden');
+      breakQualityRow.dataset.renderedSid = '';
+      breakQualityRow.dataset.renderedQ = '';
+    }
+  }
+}
+
+// ---------- Categories Rendering ----------
+function getCategoryById(id) {
+  return categories.find((c) => c.id === id) || null;
+}
+
+function closeAllCustomDropdowns() {
+  document.querySelectorAll('.custom-select-menu').forEach((m) => m.classList.add('hidden'));
+}
+
+function renderCustomCategoryDropdown(containerEl, selectedId, includeManage, onSelect) {
+  if (!containerEl) return;
+  const selectedCat = selectedId ? getCategoryById(selectedId) : null;
+  const triggerDot = selectedCat
+    ? `<span class="color-dot" style="background:${escapeHtml(selectedCat.color)}"></span>`
+    : '';
+  const triggerLabel = selectedCat ? escapeHtml(selectedCat.name) : '無分類';
+
+  let optionsHtml = `
+    <div class="custom-select-option ${selectedId === null ? 'selected' : ''}" data-val="">
+      <span>無分類</span>
+    </div>
+  `;
+  for (const c of categories) {
+    optionsHtml += `
+      <div class="custom-select-option ${selectedId === c.id ? 'selected' : ''}" data-val="${c.id}">
+        <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+        <span>${escapeHtml(c.name)}</span>
+      </div>
+    `;
+  }
+  if (includeManage) {
+    optionsHtml += `
+      <div class="custom-select-option manage-opt" data-val="__manage__">
+        <span>+ 管理分類…</span>
+      </div>
+    `;
+  }
+
+  containerEl.innerHTML = `
+    <button type="button" class="custom-select-trigger">
+      ${triggerDot}
+      <span class="cs-label">${triggerLabel}</span>
+    </button>
+    <div class="custom-select-menu hidden">${optionsHtml}</div>
+  `;
+
+  const trigger = containerEl.querySelector('.custom-select-trigger');
+  const menu = containerEl.querySelector('.custom-select-menu');
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasHidden = menu.classList.contains('hidden');
+    closeAllCustomDropdowns();
+    if (wasHidden) menu.classList.remove('hidden');
+  });
+
+  menu.querySelectorAll('.custom-select-option').forEach((opt) => {
+    opt.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.classList.add('hidden');
+      const raw = opt.dataset.val;
+      if (raw === '__manage__') onSelect('__manage__');
+      else if (raw === '') onSelect(null);
+      else onSelect(Number(raw));
+    });
+  });
+}
+
+function renderCategoryUI() {
+  const chipsEl = document.getElementById('categoryChips');
+  let html = `
+    <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
+    <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
+  `;
+  for (const c of categories) {
+    if (c.isHidden) continue;
+    const isAct = selectedCategoryFilter === c.id;
+    html += `
+      <button type="button" class="chip ${isAct ? 'active' : ''}" data-cat="${c.id}">
+        <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+        ${escapeHtml(c.name)}
+      </button>
+    `;
+  }
+  html += `<button type="button" class="chip manage-chip" id="btnManageCatsChip">+ 管理分類</button>`;
+  chipsEl.innerHTML = html;
+
+  chipsEl.querySelectorAll('.chip[data-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.dataset.cat;
+      if (val === 'all') selectedCategoryFilter = null;
+      else if (val === 'none') selectedCategoryFilter = -1;
+      else selectedCategoryFilter = Number(val);
+      renderCategoryUI();
+      refreshTasks();
+    });
+  });
+
+  const manageBtn = document.getElementById('btnManageCatsChip');
+  if (manageBtn) manageBtn.addEventListener('click', openCategoryModal);
+
+  if (newTaskCatId !== null && !getCategoryById(newTaskCatId)) newTaskCatId = null;
+  if (detailCatId !== null && !getCategoryById(detailCatId)) detailCatId = null;
+
+  renderCustomCategoryDropdown(
+    document.getElementById('newTaskCatDropdown'),
+    newTaskCatId,
+    true,
+    (val) => {
+      if (val === '__manage__') openCategoryModal();
+      else {
+        newTaskCatId = val;
+        renderCategoryUI();
+      }
+    }
+  );
+  renderCustomCategoryDropdown(
+    document.getElementById('detailCatDropdown'),
+    detailCatId,
+    false,
+    (val) => {
+      detailCatId = val;
+      renderCategoryUI();
+    }
+  );
+}
+
+// ---------- Task List Rendering ----------
+function shiftAnchor(delta) {
+  const d = parseYmdSafe(anchorDate);
+  if (currentRange === 'daily') d.setDate(d.getDate() + delta);
+  else if (currentRange === 'weekly') d.setDate(d.getDate() + delta * 7);
+  else if (currentRange === 'monthly') d.setMonth(d.getMonth() + delta);
+  else if (currentRange === 'yearly') d.setFullYear(d.getFullYear() + delta);
+  anchorDate = db.formatYmd(d);
+  syncQuickAddDateDefault();
+  refreshTasks();
+}
+
+function renderDateNav() {
+  const navEl = document.getElementById('dateNav');
+  const labelEl = document.getElementById('dateRangeLabel');
+  const jumpEl = document.getElementById('dateJumpPicker');
+
+  if (currentRange === 'all') {
+    navEl.classList.add('hidden');
+    return;
+  }
+  navEl.classList.remove('hidden');
+  jumpEl.value = anchorDate;
+
+  const d = parseYmdSafe(anchorDate);
+  if (currentRange === 'daily') {
+    const isToday = anchorDate === todayStr();
+    labelEl.textContent = `${anchorDate} (${weekdayZh(anchorDate)})${isToday ? ' 今天' : ''}`;
+  } else if (currentRange === 'weekly' && queryResult) {
+    labelEl.textContent = `${queryResult.rangeStart} ～ ${queryResult.rangeEnd}`;
+  } else if (currentRange === 'monthly') {
+    labelEl.textContent = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+  } else if (currentRange === 'yearly') {
+    labelEl.textContent = `${d.getFullYear()} 年`;
+  }
+}
+
+function renderTaskRowHtml(t, showDate) {
+  const cat = t.categoryId ? getCategoryById(t.categoryId) : null;
+  const isSelected = selectedTaskId === t.id;
+  const isActivePomo = pomoSnap && pomoSnap.activeTaskId === t.id;
+  const hasEst = t.estimatedPomodoros !== null && t.estimatedPomodoros !== undefined;
+  const isZeroEst = t.estimatedPomodoros === 0;
+  const estText = (hasEst && !isZeroEst) ? `/${t.estimatedPomodoros}` : '';
+  const pomoText = (t.completedPomodoros > 0 || (hasEst && t.estimatedPomodoros > 0))
+    ? `🍅 ${t.completedPomodoros}${estText}`
+    : '';
+  const stype = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
+  const canDrag = !t.isCompleted && stype === 'day' && Boolean(t.scheduledDate);
+  const schedLabel = formatScheduleLabel(stype, t.scheduledDate);
+  const repeatLabel = formatRepeatLabel(t.repeatRule, t.repeatInterval);
+
+  return `
+    <div class="task-item ${t.isCompleted ? 'completed' : ''} ${isSelected ? 'selected' : ''} ${isActivePomo ? 'active-pomo' : ''}"
+         data-task-id="${t.id}"
+         data-sched-date="${escapeHtml(stype === 'day' ? (t.scheduledDate || '') : '')}"
+         data-draggable="${canDrag ? 'true' : 'false'}">
+      ${canDrag ? '<span class="drag-handle" title="按住上下拖曳調整同日順序">⋮⋮</span>' : ''}
+      <input type="checkbox" class="task-cb" ${t.isCompleted ? 'checked' : ''} data-toggle-id="${t.id}">
+      <div class="task-main">
+        <div class="task-title">${escapeHtml(t.title)}</div>
+        <div class="task-meta">
+          ${cat ? `<span class="cat-badge"><span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>${escapeHtml(cat.name)}</span>` : ''}
+          ${t.refCode ? `<span class="ref-code-badge" title="編號 / 單號">${escapeHtml(t.refCode.startsWith('#') ? t.refCode : ('#' + t.refCode))}</span>` : ''}
+          ${showDate ? `<span>📅 ${escapeHtml(schedLabel)}</span>` : ''}
+          ${repeatLabel ? `<span class="repeat-badge">🔁 ${escapeHtml(repeatLabel)}</span>` : ''}
+          ${t.workMinutes ? (isZeroEst
+            ? `<span class="other-min-badge" title="非專注預計耗時">🕒 ${formatDurationZh(t.workMinutes)}</span>`
+            : `<span class="work-min-badge" title="自訂單顆專注時長">⏱ ${t.workMinutes}分</span>`) : ''}
+          ${t.notes ? `<span>📝 有備註</span>` : ''}
+        </div>
+      </div>
+      ${pomoText ? `<span class="pomo-count">${pomoText}</span>` : ''}
+      <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）">📋</button>
+      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" title="${t.isCompleted ? '繼續綁定此已完成任務並開始專注' : '綁定此任務並開始番茄鐘'}">▶</button>` : ''}
+    </div>
+  `;
+}
+
+function renderTaskList() {
+  if (!queryResult) return;
+  renderDateNav();
+
+  const statsEl = document.getElementById('rangeStatsPill');
+  const rc = queryResult.rangeCounts ? queryResult.rangeCounts[currentRange] : null;
+  const taskPart = rc ? `任務 ${rc.completed}/${rc.total} ｜ ` : '';
+  const estTotal = rc ? (rc.estimatedPomodoros || 0) : 0;
+  const pomoPart = estTotal > 0
+    ? `🍅 ${queryResult.totalPomodorosInRange}/${estTotal}`
+    : `🍅 ${queryResult.totalPomodorosInRange}`;
+  const actualFocusMin = queryResult.totalFocusMinutesInRange || 0;
+  const actualBreakMin = queryResult.totalBreakMinutesInRange || 0;
+  const estFocusMin = rc ? (rc.estimatedFocusMinutes || 0) : 0;
+  const estOtherMin = rc ? (rc.estimatedOtherMinutes || 0) : 0;
+
+  const isCycleMode = Boolean(pomoSettings && pomoSettings.statsTimeMode === 'cycle');
+  const actualDisplayMin = isCycleMode ? (actualFocusMin + actualBreakMin) : actualFocusMin;
+  let estBreakMin = 0;
+  if (isCycleMode && estTotal > 0) {
+    const shortBreak = (pomoSettings && Number(pomoSettings.shortBreakMinutes)) || 5;
+    const longBreakEnabled = pomoSettings ? pomoSettings.longBreakEnabled !== false : true;
+    const longBreak = (pomoSettings && Number(pomoSettings.longBreakMinutes)) || 15;
+    const longInterval = Math.max(2, (pomoSettings && Number(pomoSettings.longBreakInterval)) || 4);
+    const longBreakCount = longBreakEnabled ? Math.floor(estTotal / longInterval) : 0;
+    estBreakMin = estTotal * shortBreak + longBreakCount * Math.max(0, longBreak - shortBreak);
+  }
+  const estDisplayMin = isCycleMode ? (estFocusMin + estBreakMin) : estFocusMin;
+
+  const timePart = estDisplayMin > 0
+    ? `(${formatDurationShortZh(actualDisplayMin)}/${formatDurationShortZh(estDisplayMin)})`
+    : `(${formatDurationShortZh(actualDisplayMin)})`;
+  const otherPart = estOtherMin > 0 ? ` ｜ 🕒 ${formatDurationShortZh(estOtherMin)}` : '';
+  statsEl.textContent = `${taskPart}${pomoPart} ${timePart}${otherPart}`;
+
+  const container = document.getElementById('taskListContainer');
+  let html = '';
+
+  if (currentRange === 'daily') {
+    const wkCount = queryResult.weekUnassignedCount || 0;
+    const moCount = queryResult.monthUnassignedCount || 0;
+    if (wkCount > 0 || moCount > 0) {
+      const parts = [];
+      if (wkCount > 0) {
+        parts.push(`<button type="button" class="reminder-jump-btn" data-jump-range="weekly">本週尚有 <strong>${wkCount}</strong> 項</button>`);
+      }
+      if (moCount > 0) {
+        parts.push(`<button type="button" class="reminder-jump-btn" data-jump-range="monthly">本月尚有 <strong>${moCount}</strong> 項</button>`);
+      }
+      html += `
+        <div class="unassigned-reminder-banner">
+          <span class="reminder-icon">📌</span>
+          <span class="reminder-label">待安排提醒：</span>
+          ${parts.join('<span class="reminder-sep">｜</span>')}
+        </div>
+      `;
+    }
+  }
+
+  if (currentRange === 'yearly' && queryResult.monthSummaries.length === 12) {
+    const year = parseYmdSafe(anchorDate).getFullYear();
+    html += `<div class="year-grid">`;
+    for (const ms of queryResult.monthSummaries) {
+      html += `
+        <div class="month-card" data-jump-month="${year}-${String(ms.month).padStart(2, '0')}-01">
+          <div class="month-card-title">${ms.month} 月</div>
+          <div class="month-card-stats">
+            <span>任務 ${ms.completedTasks}/${ms.totalTasks}</span>
+            <span>🍅 ${ms.totalPomodoros}</span>
+          </div>
+        </div>
+      `;
+    }
+    html += `</div>`;
+  }
+
+  const tasks = queryResult.tasks || [];
+  if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
+    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br>可在上方直接新增任務，或切換其他日期／分類查看。</div>`;
+  } else if (currentRange === 'weekly') {
+    const weekUnassigned = tasks.filter((t) => t.scheduleType === 'week');
+    const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
+    if (weekUnassigned.length > 0) {
+      html += `<div class="group-header"><span>📌 本週待安排（尚未指定日期）</span><span>${weekUnassigned.length} 項</span></div>`;
+      for (const t of weekUnassigned) html += renderTaskRowHtml(t, false);
+    }
+    const groups = new Map();
+    for (const t of dayTasks) {
+      const key = t.scheduledDate || '未排定日期';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(t);
+    }
+    for (const [dateKey, list] of groups.entries()) {
+      const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
+      html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
+      for (const t of list) html += renderTaskRowHtml(t, false);
+    }
+  } else if (currentRange === 'monthly') {
+    const monthUnassigned = tasks.filter((t) => t.scheduleType === 'month' || t.scheduleType === 'week');
+    const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
+    if (monthUnassigned.length > 0) {
+      html += `<div class="group-header"><span>📌 本月待安排（尚未指定日期）</span><span>${monthUnassigned.length} 項</span></div>`;
+      for (const t of monthUnassigned) html += renderTaskRowHtml(t, t.scheduleType === 'week');
+    }
+    const groups = new Map();
+    for (const t of dayTasks) {
+      const key = t.scheduledDate || '未排定日期';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(t);
+    }
+    for (const [dateKey, list] of groups.entries()) {
+      const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
+      html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
+      for (const t of list) html += renderTaskRowHtml(t, false);
+    }
+  } else if (currentRange === 'yearly') {
+    const yearUnassigned = tasks.filter((t) => t.scheduleType === 'year');
+    const otherYearTasks = tasks.filter((t) => t.scheduleType !== 'year');
+    if (yearUnassigned.length > 0) {
+      html += `<div class="group-header"><span>📌 本年待安排</span><span>${yearUnassigned.length} 項</span></div>`;
+      for (const t of yearUnassigned) html += renderTaskRowHtml(t, false);
+    }
+    if (otherYearTasks.length > 0) {
+      html += `<div class="group-header"><span>年度已排期任務</span><span>${otherYearTasks.length} 項</span></div>`;
+      for (const t of otherYearTasks) html += renderTaskRowHtml(t, true);
+    }
+  } else {
+    for (const t of tasks) {
+      html += renderTaskRowHtml(t, currentRange !== 'daily');
+    }
+  }
+
+  const overdue = queryResult.overdueTasks || [];
+  if (overdue.length > 0) {
+    html += `
+      <div class="group-header overdue" id="overdueToggleHeader" style="cursor:pointer;">
+        <span>${overdueExpanded ? '▾' : '▸'} 逾期未完成 (${overdue.length})</span>
+        <span>點擊展開/收合</span>
+      </div>
+    `;
+    if (overdueExpanded) {
+      for (const t of overdue) html += renderTaskRowHtml(t, true);
+    }
+  }
+
+  container.innerHTML = html;
+
+  container.querySelectorAll('.reminder-jump-btn[data-jump-range]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentRange = btn.dataset.jumpRange;
+      syncRangeTabsUI();
+      syncQuickAddDateDefault();
+      refreshTasks();
+    });
+  });
+
+  container.querySelectorAll('.month-card[data-jump-month]').forEach((card) => {
+    card.addEventListener('click', () => {
+      anchorDate = card.dataset.jumpMonth;
+      currentRange = 'monthly';
+      syncRangeTabsUI();
+      refreshTasks();
+    });
+  });
+
+  const overdueHeader = document.getElementById('overdueToggleHeader');
+  if (overdueHeader) {
+    overdueHeader.addEventListener('click', () => {
+      overdueExpanded = !overdueExpanded;
+      renderTaskList();
+    });
+  }
+
+  container.querySelectorAll('.task-cb[data-toggle-id]').forEach((cb) => {
+    cb.addEventListener('click', (e) => e.stopPropagation());
+    cb.addEventListener('change', async () => {
+      const id = Number(cb.dataset.toggleId);
+      try {
+        await db.toggleTaskCompleted(id);
+        await refreshTasks();
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+  });
+
+  container.querySelectorAll('.play-task-btn[data-play-id]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.playId);
+      try {
+        await timer.selectTask(id, true);
+        renderTaskList();
+        showToast('已綁定任務並開始專注 🍅');
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+  });
+
+  container.querySelectorAll('.copy-task-btn[data-copy-id]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.copyId);
+      const task = findLoadedTask(id);
+      if (task) openCopyDraftDrawer(task);
+    });
+  });
+
+  container.querySelectorAll('.task-item[data-task-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const id = Number(row.dataset.taskId);
+      const drawerOpen = !document.getElementById('detailDrawer').classList.contains('hidden');
+      if (drawerOpen && drawerMode === 'edit' && selectedTaskId === id) {
+        closeDetailDrawer();
+      } else {
+        openDetailDrawer(id);
+      }
+    });
+
+    // Same-day Pointer drag-reorder (works on both mouse & mobile touch!)
+    const handle = row.querySelector('.drag-handle');
+    if (handle && row.dataset.draggable === 'true') {
+      handle.addEventListener('click', (e) => e.stopPropagation());
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const srcId = Number(row.dataset.taskId);
+        const srcDate = row.dataset.schedDate || null;
+        if (!srcId || !srcDate) return;
+
+        row.classList.add('dragging');
+        document.body.style.userSelect = 'none';
+
+        let currentTargetRow = null;
+        let currentInsertBefore = true;
+
+        const clearIndicators = () => {
+          container.querySelectorAll('.task-item').forEach((el) => {
+            el.classList.remove('drag-over-top', 'drag-over-bottom');
+          });
+        };
+
+        const onPointerMove = (moveEvt) => {
+          clearIndicators();
+          currentTargetRow = null;
+          const sameDayRows = [...container.querySelectorAll('.task-item[data-draggable="true"]')]
+            .filter((el) => (el.dataset.schedDate || null) === srcDate);
+
+          for (const candidate of sameDayRows) {
+            const rect = candidate.getBoundingClientRect();
+            if (moveEvt.clientY >= rect.top - 6 && moveEvt.clientY <= rect.bottom + 6) {
+              const candId = Number(candidate.dataset.taskId);
+              if (candId === srcId) break;
+              currentTargetRow = candidate;
+              currentInsertBefore = (moveEvt.clientY - rect.top) < rect.height / 2;
+              candidate.classList.add(currentInsertBefore ? 'drag-over-top' : 'drag-over-bottom');
+              break;
+            }
+          }
+        };
+
+        const onPointerUp = async () => {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', onPointerUp);
+          window.removeEventListener('pointercancel', onPointerUp);
+
+          row.classList.remove('dragging');
+          clearIndicators();
+          document.body.style.userSelect = '';
+
+          if (!currentTargetRow) return;
+          const targetId = Number(currentTargetRow.dataset.taskId);
+          if (!targetId || targetId === srcId) return;
+
+          const sameDayIds = [...container.querySelectorAll('.task-item[data-draggable="true"]')]
+            .filter((el) => (el.dataset.schedDate || null) === srcDate)
+            .map((el) => Number(el.dataset.taskId));
+
+          const fromIdx = sameDayIds.indexOf(srcId);
+          if (fromIdx === -1) return;
+          sameDayIds.splice(fromIdx, 1);
+
+          let toIdx = sameDayIds.indexOf(targetId);
+          if (toIdx === -1) return;
+          if (!currentInsertBefore) toIdx += 1;
+          sameDayIds.splice(toIdx, 0, srcId);
+
+          try {
+            await db.reorderTasks(sameDayIds);
+            await refreshTasks();
+          } catch (err) {
+            showToast(String(err.message || err));
+          }
+        };
+
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerUp);
+      });
+    }
+  });
+}
+
+// ---------- Detail Drawer / Bottom Sheet ----------
+function findLoadedTask(id) {
+  if (!queryResult) return null;
+  return (queryResult.tasks || []).find((t) => t.id === id)
+    || (queryResult.overdueTasks || []).find((t) => t.id === id)
+    || null;
+}
+
+function syncRepeatIntervalVisibility() {
+  const rule = document.getElementById('detailRepeatRule').value;
+  document.getElementById('detailRepeatIntervalRow').classList.toggle('hidden', rule !== 'custom_days');
+}
+
+function syncDetailWorkMinFieldUI() {
+  const estEl = document.getElementById('detailEst');
+  const labelEl = document.getElementById('detailWorkMinLabel');
+  const inputEl = document.getElementById('detailWorkMin');
+  if (!estEl || !labelEl || !inputEl) return;
+  const isZero = estEl.value.trim() !== '' && Number(estEl.value) === 0;
+  if (isZero) {
+    labelEl.textContent = '預計耗時（分鐘，選填）';
+    inputEl.placeholder = '未設定（例如 60）';
+    inputEl.max = '1440';
+  } else {
+    labelEl.textContent = '單顆專注時長（分鐘，留空跟隨預設）';
+    inputEl.placeholder = `預設 (${pomoSettings ? pomoSettings.workMinutes : 25}分)`;
+    inputEl.max = '180';
+  }
+}
+
+async function loadDetailSessions(taskId) {
+  const listEl = document.getElementById('detailSessions');
+  const summaryEl = document.getElementById('detailSessionsSummary');
+  if (!listEl) return;
+  if (summaryEl) summaryEl.classList.add('hidden');
+  listEl.innerHTML = `<div class="session-item">載入紀錄中...</div>`;
+  try {
+    const res = await db.listSessionsForTask(taskId);
+    const sessions = res.sessions || [];
+    const focusMins = res.focusMinutes || 0;
+    const breakMins = res.breakMinutes || 0;
+    const manualMins = res.manualMinutes || 0;
+
+    if (summaryEl) {
+      if (focusMins > 0 || breakMins > 0 || manualMins > 0) {
+        const parts = [];
+        if (focusMins > 0 || breakMins > 0) {
+          parts.push(`專注 ${formatDurationShortZh(focusMins)}`);
+          parts.push(`休息 ${formatDurationShortZh(breakMins)}`);
+        }
+        if (manualMins > 0) parts.push(`補記 ${formatDurationShortZh(manualMins)}`);
+        parts.push(`合計 ${formatDurationShortZh(focusMins + breakMins + manualMins)}`);
+        summaryEl.textContent = parts.join(' ｜ ');
+        summaryEl.classList.remove('hidden');
+      } else {
+        summaryEl.classList.add('hidden');
+      }
+    }
+
+    if (!sessions.length) {
+      listEl.innerHTML = `<div class="session-item">尚無專注或耗時紀錄</div>`;
+    } else {
+      listEl.innerHTML = sessions.map((s) => {
+        const mins = Math.max(1, Math.round((s.durationSeconds || 0) / 60));
+        if (s.phase === 'manual') {
+          return `
+            <div class="session-item-row">
+              <div class="session-item-top">
+                <span>🕒 補記 ${escapeHtml(s.endedAt.slice(0, 16))}</span>
+                <span>
+                  ${mins} 分鐘
+                  <button type="button" class="session-del-btn" data-del-manual-id="${s.id}" title="刪除此筆補記耗時">✕</button>
+                </span>
+              </div>
+            </div>
+          `;
+        }
+        const iconLabel = s.phase === 'work_partial' ? '⏹ 結算' : '🍅';
+        return `
+          <div class="session-item-row">
+            <div class="session-item-top">
+              <span>${iconLabel} ${escapeHtml(s.endedAt.slice(0, 16))}</span>
+              <span>${mins} 分鐘</span>
+            </div>
+            <div class="session-item-bottom">
+              ${renderQualityToggleHtml(s.id, s.focusQuality, true)}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      wireQualityToggles(listEl);
+      listEl.querySelectorAll('.session-del-btn[data-del-manual-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const sid = Number(btn.dataset.delManualId);
+          try {
+            await db.deleteManualSession(sid);
+            await loadDetailSessions(taskId);
+            await refreshTasks();
+            showToast('已刪除補記耗時');
+          } catch (err) {
+            showToast(String(err.message || err));
+          }
+        });
+      });
+    }
+  } catch (_) {
+    listEl.innerHTML = `<div class="session-item">無法讀取紀錄</div>`;
+  }
+}
+
+function applyDrawerModeUI(mode, task) {
+  drawerMode = mode;
+  const isCopy = mode === 'copy';
+  document.getElementById('drawerTitle').textContent = isCopy ? '複製任務' : '任務詳情';
+  document.getElementById('btnSaveDetail').textContent = isCopy ? '儲存' : '儲存變更';
+  document.getElementById('detailCompletedField').classList.toggle('hidden', isCopy);
+  document.getElementById('detailCompletedPomosWrap').classList.toggle('hidden', isCopy);
+  document.getElementById('detailSessionsField').classList.toggle('hidden', isCopy);
+  document.getElementById('btnDeleteTask').classList.toggle('hidden', isCopy);
+  document.getElementById('btnSaveAsNewTask').classList.toggle('hidden', isCopy);
+
+  const startBtn = document.getElementById('btnDetailStartPomo');
+  if (startBtn) {
+    const hideStart = isCopy || !task || task.estimatedPomodoros === 0;
+    startBtn.style.display = hideStart ? 'none' : '';
+  }
+}
+
+function showDrawerOverlay() {
+  document.getElementById('detailDrawer').classList.remove('hidden');
+  document.getElementById('drawerBackdrop').classList.remove('hidden');
+}
+
+function openCopyDraftDrawer(sourceTask) {
+  if (!sourceTask) return;
+  selectedTaskId = null;
+  applyDrawerModeUI('copy', null);
+
+  document.getElementById('detailTitle').value = sourceTask.title;
+  document.getElementById('detailCompleted').checked = false;
+  detailSchedule = { type: 'none', date: null };
+  renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  detailCatId = sourceTask.categoryId || null;
+  renderCategoryUI();
+  document.getElementById('detailRefCode').value = sourceTask.refCode || '';
+  document.getElementById('detailRepeatRule').value = 'none';
+  document.getElementById('detailRepeatInterval').value = '2';
+  syncRepeatIntervalVisibility();
+  document.getElementById('detailEst').value = (sourceTask.estimatedPomodoros != null) ? String(sourceTask.estimatedPomodoros) : '';
+  document.getElementById('detailWorkMin').value = sourceTask.workMinutes ? String(sourceTask.workMinutes) : '';
+  syncDetailWorkMinFieldUI();
+  document.getElementById('manualLogForm').classList.add('hidden');
+  document.getElementById('detailNotes').value = '';
+
+  showDrawerOverlay();
+  renderTaskList();
+  document.getElementById('detailTitle').focus();
+}
+
+async function openDetailDrawer(taskId) {
+  const task = findLoadedTask(taskId);
+  if (!task) return;
+  selectedTaskId = taskId;
+  applyDrawerModeUI('edit', task);
+
+  document.getElementById('detailTitle').value = task.title;
+  document.getElementById('detailCompleted').checked = task.isCompleted;
+  const stype = task.scheduleType || (task.scheduledDate ? 'day' : 'none');
+  detailSchedule = { type: stype, date: task.scheduledDate || null };
+  renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  detailCatId = task.categoryId || null;
+  renderCategoryUI();
+  document.getElementById('detailRefCode').value = task.refCode || '';
+  document.getElementById('detailRepeatRule').value = task.repeatRule || 'none';
+  document.getElementById('detailRepeatInterval').value = String(Math.max(1, Number(task.repeatInterval) || 2));
+  syncRepeatIntervalVisibility();
+  document.getElementById('detailEst').value = (task.estimatedPomodoros != null) ? String(task.estimatedPomodoros) : '';
+  document.getElementById('detailWorkMin').value = task.workMinutes ? String(task.workMinutes) : '';
+  syncDetailWorkMinFieldUI();
+  document.getElementById('manualLogForm').classList.add('hidden');
+  document.getElementById('manualLogMins').value = '';
+  document.getElementById('detailCompletedPomos').textContent = String(task.completedPomodoros || 0);
+  document.getElementById('detailNotes').value = task.notes || '';
+
+  showDrawerOverlay();
+  renderTaskList();
+  await loadDetailSessions(taskId);
+}
+
+function closeDetailDrawer() {
+  selectedTaskId = null;
+  drawerMode = 'edit';
+  document.getElementById('detailDrawer').classList.add('hidden');
+  document.getElementById('drawerBackdrop').classList.add('hidden');
+  renderTaskList();
+}
+
+// ---------- Settings Modal ----------
+function syncSettingsModalFields() {
+  if (!pomoSettings) return;
+  document.getElementById('setWorkMin').value = pomoSettings.workMinutes;
+  document.getElementById('setShortBreakMin').value = pomoSettings.shortBreakMinutes;
+  document.getElementById('setLongBreakMin').value = pomoSettings.longBreakMinutes;
+  document.getElementById('setLongBreakEnabled').checked = pomoSettings.longBreakEnabled;
+  document.getElementById('setLongBreakInterval').value = pomoSettings.longBreakInterval;
+  document.getElementById('setAutoCompleteTask').checked = pomoSettings.autoCompleteTaskOnTarget !== false;
+  document.getElementById('setAutoStartBreak').checked = pomoSettings.autoStartBreak;
+  document.getElementById('setAutoStartWork').checked = pomoSettings.autoStartWork;
+  document.getElementById('setNotificationsEnabled').checked = pomoSettings.notificationsEnabled;
+
+  const isCycle = pomoSettings.statsTimeMode === 'cycle';
+  document.getElementById('setStatsModeCycle').checked = isCycle;
+  document.getElementById('setStatsModeFocus').checked = !isCycle;
+  document.getElementById('setDayStartHour').value = String(pomoSettings.dayStartHour || 0);
+
+  // Mobile helpers
+  document.getElementById('setWakeLockEnabled').checked = pomoSettings.wakeLockEnabled !== false;
+  document.getElementById('setVibrateEnabled').checked = pomoSettings.vibrateEnabled !== false;
+  document.getElementById('setIosShortcutEnabled').checked = Boolean(pomoSettings.iosShortcutEnabled);
+  document.getElementById('setIosShortcutName').value = pomoSettings.iosShortcutName || 'PomodoroTimer';
+  document.getElementById('setAndroidWebhookUrl').value = pomoSettings.androidWebhookUrl || '';
+
+  // Sound
+  const volPct = Math.round((pomoSettings.soundVolume ?? 0.7) * 100);
+  document.getElementById('setSoundVolume').value = volPct;
+  document.getElementById('setSoundVolumeVal').textContent = `${volPct}%`;
+  document.getElementById('setSoundMuted').checked = Boolean(pomoSettings.soundMuted);
+
+  document.getElementById('soundModeWorkStart').value = pomoSettings.workStartSoundMode || 'none';
+  document.getElementById('soundModeWorkEnd').value = pomoSettings.workEndSoundMode || 'builtin';
+  document.getElementById('soundModeBreakEnd').value = pomoSettings.breakEndSoundMode || 'builtin';
+
+  document.getElementById('soundPathWorkStart').textContent = pomoSettings.workStartSoundName || '未選擇自訂音檔';
+  document.getElementById('soundPathWorkEnd').textContent = pomoSettings.workEndSoundName || '未選擇自訂音檔';
+  document.getElementById('soundPathBreakEnd').textContent = pomoSettings.breakEndSoundName || '未選擇自訂音檔';
+
+  const permBtn = document.getElementById('btnRequestNotifyPerm');
+  if (permBtn) {
+    if (!('Notification' in window)) {
+      permBtn.textContent = '不支援通知';
+      permBtn.disabled = true;
+    } else if (Notification.permission === 'granted') {
+      permBtn.textContent = '✓ 已授權';
+      permBtn.disabled = true;
+    } else {
+      permBtn.textContent = '授權通知';
+      permBtn.disabled = false;
+    }
+  }
+}
+
+function collectSettingsFromModal() {
+  return {
+    ...pomoSettings,
+    workMinutes: Math.max(1, Number(document.getElementById('setWorkMin').value) || 25),
+    shortBreakMinutes: Math.max(1, Number(document.getElementById('setShortBreakMin').value) || 5),
+    longBreakMinutes: Math.max(1, Number(document.getElementById('setLongBreakMin').value) || 15),
+    longBreakEnabled: document.getElementById('setLongBreakEnabled').checked,
+    longBreakInterval: Math.max(2, Number(document.getElementById('setLongBreakInterval').value) || 4),
+    autoStartBreak: document.getElementById('setAutoStartBreak').checked,
+    autoStartWork: document.getElementById('setAutoStartWork').checked,
+    autoCompleteTaskOnTarget: document.getElementById('setAutoCompleteTask').checked,
+    notificationsEnabled: document.getElementById('setNotificationsEnabled').checked,
+    statsTimeMode: document.getElementById('setStatsModeCycle').checked ? 'cycle' : 'focus',
+    dayStartHour: Math.max(0, Math.min(6, Number(document.getElementById('setDayStartHour').value) || 0)),
+    wakeLockEnabled: document.getElementById('setWakeLockEnabled').checked,
+    vibrateEnabled: document.getElementById('setVibrateEnabled').checked,
+    iosShortcutEnabled: document.getElementById('setIosShortcutEnabled').checked,
+    iosShortcutName: document.getElementById('setIosShortcutName').value.trim() || 'PomodoroTimer',
+    androidWebhookUrl: document.getElementById('setAndroidWebhookUrl').value.trim(),
+    soundVolume: (Number(document.getElementById('setSoundVolume').value) || 0) / 100,
+    soundMuted: document.getElementById('setSoundMuted').checked,
+    workStartSoundMode: document.getElementById('soundModeWorkStart').value,
+    workEndSoundMode: document.getElementById('soundModeWorkEnd').value,
+    breakEndSoundMode: document.getElementById('soundModeBreakEnd').value
+  };
+}
+
+// ---------- Category Manager Modal ----------
+function renderCategoryManageList() {
+  const listEl = document.getElementById('categoryManageList');
+  if (!categories.length) {
+    listEl.innerHTML = `<div style="color:#646e82;font-size:12px;">尚無自訂分類</div>`;
+    return;
+  }
+  listEl.innerHTML = categories.map((c) => `
+    <div class="cat-manage-row" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color)}" data-orig-hidden="${c.isHidden ? '1' : '0'}">
+      <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
+        <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
+      </label>
+      <input type="color" class="edit-cat-color" value="${escapeHtml(c.color)}">
+      <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
+      <button type="button" class="btn danger sm del-cat-btn">刪除</button>
+    </div>
+  `).join('');
+
+  listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
+    const id = Number(row.dataset.catId);
+    row.querySelector('.del-cat-btn').addEventListener('click', async () => {
+      try {
+        await db.deleteCategory(id);
+        if (selectedCategoryFilter === id) selectedCategoryFilter = null;
+        await refreshCategories();
+        await refreshTasks();
+        renderCategoryManageList();
+        showToast('已刪除分類（原屬任務已歸回未分類）');
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+  });
+}
+
+function openCategoryModal() {
+  renderCategoryManageList();
+  document.getElementById('categoryModal').classList.remove('hidden');
+}
+
+// ---------- Data Fetching ----------
+async function refreshCategories() {
+  categories = await db.listCategories();
+  renderCategoryUI();
+}
+
+async function refreshTasks() {
+  try {
+    queryResult = await db.queryTasks(
+      {
+        range: currentRange,
+        anchorDate,
+        categoryId: selectedCategoryFilter,
+        status: statusFilter,
+        search: searchKeyword
+      },
+      pomoSettings ? pomoSettings.workMinutes : 25,
+      pomoSettings ? pomoSettings.dayStartHour : 0
+    );
+    renderTaskList();
+    if (selectedTaskId !== null) {
+      const stillThere = findLoadedTask(selectedTaskId);
+      if (stillThere) {
+        document.getElementById('detailCompletedPomos').textContent = String(stillThere.completedPomodoros || 0);
+        const drawerOpen = !document.getElementById('detailDrawer').classList.contains('hidden');
+        if (drawerOpen && drawerMode === 'edit') {
+          loadDetailSessions(selectedTaskId);
+        }
+      }
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function syncRangeTabsUI() {
+  document.querySelectorAll('#rangeTabs .range-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.range === currentRange);
+  });
+}
+
+function syncQuickAddDateDefault() {
+  const d = parseYmdSafe(anchorDate);
+  if (currentRange === 'daily') {
+    newTaskSchedule = { type: 'day', date: anchorDate };
+  } else if (currentRange === 'weekly') {
+    newTaskSchedule = { type: 'week', date: mondayOfYmd(anchorDate) };
+  } else if (currentRange === 'monthly') {
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    newTaskSchedule = { type: 'month', date: ym };
+  } else if (currentRange === 'yearly') {
+    newTaskSchedule = { type: 'year', date: String(d.getFullYear()) };
+  } else {
+    newTaskSchedule = { type: 'none', date: null };
+  }
+  renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
+}
+
+// ---------- Event Wiring ----------
+function wireEvents() {
+  // Online / Offline indicator
+  const syncOfflineBadge = () => {
+    const badge = document.getElementById('offlineBadge');
+    if (badge) badge.classList.toggle('hidden', navigator.onLine !== false);
+  };
+  window.addEventListener('online', syncOfflineBadge);
+  window.addEventListener('offline', syncOfflineBadge);
+  syncOfflineBadge();
+
+  // Phase tabs
+  document.querySelectorAll('#phaseTabs .phase-btn').forEach((btn) => {
+    btn.addEventListener('click', () => timer.switchPhase(btn.dataset.phase));
+  });
+
+  // Pomodoro controls
+  document.getElementById('btnPomoToggle').addEventListener('click', () => timer.toggle());
+  document.getElementById('btnPomoSettle').addEventListener('click', async () => {
+    try {
+      const mins = await timer.finishEarly();
+      if (selectedTaskId !== null) await loadDetailSessions(selectedTaskId);
+      showToast(`已結算並記錄專注 ${mins} 分鐘 ⏹`);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+  document.getElementById('btnPomoReset').addEventListener('click', () => timer.reset());
+  document.getElementById('btnPomoSkip').addEventListener('click', () => timer.skip());
+
+  // Range tabs
+  document.querySelectorAll('#rangeTabs .range-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentRange = btn.dataset.range;
+      syncRangeTabsUI();
+      syncQuickAddDateDefault();
+      refreshTasks();
+    });
+  });
+
+  // Date nav
+  document.getElementById('btnDatePrev').addEventListener('click', () => shiftAnchor(-1));
+  document.getElementById('btnDateNext').addEventListener('click', () => shiftAnchor(1));
+  document.getElementById('btnDateToday').addEventListener('click', () => {
+    anchorDate = todayStr();
+    syncQuickAddDateDefault();
+    refreshTasks();
+  });
+  document.getElementById('btnDateJump').addEventListener('click', () => {
+    const picker = document.getElementById('dateJumpPicker');
+    if (typeof picker.showPicker === 'function') picker.showPicker();
+    else {
+      picker.focus();
+      picker.click();
+    }
+  });
+  document.getElementById('dateJumpPicker').addEventListener('change', (e) => {
+    if (e.target.value) {
+      anchorDate = e.target.value;
+      syncQuickAddDateDefault();
+      refreshTasks();
+    }
+  });
+
+  // Click outside closes dropdowns & popover
+  document.addEventListener('click', () => {
+    closeAllCustomDropdowns();
+    closeSchedulePopover();
+  });
+  document.getElementById('schedulePopover').addEventListener('click', (e) => e.stopPropagation());
+  document.getElementById('popoverBackdrop').addEventListener('click', closeSchedulePopover);
+  document.getElementById('drawerBackdrop').addEventListener('click', closeDetailDrawer);
+
+  document.getElementById('btnNewTaskSchedule').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openSchedulePopover(e.currentTarget, newTaskSchedule, (picked) => {
+      newTaskSchedule = picked;
+      renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
+    });
+  });
+  document.getElementById('btnDetailSchedule').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openSchedulePopover(e.currentTarget, detailSchedule, (picked) => {
+      detailSchedule = picked;
+      renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+    });
+  });
+
+  // Search & Status filter
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    searchKeyword = e.target.value;
+    refreshTasks();
+  });
+  document.getElementById('statusFilter').addEventListener('change', (e) => {
+    statusFilter = e.target.value;
+    refreshTasks();
+  });
+
+  // Quick Add
+  document.getElementById('quickAddForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const titleEl = document.getElementById('newTaskTitle');
+    const title = titleEl.value.trim();
+    if (!title) return;
+
+    const estRaw = document.getElementById('newTaskEst').value.trim();
+    const estVal = estRaw !== '' ? Number(estRaw) : null;
+
+    try {
+      const created = await db.createTask({
+        title,
+        notes: '',
+        categoryId: newTaskCatId,
+        scheduleType: newTaskSchedule.type,
+        scheduledDate: newTaskSchedule.date,
+        estimatedPomodoros: (estVal !== null && !Number.isNaN(estVal) && estVal >= 0) ? estVal : null
+      });
+      titleEl.value = '';
+      document.getElementById('newTaskEst').value = '1';
+      await refreshTasks();
+
+      const catMismatch = (selectedCategoryFilter === -1 && created.categoryId !== null)
+        || (selectedCategoryFilter !== null && selectedCategoryFilter > 0 && created.categoryId !== selectedCategoryFilter);
+      const hiddenCat = created.categoryId ? Boolean(getCategoryById(created.categoryId)?.isHidden) : false;
+      const statusMismatch = statusFilter === 'completed';
+      const searchMismatch = searchKeyword.trim() !== ''
+        && !created.title.toLowerCase().includes(searchKeyword.trim().toLowerCase());
+
+      let rangeMismatch = false;
+      if (currentRange === 'daily') {
+        rangeMismatch = created.scheduleType !== 'day' || created.scheduledDate !== anchorDate;
+      } else if (currentRange === 'weekly' && queryResult) {
+        const inWeekDay = created.scheduleType === 'day'
+          && created.scheduledDate >= queryResult.rangeStart
+          && created.scheduledDate <= queryResult.rangeEnd;
+        const inWeekTask = created.scheduleType === 'week' && created.scheduledDate === queryResult.rangeStart;
+        rangeMismatch = !inWeekDay && !inWeekTask;
+      } else if (currentRange === 'monthly' && queryResult) {
+        const ym = anchorDate.slice(0, 7);
+        const inMonthDay = created.scheduleType === 'day'
+          && created.scheduledDate >= queryResult.rangeStart
+          && created.scheduledDate <= queryResult.rangeEnd;
+        const inMonthTask = created.scheduleType === 'month' && created.scheduledDate === ym;
+        let inMonthWeek = false;
+        if (created.scheduleType === 'week' && created.scheduledDate) {
+          const mon = parseYmdSafe(created.scheduledDate);
+          const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+          inMonthWeek = created.scheduledDate <= queryResult.rangeEnd && db.formatYmd(sun) >= queryResult.rangeStart;
+        }
+        rangeMismatch = !inMonthDay && !inMonthTask && !inMonthWeek;
+      } else if (currentRange === 'yearly') {
+        const y = anchorDate.slice(0, 4);
+        rangeMismatch = !created.scheduledDate || !created.scheduledDate.startsWith(y);
+      }
+
+      if (catMismatch || hiddenCat || statusMismatch || searchMismatch || rangeMismatch) {
+        const schedText = formatScheduleLabel(created.scheduleType, created.scheduledDate);
+        showToast(`已新增「${created.title}」（${schedText}，與目前篩選條件不同）`);
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  // Detail Drawer actions
+  document.getElementById('btnCloseDrawer').addEventListener('click', closeDetailDrawer);
+  document.getElementById('detailRepeatRule').addEventListener('change', syncRepeatIntervalVisibility);
+  document.getElementById('detailEst').addEventListener('input', syncDetailWorkMinFieldUI);
+  document.getElementById('btnToggleManualLog').addEventListener('click', () => {
+    const form = document.getElementById('manualLogForm');
+    form.classList.toggle('hidden');
+    if (!form.classList.contains('hidden')) document.getElementById('manualLogMins').focus();
+  });
+
+  const submitManualLog = async () => {
+    if (selectedTaskId === null) return;
+    const mins = Math.round(Number(document.getElementById('manualLogMins').value));
+    if (!mins || Number.isNaN(mins) || mins < 1 || mins > 1440) {
+      showToast('請輸入 1～1440 分鐘');
+      return;
+    }
+    try {
+      await db.addManualSession(selectedTaskId, mins);
+      document.getElementById('manualLogMins').value = '';
+      document.getElementById('manualLogForm').classList.add('hidden');
+      await loadDetailSessions(selectedTaskId);
+      await refreshTasks();
+      showToast(`已補記耗時 ${mins} 分鐘 🕒`);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  };
+  document.getElementById('btnSubmitManualLog').addEventListener('click', submitManualLog);
+  document.getElementById('manualLogMins').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitManualLog();
+    }
+  });
+
+  const collectDetailFormInput = () => {
+    const title = document.getElementById('detailTitle').value.trim();
+    const estRaw = document.getElementById('detailEst').value.trim();
+    const estVal = estRaw !== '' ? Number(estRaw) : null;
+    const workMinRaw = document.getElementById('detailWorkMin').value.trim();
+    const workMinNum = workMinRaw !== '' ? Number(workMinRaw) : null;
+    const maxWm = estVal === 0 ? 1440 : 180;
+    const workMinutes = (workMinNum !== null && !Number.isNaN(workMinNum) && workMinNum >= 1)
+      ? Math.min(maxWm, Math.round(workMinNum))
+      : null;
+    const repeatRule = document.getElementById('detailRepeatRule').value || 'none';
+    const repeatInterval = Math.max(1, Math.min(365, Number(document.getElementById('detailRepeatInterval').value) || 1));
+    const refCodeRaw = document.getElementById('detailRefCode').value.trim();
+    return {
+      title,
+      notes: document.getElementById('detailNotes').value,
+      categoryId: detailCatId,
+      scheduleType: detailSchedule.type,
+      scheduledDate: detailSchedule.date,
+      estimatedPomodoros: (estVal !== null && !Number.isNaN(estVal) && estVal >= 0) ? estVal : null,
+      repeatRule,
+      repeatInterval,
+      workMinutes,
+      refCode: refCodeRaw || null
+    };
+  };
+
+  document.getElementById('btnSaveAsNewTask').addEventListener('click', async () => {
+    const formInput = collectDetailFormInput();
+    if (!formInput.title) {
+      showToast('任務名稱不可空白');
+      return;
+    }
+    try {
+      const created = await db.createTask(formInput);
+      closeDetailDrawer();
+      await refreshTasks();
+      showToast(`已另存新任務「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnSaveDetail').addEventListener('click', async () => {
+    const formInput = collectDetailFormInput();
+    if (!formInput.title) {
+      showToast('任務名稱不可空白');
+      return;
+    }
+    if (drawerMode === 'copy') {
+      try {
+        const created = await db.createTask(formInput);
+        closeDetailDrawer();
+        await refreshTasks();
+        showToast(`已建立複製任務「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+      return;
+    }
+
+    if (selectedTaskId === null) return;
+    const origTask = findLoadedTask(selectedTaskId);
+    const prevSnapshot = origTask ? {
+      id: origTask.id,
+      title: origTask.title,
+      notes: origTask.notes || '',
+      categoryId: origTask.categoryId || null,
+      scheduleType: origTask.scheduleType || (origTask.scheduledDate ? 'day' : 'none'),
+      scheduledDate: origTask.scheduledDate || null,
+      estimatedPomodoros: origTask.estimatedPomodoros ?? null,
+      isCompleted: Boolean(origTask.isCompleted),
+      repeatRule: origTask.repeatRule || 'none',
+      repeatInterval: Math.max(1, Number(origTask.repeatInterval) || 1),
+      workMinutes: origTask.workMinutes || null,
+      refCode: origTask.refCode || null
+    } : null;
+
+    try {
+      const updated = await db.updateTask({
+        id: selectedTaskId,
+        ...formInput,
+        isCompleted: document.getElementById('detailCompleted').checked
+      });
+      await timer.syncActiveTaskAfterEdit(updated);
+      closeDetailDrawer();
+      await refreshTasks();
+
+      if (prevSnapshot) {
+        showToast('已儲存任務變更', {
+          duration: 8000,
+          actions: [
+            {
+              label: '↩ 復原',
+              onClick: async () => {
+                const restored = await db.updateTask(prevSnapshot);
+                await timer.syncActiveTaskAfterEdit(restored);
+                await refreshTasks();
+                showToast(`已復原「${prevSnapshot.title}」`);
+              }
+            },
+            {
+              label: '復原並另存',
+              onClick: async () => {
+                const restored = await db.updateTask(prevSnapshot);
+                await timer.syncActiveTaskAfterEdit(restored);
+                const created = await db.createTask(formInput);
+                await refreshTasks();
+                showToast(`已復原原任務，並另存新任務「${created.title}」`);
+              }
+            }
+          ]
+        });
+      } else {
+        showToast('已儲存任務變更');
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnDetailStartPomo').addEventListener('click', async () => {
+    if (selectedTaskId === null) return;
+    try {
+      await timer.selectTask(selectedTaskId, true);
+      if (window.innerWidth <= 900) closeDetailDrawer();
+      else renderTaskList();
+      showToast('已綁定任務並開始專注 🍅');
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  let deleteConfirmPending = false;
+  const delBtn = document.getElementById('btnDeleteTask');
+  delBtn.addEventListener('click', async () => {
+    if (selectedTaskId === null) return;
+    if (!deleteConfirmPending) {
+      deleteConfirmPending = true;
+      delBtn.textContent = '確定刪除？';
+      setTimeout(() => {
+        deleteConfirmPending = false;
+        delBtn.textContent = '🗑 刪除';
+      }, 3000);
+      return;
+    }
+    deleteConfirmPending = false;
+    delBtn.textContent = '🗑 刪除';
+    const delId = selectedTaskId;
+    try {
+      await db.deleteTask(delId);
+      await timer.handleTaskDeleted(delId);
+      closeDetailDrawer();
+      await refreshTasks();
+      showToast('已刪除任務');
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  // Modals open/close
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+      stopSound();
+    });
+  });
+
+  document.getElementById('btnOpenSettings').addEventListener('click', async () => {
+    pomoSettings = await db.getSettings();
+    syncSettingsModalFields();
+    document.getElementById('settingsModal').classList.remove('hidden');
+  });
+
+  document.getElementById('btnOpenExport').addEventListener('click', () => {
+    document.getElementById('exportModal').classList.remove('hidden');
+  });
+
+  document.getElementById('btnRequestNotifyPerm').addEventListener('click', async () => {
+    const perm = await requestNotificationPermission();
+    syncSettingsModalFields();
+    if (perm === 'granted') showToast('已授權瀏覽器通知 ✓');
+    else if (perm === 'denied') showToast('通知權限已被封鎖，請至瀏覽器網站設定開啟');
+  });
+
+  document.querySelectorAll('.preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('setWorkMin').value = btn.dataset.w;
+      document.getElementById('setShortBreakMin').value = btn.dataset.s;
+      document.getElementById('setLongBreakMin').value = btn.dataset.l;
+    });
+  });
+
+  document.getElementById('setSoundVolume').addEventListener('input', (e) => {
+    document.getElementById('setSoundVolumeVal').textContent = `${e.target.value}%`;
+  });
+
+  // Local custom audio file upload (stored in IndexedDB settings store)
+  const soundFileInput = document.getElementById('soundFileInput');
+  document.querySelectorAll('.pick-sound-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pendingSoundSlot = btn.dataset.slot;
+      soundFileInput.value = '';
+      soundFileInput.click();
+    });
+  });
+
+  soundFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file || !pendingSoundSlot) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('音檔大小上限為 10 MB');
+      return;
+    }
+    const slot = pendingSoundSlot;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await db.saveCustomAudio(slot, file.name, reader.result);
+        if (slot === 'workStart') {
+          pomoSettings.workStartSoundMode = 'custom';
+          pomoSettings.workStartSoundName = file.name;
+          document.getElementById('soundModeWorkStart').value = 'custom';
+          document.getElementById('soundPathWorkStart').textContent = file.name;
+        } else if (slot === 'workEnd') {
+          pomoSettings.workEndSoundMode = 'custom';
+          pomoSettings.workEndSoundName = file.name;
+          document.getElementById('soundModeWorkEnd').value = 'custom';
+          document.getElementById('soundPathWorkEnd').textContent = file.name;
+        } else if (slot === 'breakEnd') {
+          pomoSettings.breakEndSoundMode = 'custom';
+          pomoSettings.breakEndSoundName = file.name;
+          document.getElementById('soundModeBreakEnd').value = 'custom';
+          document.getElementById('soundPathBreakEnd').textContent = file.name;
+        }
+        pomoSettings = await db.updateSettings(pomoSettings);
+        timer.applySettings(pomoSettings);
+        showToast('已儲存本機音檔：' + file.name);
+      } catch (err) {
+        showToast('音檔儲存失敗：' + String(err.message || err));
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.querySelectorAll('.preview-sound-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      unlockAudio();
+      const slot = btn.dataset.slot;
+      const draft = collectSettingsFromModal();
+      const res = await playSoundSlot(draft, slot);
+      if (!res.played) {
+        if (res.reason === 'muted') showToast('目前已開啟靜音，請先取消靜音再試聽');
+        else if (res.reason === 'none') showToast('此項目目前設為「無」提示音');
+      }
+    });
+  });
+
+  document.getElementById('btnSaveSettings').addEventListener('click', async () => {
+    const draft = collectSettingsFromModal();
+    pomoSettings = await db.updateSettings(draft);
+    timer.applySettings(pomoSettings);
+    document.getElementById('settingsModal').classList.add('hidden');
+    stopSound();
+    await refreshTasks();
+    renderPomodoro();
+    showToast('已儲存設定');
+  });
+
+  // Category manager
+  document.getElementById('btnAddCategory').addEventListener('click', async () => {
+    const nameEl = document.getElementById('newCatName');
+    const color = document.getElementById('newCatColor').value;
+    const name = nameEl.value.trim();
+    if (!name) return;
+    try {
+      await db.createCategory(name, color);
+      nameEl.value = '';
+      await refreshCategories();
+      renderCategoryManageList();
+      showToast('已新增分類');
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnFinishCategories').addEventListener('click', async () => {
+    const rows = document.querySelectorAll('#categoryManageList .cat-manage-row');
+    let updatedCount = 0;
+    for (const row of rows) {
+      const id = Number(row.dataset.catId);
+      const origName = row.dataset.origName || '';
+      const origColor = (row.dataset.origColor || '').toLowerCase();
+      const origHidden = row.dataset.origHidden === '1';
+      const name = row.querySelector('.edit-cat-name').value.trim();
+      const color = row.querySelector('.edit-cat-color').value.toLowerCase();
+      const isHidden = row.querySelector('.edit-cat-hidden').checked;
+      if (!name) {
+        showToast('分類名稱不可空白');
+        return;
+      }
+      if (name !== origName || color !== origColor || isHidden !== origHidden) {
+        try {
+          await db.updateCategory(id, name, color, isHidden);
+          updatedCount += 1;
+          if (isHidden && selectedCategoryFilter === id) selectedCategoryFilter = null;
+        } catch (err) {
+          showToast(String(err.message || err));
+          return;
+        }
+      }
+    }
+    await refreshCategories();
+    await refreshTasks();
+    document.getElementById('categoryModal').classList.add('hidden');
+    if (updatedCount > 0) showToast(`已自動儲存 ${updatedCount} 項分類變更`);
+  });
+
+  // Export CSV / JSON
+  const dateSuffix = () => db.formatYmd(new Date()).replace(/-/g, '');
+
+  document.getElementById('btnExportCsv').addEventListener('click', async () => {
+    try {
+      const csv = await db.buildCsvExport();
+      const fname = `pomodoro-tasks-web_${dateSuffix()}.csv`;
+      downloadBlob(csv, fname, 'text/csv;charset=utf-8');
+      document.getElementById('exportModal').classList.add('hidden');
+      showToast('已匯出 CSV：' + fname);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnExportJson').addEventListener('click', async () => {
+    try {
+      const bundle = await db.buildExportBundle();
+      const json = JSON.stringify(bundle, null, 2);
+      const fname = `pomodoro-backup-web_${dateSuffix()}.json`;
+      downloadBlob(json, fname, 'application/json;charset=utf-8');
+      document.getElementById('exportModal').classList.add('hidden');
+      showToast('已匯出 JSON 備份：' + fname);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  // Import JSON (Merge / Overwrite)
+  const importFileInput = document.getElementById('importJsonFileInput');
+
+  document.getElementById('btnImportJsonMerge').addEventListener('click', () => {
+    pendingImportMode = 'merge';
+    importFileInput.value = '';
+    importFileInput.click();
+  });
+
+  let overwriteConfirmPending = false;
+  const overwriteBtn = document.getElementById('btnImportJsonOverwrite');
+  overwriteBtn.addEventListener('click', () => {
+    if (!overwriteConfirmPending) {
+      overwriteConfirmPending = true;
+      overwriteBtn.innerHTML = '⚠️ <strong>再點一次確認覆蓋還原</strong>（將清空現有資料）';
+      setTimeout(() => {
+        overwriteConfirmPending = false;
+        overwriteBtn.innerHTML = '♻ <strong>覆蓋還原</strong> — 清空現有資料後完整還原備份';
+      }, 4000);
+      return;
+    }
+    overwriteConfirmPending = false;
+    overwriteBtn.innerHTML = '♻ <strong>覆蓋還原</strong> — 清空現有資料後完整還原備份';
+    pendingImportMode = 'overwrite';
+    importFileInput.value = '';
+    importFileInput.click();
+  });
+
+  importFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const bundle = JSON.parse(text);
+      const res = await db.importBundle(bundle, pendingImportMode);
+      if (pendingImportMode === 'overwrite') {
+        await timer.handleOverwriteImport();
+        closeDetailDrawer();
+      }
+      await refreshCategories();
+      await refreshTasks();
+      document.getElementById('exportModal').classList.add('hidden');
+      const modeLabel = pendingImportMode === 'overwrite' ? '覆蓋還原' : '合併匯入';
+      showToast(`${modeLabel}完成：新增 ${res.categoriesAdded} 分類、${res.tasksAdded} 任務、${res.sessionsAdded} 筆紀錄`, { duration: 4500 });
+    } catch (err) {
+      showToast('匯入失敗：' + String(err.message || err));
+    }
+  });
+
+  // Cloud Sync modal & actions
+  const renderSyncUI = (state) => {
+    const dot = document.getElementById('syncStatusDot');
+    const label = document.getElementById('syncBtnLabel');
+    if (dot) {
+      dot.className = 'sync-dot ' + (
+        !state.loggedIn
+          ? ''
+          : state.status === 'syncing'
+            ? 'syncing'
+            : state.status === 'error'
+              ? 'error'
+              : 'online'
+      );
+    }
+    if (label) {
+      label.textContent = !state.loggedIn
+        ? '同步'
+        : state.status === 'syncing'
+          ? '同步中…'
+          : '已同步';
+    }
+
+    const authSec = document.getElementById('syncAuthSection');
+    const loggedSec = document.getElementById('syncLoggedInSection');
+    if (authSec && loggedSec) {
+      authSec.classList.toggle('hidden', state.loggedIn);
+      loggedSec.classList.toggle('hidden', !state.loggedIn);
+    }
+
+    if (state.loggedIn && state.user) {
+      document.getElementById('syncUserEmail').textContent = state.user.email || '';
+      document.getElementById('syncUserRole').textContent = state.user.role === 'admin' ? '管理員' : '成員';
+      const lastEl = document.getElementById('syncLastTime');
+      if (lastEl) {
+        lastEl.textContent = state.lastSyncAt
+          ? new Date(state.lastSyncAt).toLocaleString('zh-TW', { hour12: false })
+          : '尚未同步';
+      }
+      const errBox = document.getElementById('syncRuntimeError');
+      if (errBox) {
+        if (state.lastError) {
+          errBox.textContent = state.lastError;
+          errBox.classList.remove('hidden');
+        } else {
+          errBox.classList.add('hidden');
+        }
+      }
+      const syncBtn = document.getElementById('btnSyncNow');
+      if (syncBtn) {
+        syncBtn.disabled = state.status === 'syncing';
+        syncBtn.textContent = state.status === 'syncing' ? '🔄 同步中…' : '🔄 立即同步';
+      }
+    }
+  };
+
+  window.__renderSyncUI = renderSyncUI;
+
+  const setSyncAuthMode = (mode) => {
+    syncAuthMode = mode === 'register' ? 'register' : 'login';
+    document.querySelectorAll('#syncAuthTabs .phase-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.authMode === syncAuthMode);
+    });
+    document.getElementById('syncInviteField').classList.toggle('hidden', syncAuthMode !== 'register');
+    document.getElementById('syncPassword').autocomplete = syncAuthMode === 'register' ? 'new-password' : 'current-password';
+    document.getElementById('btnSyncAuthSubmit').textContent = syncAuthMode === 'register' ? '建立帳號並開始同步' : '登入並開始同步';
+    document.getElementById('syncAuthError').classList.add('hidden');
+  };
+
+  document.querySelectorAll('#syncAuthTabs .phase-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setSyncAuthMode(btn.dataset.authMode));
+  });
+
+  document.getElementById('btnOpenSync').addEventListener('click', () => {
+    if (syncClient) renderSyncUI(syncClient.getState());
+    document.getElementById('syncAuthError').classList.add('hidden');
+    document.getElementById('syncModal').classList.remove('hidden');
+  });
+
+  document.getElementById('syncAuthForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('syncAuthError');
+    const submitBtn = document.getElementById('btnSyncAuthSubmit');
+    errBox.classList.add('hidden');
+
+    const email = document.getElementById('syncEmail').value.trim();
+    const password = document.getElementById('syncPassword').value;
+    const inviteCode = document.getElementById('syncInviteCode').value.trim();
+
+    submitBtn.disabled = true;
+    try {
+      if (syncAuthMode === 'register') {
+        await syncClient.register({ email, password, inviteCode });
+        showToast('註冊成功並已完成首次雲端同步 ☁');
+      } else {
+        await syncClient.login({ email, password });
+        showToast('登入成功並已完成雲端同步 ☁');
+      }
+      document.getElementById('syncPassword').value = '';
+      document.getElementById('syncInviteCode').value = '';
+      renderSyncUI(syncClient.getState());
+    } catch (err) {
+      errBox.textContent = String(err.message || err);
+      errBox.classList.remove('hidden');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('btnSyncNow').addEventListener('click', async () => {
+    if (syncClient) await syncClient.syncNow(true);
+  });
+
+  document.getElementById('btnDownloadSafetySnapshot').addEventListener('click', async () => {
+    const snaps = await db.listSafetySnapshots();
+    if (!snaps.length) {
+      showToast('目前尚無同步前自動快照');
+      return;
+    }
+    const latest = snaps[0];
+    const fname = `pomodoro-safety-snapshot_${latest.date.replace(/-/g, '')}.json`;
+    downloadBlob(JSON.stringify(latest.bundle, null, 2), fname, 'application/json;charset=utf-8');
+    showToast(`已下載安全快照（${latest.createdAt}）`);
+  });
+
+  document.getElementById('btnSyncLogout').addEventListener('click', async () => {
+    if (syncClient) {
+      await syncClient.logout();
+      renderSyncUI(syncClient.getState());
+      showToast('已登出雲端同步（本機資料完整保留）');
+    }
+  });
+
+  // Escape closes modals / popover / drawer
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeSchedulePopover();
+      closeAllCustomDropdowns();
+      document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
+      closeDetailDrawer();
+    }
+  });
+}
+
+// ---------- Service Worker & App Init ----------
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service Worker registration failed:', err);
+    });
+  }
+}
+
+async function init() {
+  registerServiceWorker();
+  await db.initStorage();
+  pomoSettings = await db.getSettings();
+  anchorDate = todayStr();
+  newTaskSchedule = { type: 'day', date: anchorDate };
+
+  timer = new TimerEngine({
+    onSnapshot: (snap) => {
+      const prevActiveId = pomoSnap ? pomoSnap.activeTaskId : null;
+      pomoSnap = snap;
+      renderPomodoro();
+      if (prevActiveId !== (snap ? snap.activeTaskId : null)) {
+        renderTaskList();
+      }
+    },
+    onTasksUpdated: async () => {
+      await refreshCategories();
+      await refreshTasks();
+    },
+    onToast: (msg, opts) => showToast(msg, opts)
+  });
+
+  syncClient = new SyncClient({
+    onStatusChange: (state) => {
+      if (typeof window.__renderSyncUI === 'function') {
+        window.__renderSyncUI(state);
+      }
+    },
+    onRemoteApplied: async () => {
+      await refreshCategories();
+      await refreshTasks();
+    },
+    onToast: (msg, opts) => showToast(msg, opts)
+  });
+
+  wireEvents();
+  syncQuickAddDateDefault();
+  await timer.init(pomoSettings);
+  await syncClient.init();
+  await refreshCategories();
+  await refreshTasks();
+}
+
+window.addEventListener('DOMContentLoaded', init);

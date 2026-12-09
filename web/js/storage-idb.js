@@ -1,0 +1,1765 @@
+/**
+ * PomodoroTaskWeb — IndexedDB Storage Layer (Offline-First)
+ * Compatible with PomodoroTaskClock v1.1.0 JSON/CSV and pre-equipped
+ * with syncId / updatedAt / deletedAt for Phase 3 Cloudflare D1 sync.
+ */
+
+const DB_NAME = 'pomodoro_task_web';
+const DB_VERSION = 1;
+
+export const DEFAULT_SETTINGS = {
+  workMinutes: 25,
+  shortBreakMinutes: 5,
+  longBreakEnabled: true,
+  longBreakMinutes: 15,
+  longBreakInterval: 4,
+  autoStartBreak: false,
+  autoStartWork: false,
+  autoCompleteTaskOnTarget: true,
+  notificationsEnabled: true,
+  soundVolume: 0.7,
+  soundMuted: false,
+  workStartSoundMode: 'none',
+  workStartSoundName: null,
+  workEndSoundMode: 'builtin',
+  workEndSoundName: null,
+  breakEndSoundMode: 'builtin',
+  breakEndSoundName: null,
+  statsTimeMode: 'focus', // 'focus' | 'cycle'
+  dayStartHour: 0, // 0..6
+  // Mobile bridge settings
+  iosShortcutEnabled: false,
+  iosShortcutName: 'PomodoroTimer',
+  iosShortcutShareUrl: '',
+  wakeLockEnabled: true,
+  vibrateEnabled: true,
+  androidWebhookUrl: ''
+};
+
+let dbInstance = null;
+const mutationListeners = new Set();
+
+export function onLocalDataMutated(fn) {
+  if (typeof fn === 'function') mutationListeners.add(fn);
+  return () => mutationListeners.delete(fn);
+}
+
+function notifyLocalMutation(reason) {
+  for (const fn of mutationListeners) {
+    try {
+      fn(reason);
+    } catch (_) {}
+  }
+}
+
+// ---------- Helpers ----------
+
+export function generateSyncId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function formatDateTime(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+}
+
+export function formatYmd(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseYmd(s) {
+  if (!s || typeof s !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (
+    d.getFullYear() !== Number(m[1]) ||
+    d.getMonth() !== Number(m[2]) - 1 ||
+    d.getDate() !== Number(m[3])
+  ) {
+    return null;
+  }
+  return d;
+}
+
+export function logicalTodayStr(dayStartHour = 0) {
+  const h = Math.max(0, Math.min(6, Number(dayStartHour) || 0));
+  const d = new Date(Date.now() - h * 3600000);
+  return formatYmd(d);
+}
+
+function addDays(date, days) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+function mondayOfDate(d) {
+  const dow = d.getDay(); // 0=Sun..6=Sat
+  const offset = dow === 0 ? -6 : 1 - dow;
+  return addDays(d, offset);
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+function normalizeSchedule(stype, sdate) {
+  const rawDate = typeof sdate === 'string' && sdate.trim() ? sdate.trim() : null;
+  const validTypes = ['none', 'day', 'week', 'month', 'year'];
+  const kind = validTypes.includes(stype) ? stype : (rawDate ? 'day' : 'none');
+
+  if (kind === 'none' || !rawDate) {
+    return { scheduleType: 'none', scheduledDate: null };
+  }
+  if (kind === 'day') {
+    return { scheduleType: 'day', scheduledDate: rawDate };
+  }
+  if (kind === 'week') {
+    const parsed = parseYmd(rawDate);
+    if (parsed) {
+      return { scheduleType: 'week', scheduledDate: formatYmd(mondayOfDate(parsed)) };
+    }
+    return { scheduleType: 'week', scheduledDate: rawDate };
+  }
+  if (kind === 'month') {
+    return {
+      scheduleType: 'month',
+      scheduledDate: rawDate.length >= 7 ? rawDate.slice(0, 7) : rawDate
+    };
+  }
+  if (kind === 'year') {
+    return {
+      scheduleType: 'year',
+      scheduledDate: rawDate.length >= 4 ? rawDate.slice(0, 4) : rawDate
+    };
+  }
+  return { scheduleType: 'none', scheduledDate: null };
+}
+
+function normalizeRepeat(rule, interval) {
+  const valid = ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly', 'custom_days'];
+  const r = valid.includes(rule) ? rule : 'none';
+  const iv = clamp(Math.round(Number(interval) || 1), 1, 365);
+  return { repeatRule: r, repeatInterval: iv };
+}
+
+function normalizeRefCode(code) {
+  if (typeof code !== 'string') return null;
+  const trimmed = code.trim();
+  return trimmed ? trimmed.slice(0, 64) : null;
+}
+
+function computeNextSchedule(stype, sdate, rule, interval) {
+  const today = new Date();
+  const baseDay = parseYmd(sdate) || today;
+
+  switch (rule) {
+    case 'daily': {
+      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, 1)) };
+    }
+    case 'weekdays': {
+      let next = addDays(baseDay, 1);
+      while (next.getDay() === 0 || next.getDay() === 6) {
+        next = addDays(next, 1);
+      }
+      return { scheduleType: 'day', scheduledDate: formatYmd(next) };
+    }
+    case 'weekly': {
+      if (stype === 'week') {
+        return { scheduleType: 'week', scheduledDate: formatYmd(addDays(baseDay, 7)) };
+      }
+      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, 7)) };
+    }
+    case 'monthly': {
+      if (stype === 'month') {
+        let y = today.getFullYear();
+        let m = today.getMonth() + 1;
+        if (typeof sdate === 'string') {
+          const parts = sdate.split('-');
+          if (parts.length >= 2 && Number(parts[0]) && Number(parts[1])) {
+            y = Number(parts[0]);
+            m = Number(parts[1]);
+          }
+        }
+        const ny = m >= 12 ? y + 1 : y;
+        const nm = m >= 12 ? 1 : m + 1;
+        return {
+          scheduleType: 'month',
+          scheduledDate: `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`
+        };
+      }
+      const ny = baseDay.getMonth() === 11 ? baseDay.getFullYear() + 1 : baseDay.getFullYear();
+      const nm = baseDay.getMonth() === 11 ? 0 : baseDay.getMonth() + 1;
+      const maxDay = new Date(ny, nm + 1, 0).getDate();
+      const day = Math.min(baseDay.getDate(), maxDay);
+      return { scheduleType: 'day', scheduledDate: formatYmd(new Date(ny, nm, day)) };
+    }
+    case 'yearly': {
+      if (stype === 'year') {
+        const y = (typeof sdate === 'string' && Number(sdate.slice(0, 4))) || today.getFullYear();
+        return { scheduleType: 'year', scheduledDate: String(y + 1).padStart(4, '0') };
+      }
+      const ny = baseDay.getFullYear() + 1;
+      const m = baseDay.getMonth();
+      const maxDay = new Date(ny, m + 1, 0).getDate();
+      const day = Math.min(baseDay.getDate(), maxDay);
+      return { scheduleType: 'day', scheduledDate: formatYmd(new Date(ny, m, day)) };
+    }
+    case 'custom_days': {
+      const iv = clamp(Math.round(Number(interval) || 1), 1, 365);
+      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, iv)) };
+    }
+    default:
+      return { scheduleType: 'none', scheduledDate: null };
+  }
+}
+
+// ---------- IndexedDB Low-Level Helpers ----------
+
+function openDb() {
+  if (dbInstance) return Promise.resolve(dbInstance);
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains('categories')) {
+        const s = db.createObjectStore('categories', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('syncId', 'syncId', { unique: true });
+        s.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('tasks')) {
+        const s = db.createObjectStore('tasks', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('syncId', 'syncId', { unique: true });
+        s.createIndex('scheduledDate', 'scheduledDate', { unique: false });
+        s.createIndex('categoryId', 'categoryId', { unique: false });
+        s.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('sessions')) {
+        const s = db.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('syncId', 'syncId', { unique: true });
+        s.createIndex('taskId', 'taskId', { unique: false });
+        s.createIndex('endedAt', 'endedAt', { unique: false });
+        s.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings', { keyPath: 'key' });
+      }
+    };
+    req.onsuccess = () => {
+      dbInstance = req.result;
+      resolve(dbInstance);
+    };
+    req.onerror = () => reject(new Error('無法開啟本機資料庫 (IndexedDB)'));
+  });
+}
+
+function reqToPromise(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB 操作失敗'));
+  });
+}
+
+function txDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB 交易失敗'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB 交易已中止'));
+  });
+}
+
+async function getAllFromStore(storeName) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, 'readonly');
+  return reqToPromise(tx.objectStore(storeName).getAll());
+}
+
+async function getById(storeName, id) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, 'readonly');
+  return reqToPromise(tx.objectStore(storeName).get(id));
+}
+
+// ---------- Init & Seeding ----------
+
+export async function initStorage() {
+  const db = await openDb();
+  const allCats = await getAllFromStore('categories');
+  if (allCats.length === 0) {
+    const now = formatDateTime();
+    const defaults = [
+      { name: '工作', color: '#3b82f6', sortOrder: 1 },
+      { name: '學習', color: '#8b5cf6', sortOrder: 2 },
+      { name: '生活', color: '#10b981', sortOrder: 3 }
+    ];
+    const tx = db.transaction('categories', 'readwrite');
+    const store = tx.objectStore('categories');
+    for (const d of defaults) {
+      store.add({
+        syncId: generateSyncId(),
+        name: d.name,
+        color: d.color,
+        sortOrder: d.sortOrder,
+        isHidden: false,
+        updatedAt: now,
+        deletedAt: null
+      });
+    }
+    await txDone(tx);
+  }
+}
+
+// ---------- Settings & Custom Local Audio ----------
+
+export function sanitizeSettings(raw) {
+  const s = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+  s.workMinutes = clamp(Math.round(Number(s.workMinutes) || 25), 1, 180);
+  s.shortBreakMinutes = clamp(Math.round(Number(s.shortBreakMinutes) || 5), 1, 60);
+  s.longBreakMinutes = clamp(Math.round(Number(s.longBreakMinutes) || 15), 1, 120);
+  s.longBreakInterval = clamp(Math.round(Number(s.longBreakInterval) || 4), 2, 12);
+  s.longBreakEnabled = Boolean(s.longBreakEnabled);
+  s.autoStartBreak = Boolean(s.autoStartBreak);
+  s.autoStartWork = Boolean(s.autoStartWork);
+  s.autoCompleteTaskOnTarget = s.autoCompleteTaskOnTarget !== false;
+  s.notificationsEnabled = Boolean(s.notificationsEnabled);
+  s.soundVolume = clamp(Number(s.soundVolume ?? 0.7), 0, 1);
+  s.soundMuted = Boolean(s.soundMuted);
+  s.statsTimeMode = s.statsTimeMode === 'cycle' ? 'cycle' : 'focus';
+  s.dayStartHour = clamp(Math.round(Number(s.dayStartHour) || 0), 0, 6);
+  s.iosShortcutEnabled = Boolean(s.iosShortcutEnabled);
+  s.iosShortcutName = (typeof s.iosShortcutName === 'string' && s.iosShortcutName.trim())
+    ? s.iosShortcutName.trim()
+    : 'PomodoroTimer';
+  s.iosShortcutShareUrl = typeof s.iosShortcutShareUrl === 'string' ? s.iosShortcutShareUrl.trim() : '';
+  s.wakeLockEnabled = s.wakeLockEnabled !== false;
+  s.vibrateEnabled = s.vibrateEnabled !== false;
+  s.androidWebhookUrl = typeof s.androidWebhookUrl === 'string' ? s.androidWebhookUrl.trim() : '';
+  return s;
+}
+
+export async function getSettings() {
+  const row = await getById('settings', 'pomodoro');
+  return sanitizeSettings(row ? row.value : null);
+}
+
+export async function updateSettings(nextSettings) {
+  const clean = sanitizeSettings(nextSettings);
+  const db = await openDb();
+  const tx = db.transaction('settings', 'readwrite');
+  tx.objectStore('settings').put({ key: 'pomodoro', value: clean, updatedAt: formatDateTime() });
+  await txDone(tx);
+  return clean;
+}
+
+export async function saveCustomAudio(slot, fileName, dataUrl) {
+  const db = await openDb();
+  const tx = db.transaction('settings', 'readwrite');
+  tx.objectStore('settings').put({
+    key: `customAudio_${slot}`,
+    value: { fileName, dataUrl },
+    updatedAt: formatDateTime()
+  });
+  await txDone(tx);
+}
+
+export async function getCustomAudio(slot) {
+  const row = await getById('settings', `customAudio_${slot}`);
+  return row ? row.value : null;
+}
+
+// ---------- Categories ----------
+
+export async function listCategories() {
+  const all = await getAllFromStore('categories');
+  return all
+    .filter((c) => !c.deletedAt)
+    .sort((a, b) => (a.sortOrder - b.sortOrder) || (a.id - b.id));
+}
+
+export async function createCategory(name, color) {
+  const clean = String(name || '').trim();
+  if (!clean) throw new Error('分類名稱不可空白');
+
+  const active = await listCategories();
+  if (active.some((c) => c.name === clean)) {
+    throw new Error('已存在相同名稱的分類');
+  }
+
+  const maxOrder = active.reduce((acc, c) => Math.max(acc, c.sortOrder || 0), 0);
+  const now = formatDateTime();
+  const rec = {
+    syncId: generateSyncId(),
+    name: clean,
+    color: color || '#4a89dc',
+    sortOrder: maxOrder + 1,
+    isHidden: false,
+    updatedAt: now,
+    deletedAt: null
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('categories', 'readwrite');
+  const id = await reqToPromise(tx.objectStore('categories').add(rec));
+  await txDone(tx);
+  notifyLocalMutation('category');
+  return { ...rec, id };
+}
+
+export async function updateCategory(id, name, color, isHidden) {
+  const clean = String(name || '').trim();
+  if (!clean) throw new Error('分類名稱不可空白');
+
+  const active = await listCategories();
+  if (active.some((c) => c.id !== id && c.name === clean)) {
+    throw new Error('已存在相同名稱的分類');
+  }
+
+  const db = await openDb();
+  const tx = db.transaction('categories', 'readwrite');
+  const store = tx.objectStore('categories');
+  const existing = await reqToPromise(store.get(id));
+  if (!existing || existing.deletedAt) {
+    throw new Error('找不到指定的分類');
+  }
+
+  const updated = {
+    ...existing,
+    name: clean,
+    color: color || existing.color,
+    isHidden: Boolean(isHidden),
+    updatedAt: formatDateTime()
+  };
+  store.put(updated);
+  await txDone(tx);
+  notifyLocalMutation('category');
+  return updated;
+}
+
+export async function deleteCategory(id) {
+  const db = await openDb();
+  const now = formatDateTime();
+  const tx = db.transaction(['categories', 'tasks'], 'readwrite');
+  const catStore = tx.objectStore('categories');
+  const taskStore = tx.objectStore('tasks');
+
+  const existing = await reqToPromise(catStore.get(id));
+  if (existing && !existing.deletedAt) {
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+    catStore.put(existing);
+  }
+
+  // ON DELETE SET NULL for tasks in this category
+  const allTasks = await reqToPromise(taskStore.getAll());
+  for (const t of allTasks) {
+    if (!t.deletedAt && t.categoryId === id) {
+      t.categoryId = null;
+      t.categorySyncId = null;
+      t.updatedAt = now;
+      taskStore.put(t);
+    }
+  }
+  await txDone(tx);
+  notifyLocalMutation('category');
+}
+
+// ---------- Tasks ----------
+
+export async function getTask(id) {
+  if (id === null || id === undefined) return null;
+  const t = await getById('tasks', id);
+  return t && !t.deletedAt ? t : null;
+}
+
+export async function createTask(input) {
+  const title = String(input.title || '').trim();
+  if (!title) throw new Error('任務名稱不可空白');
+
+  const now = formatDateTime();
+  const { scheduleType, scheduledDate } = normalizeSchedule(input.scheduleType, input.scheduledDate);
+  const { repeatRule, repeatInterval } = normalizeRepeat(input.repeatRule, input.repeatInterval);
+  const est = (input.estimatedPomodoros !== null && input.estimatedPomodoros !== undefined && Number(input.estimatedPomodoros) >= 0)
+    ? Math.round(Number(input.estimatedPomodoros))
+    : null;
+  const maxWm = est === 0 ? 1440 : 180;
+  const workMinutes = (input.workMinutes !== null && input.workMinutes !== undefined && Number(input.workMinutes) > 0)
+    ? clamp(Math.round(Number(input.workMinutes)), 1, maxWm)
+    : null;
+  const refCode = normalizeRefCode(input.refCode);
+  const notes = typeof input.notes === 'string' ? input.notes : '';
+
+  const categoryId = input.categoryId ? Number(input.categoryId) : null;
+  let categorySyncId = null;
+  if (categoryId) {
+    const cat = await getById('categories', categoryId);
+    if (cat && !cat.deletedAt) categorySyncId = cat.syncId || null;
+  }
+
+  const allTasks = await getAllFromStore('tasks');
+  const nextOrder = allTasks.reduce((acc, t) => Math.max(acc, t.sortOrder || 0), 0) + 1;
+
+  const rec = {
+    syncId: generateSyncId(),
+    title,
+    notes,
+    categoryId,
+    categorySyncId,
+    scheduleType,
+    scheduledDate,
+    estimatedPomodoros: est,
+    completedPomodoros: 0,
+    isCompleted: false,
+    completedAt: null,
+    sortOrder: nextOrder,
+    repeatRule,
+    repeatInterval,
+    repeatGenerated: false,
+    workMinutes,
+    refCode,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  const id = await reqToPromise(tx.objectStore('tasks').add(rec));
+  await txDone(tx);
+  notifyLocalMutation('task');
+  return { ...rec, id };
+}
+
+async function spawnNextRoutineIfNeeded(taskId) {
+  const task = await getTask(taskId);
+  if (!task || task.repeatRule === 'none' || task.repeatGenerated) {
+    return null;
+  }
+
+  const nextSched = computeNextSchedule(
+    task.scheduleType,
+    task.scheduledDate,
+    task.repeatRule,
+    task.repeatInterval
+  );
+
+  const created = await createTask({
+    title: task.title,
+    notes: '',
+    categoryId: task.categoryId,
+    scheduleType: nextSched.scheduleType,
+    scheduledDate: nextSched.scheduledDate,
+    estimatedPomodoros: task.estimatedPomodoros,
+    repeatRule: task.repeatRule,
+    repeatInterval: task.repeatInterval,
+    workMinutes: task.workMinutes,
+    refCode: task.refCode
+  });
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  const store = tx.objectStore('tasks');
+  const fresh = await reqToPromise(store.get(taskId));
+  if (fresh) {
+    fresh.repeatGenerated = true;
+    store.put(fresh);
+  }
+  await txDone(tx);
+  return created;
+}
+
+export async function updateTask(input) {
+  const title = String(input.title || '').trim();
+  if (!title) throw new Error('任務名稱不可空白');
+
+  const existing = await getTask(input.id);
+  if (!existing) throw new Error('找不到指定的任務');
+
+  const now = formatDateTime();
+  const { scheduleType, scheduledDate } = normalizeSchedule(input.scheduleType, input.scheduledDate);
+  const { repeatRule, repeatInterval } = normalizeRepeat(
+    input.repeatRule ?? existing.repeatRule,
+    input.repeatInterval ?? existing.repeatInterval
+  );
+  const est = (input.estimatedPomodoros !== null && input.estimatedPomodoros !== undefined && Number(input.estimatedPomodoros) >= 0)
+    ? Math.round(Number(input.estimatedPomodoros))
+    : null;
+  const maxWm = est === 0 ? 1440 : 180;
+  const workMinutes = (input.workMinutes !== null && input.workMinutes !== undefined && Number(input.workMinutes) > 0)
+    ? clamp(Math.round(Number(input.workMinutes)), 1, maxWm)
+    : null;
+  const refCode = normalizeRefCode(input.refCode);
+  const isCompleted = Boolean(input.isCompleted);
+  const completedAt = isCompleted ? (existing.completedAt || now) : null;
+
+  const categoryId = input.categoryId ? Number(input.categoryId) : null;
+  let categorySyncId = null;
+  if (categoryId) {
+    const cat = await getById('categories', categoryId);
+    if (cat && !cat.deletedAt) categorySyncId = cat.syncId || null;
+  }
+
+  const updated = {
+    ...existing,
+    title,
+    notes: typeof input.notes === 'string' ? input.notes : existing.notes,
+    categoryId,
+    categorySyncId,
+    scheduleType,
+    scheduledDate,
+    estimatedPomodoros: est,
+    isCompleted,
+    completedAt,
+    repeatRule,
+    repeatInterval,
+    workMinutes,
+    refCode,
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  tx.objectStore('tasks').put(updated);
+  await txDone(tx);
+
+  if (!existing.isCompleted && isCompleted) {
+    await spawnNextRoutineIfNeeded(input.id);
+  }
+  notifyLocalMutation('task');
+  return getTask(input.id);
+}
+
+export async function toggleTaskCompleted(id) {
+  const existing = await getTask(id);
+  if (!existing) throw new Error('找不到指定的任務');
+
+  const newDone = !existing.isCompleted;
+  const now = formatDateTime();
+  const updated = {
+    ...existing,
+    isCompleted: newDone,
+    completedAt: newDone ? now : null,
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  tx.objectStore('tasks').put(updated);
+  await txDone(tx);
+
+  if (newDone) {
+    await spawnNextRoutineIfNeeded(id);
+  }
+  notifyLocalMutation('task');
+  return getTask(id);
+}
+
+export async function markTaskCompleted(id, completedAt) {
+  const existing = await getTask(id);
+  if (!existing) return null;
+
+  const ts = completedAt || formatDateTime();
+  const updated = {
+    ...existing,
+    isCompleted: true,
+    completedAt: existing.completedAt || ts,
+    updatedAt: ts
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  tx.objectStore('tasks').put(updated);
+  await txDone(tx);
+
+  await spawnNextRoutineIfNeeded(id);
+  notifyLocalMutation('task');
+  return getTask(id);
+}
+
+export async function deleteTask(id) {
+  const db = await openDb();
+  const now = formatDateTime();
+  const tx = db.transaction('tasks', 'readwrite');
+  const store = tx.objectStore('tasks');
+  const existing = await reqToPromise(store.get(id));
+  if (existing && !existing.deletedAt) {
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+    store.put(existing);
+  }
+  await txDone(tx);
+  notifyLocalMutation('task');
+}
+
+export async function findNextIncompleteTask(excludeId, scheduledDate, dayStartHour = 0) {
+  const targetDate = scheduledDate || logicalTodayStr(dayStartHour);
+  const [allTasks, cats] = await Promise.all([
+    getAllFromStore('tasks'),
+    listCategories()
+  ]);
+  const hiddenCatIds = new Set(cats.filter((c) => c.isHidden).map((c) => c.id));
+
+  const candidates = allTasks
+    .filter((t) =>
+      !t.deletedAt &&
+      !t.isCompleted &&
+      t.id !== excludeId &&
+      t.scheduleType === 'day' &&
+      t.scheduledDate === targetDate &&
+      (t.estimatedPomodoros === null || t.estimatedPomodoros === undefined || t.estimatedPomodoros > 0) &&
+      (t.categoryId === null || !hiddenCatIds.has(t.categoryId))
+    )
+    .sort((a, b) => (a.sortOrder - b.sortOrder) || (a.id - b.id));
+
+  return candidates[0] || null;
+}
+
+export async function reorderTasks(taskIds) {
+  const db = await openDb();
+  const now = formatDateTime();
+  const tx = db.transaction('tasks', 'readwrite');
+  const store = tx.objectStore('tasks');
+  for (let i = 0; i < taskIds.length; i++) {
+    const t = await reqToPromise(store.get(taskIds[i]));
+    if (t && !t.deletedAt) {
+      t.sortOrder = i + 1;
+      t.updatedAt = now;
+      store.put(t);
+    }
+  }
+  await txDone(tx);
+  notifyLocalMutation('reorder');
+}
+
+// ---------- Sessions ----------
+
+export async function recordCompletedSession(taskId, phase, durationSeconds, startedAt, endedAt) {
+  const now = endedAt || formatDateTime();
+  let taskTitle = null;
+  let taskSyncId = null;
+
+  const db = await openDb();
+  const tx = db.transaction(['tasks', 'sessions'], 'readwrite');
+  const taskStore = tx.objectStore('tasks');
+  const sessStore = tx.objectStore('sessions');
+
+  let updatedTask = null;
+  if (taskId !== null && taskId !== undefined) {
+    const t = await reqToPromise(taskStore.get(taskId));
+    if (t && !t.deletedAt) {
+      taskTitle = t.title;
+      taskSyncId = t.syncId || null;
+      if (phase === 'work') {
+        t.completedPomodoros = (t.completedPomodoros || 0) + 1;
+        t.updatedAt = now;
+        taskStore.put(t);
+      }
+      updatedTask = { ...t };
+    }
+  }
+
+  const sessRec = {
+    syncId: generateSyncId(),
+    taskId: taskId ?? null,
+    taskSyncId,
+    taskTitle,
+    phase,
+    durationSeconds: Math.max(0, Math.round(Number(durationSeconds) || 0)),
+    startedAt: startedAt || now,
+    endedAt: now,
+    focusQuality: null,
+    updatedAt: now,
+    deletedAt: null
+  };
+  const sessionId = await reqToPromise(sessStore.add(sessRec));
+  await txDone(tx);
+  notifyLocalMutation('session');
+
+  return { updatedTask, sessionId };
+}
+
+export async function updateSessionFocusQuality(sessionId, quality) {
+  const valid = ['distracted', 'normal', 'flow'];
+  let norm = null;
+  if (quality === null || quality === undefined || quality === '') {
+    norm = null;
+  } else if (valid.includes(quality)) {
+    norm = quality;
+  } else {
+    throw new Error('不支援的專注品質狀態');
+  }
+
+  const db = await openDb();
+  const tx = db.transaction('sessions', 'readwrite');
+  const store = tx.objectStore('sessions');
+  const existing = await reqToPromise(store.get(sessionId));
+  if (!existing || existing.deletedAt) {
+    throw new Error('找不到指定的專注紀錄');
+  }
+  existing.focusQuality = norm;
+  existing.updatedAt = formatDateTime();
+  store.put(existing);
+  await txDone(tx);
+  notifyLocalMutation('session');
+  return existing;
+}
+
+export async function addManualSession(taskId, durationMinutes) {
+  const mins = Math.round(Number(durationMinutes));
+  if (!mins || mins < 1 || mins > 1440) {
+    throw new Error('補記耗時須介於 1～1440 分鐘');
+  }
+  const task = await getTask(taskId);
+  if (!task) throw new Error('找不到指定的任務');
+
+  const now = new Date();
+  const endedAt = formatDateTime(now);
+  const startedAt = formatDateTime(new Date(now.getTime() - mins * 60000));
+  const durationSeconds = mins * 60;
+
+  const rec = {
+    syncId: generateSyncId(),
+    taskId,
+    taskSyncId: task.syncId || null,
+    taskTitle: task.title,
+    phase: 'manual',
+    durationSeconds,
+    startedAt,
+    endedAt,
+    focusQuality: null,
+    updatedAt: endedAt,
+    deletedAt: null
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('sessions', 'readwrite');
+  const id = await reqToPromise(tx.objectStore('sessions').add(rec));
+  await txDone(tx);
+  notifyLocalMutation('session');
+  return { ...rec, id };
+}
+
+export async function deleteManualSession(sessionId) {
+  const db = await openDb();
+  const now = formatDateTime();
+  const tx = db.transaction('sessions', 'readwrite');
+  const store = tx.objectStore('sessions');
+  const existing = await reqToPromise(store.get(sessionId));
+  if (existing && !existing.deletedAt && existing.phase === 'manual') {
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+    store.put(existing);
+  }
+  await txDone(tx);
+  notifyLocalMutation('session');
+}
+
+export async function listSessionsForTask(taskId) {
+  const all = await getAllFromStore('sessions');
+  const taskSessions = all.filter((s) => !s.deletedAt && s.taskId === taskId);
+
+  const visibleSessions = taskSessions
+    .filter((s) => s.phase === 'work' || s.phase === 'work_partial' || s.phase === 'manual')
+    .sort((a, b) => (b.endedAt.localeCompare(a.endedAt)) || (b.id - a.id))
+    .slice(0, 100);
+
+  let workSecs = 0;
+  let breakSecs = 0;
+  let manualSecs = 0;
+  for (const s of taskSessions) {
+    if (s.phase === 'work' || s.phase === 'work_partial') {
+      workSecs += s.durationSeconds || 0;
+    } else if (
+      s.phase === 'shortBreak' ||
+      s.phase === 'longBreak' ||
+      s.phase === 'short_break' ||
+      s.phase === 'long_break'
+    ) {
+      breakSecs += s.durationSeconds || 0;
+    } else if (s.phase === 'manual') {
+      manualSecs += s.durationSeconds || 0;
+    }
+  }
+
+  return {
+    sessions: visibleSessions,
+    focusMinutes: Math.floor((workSecs + 30) / 60),
+    breakMinutes: Math.floor((breakSecs + 30) / 60),
+    manualMinutes: Math.floor((manualSecs + 30) / 60)
+  };
+}
+
+// ---------- Range Query & Stats ----------
+
+function matchesRange(t, range, start, end, monthKey, yearKey, monthWeekMin) {
+  const st = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
+  const sd = t.scheduledDate;
+  if (range === 'daily') {
+    return st === 'day' && sd === start;
+  }
+  if (range === 'weekly') {
+    return (
+      (st === 'day' && sd && sd >= start && sd <= end) ||
+      (st === 'week' && sd === start)
+    );
+  }
+  if (range === 'monthly') {
+    return (
+      (st === 'day' && sd && sd >= start && sd <= end) ||
+      (st === 'week' && sd && sd >= monthWeekMin && sd <= end) ||
+      (st === 'month' && sd === monthKey)
+    );
+  }
+  if (range === 'yearly') {
+    return (
+      (st === 'day' || st === 'week' || st === 'month' || st === 'year') &&
+      Boolean(sd && sd.startsWith(yearKey))
+    );
+  }
+  return true; // 'all'
+}
+
+function matchesCommonFilters(t, hiddenCatIds, categoryId, kwLower) {
+  if (t.deletedAt) return false;
+  if (t.categoryId !== null && hiddenCatIds.has(t.categoryId)) return false;
+
+  if (categoryId !== null && categoryId !== undefined) {
+    if (categoryId === -1) {
+      if (t.categoryId !== null) return false;
+    } else if (t.categoryId !== categoryId) {
+      return false;
+    }
+  }
+
+  if (kwLower) {
+    const inTitle = (t.title || '').toLowerCase().includes(kwLower);
+    const inNotes = (t.notes || '').toLowerCase().includes(kwLower);
+    const inRef = (t.refCode || '').toLowerCase().includes(kwLower);
+    if (!inTitle && !inNotes && !inRef) return false;
+  }
+
+  return true;
+}
+
+function computeRangeCount(baseTasks, range, start, end, monthKey, yearKey, monthWeekMin, defaultWm) {
+  let completed = 0;
+  let total = 0;
+  let estimatedPomodoros = 0;
+  let estimatedFocusMinutes = 0;
+  let estimatedOtherMinutes = 0;
+
+  for (const t of baseTasks) {
+    if (!matchesRange(t, range, start, end, monthKey, yearKey, monthWeekMin)) continue;
+    total += 1;
+    if (t.isCompleted) completed += 1;
+    const est = t.estimatedPomodoros ?? 0;
+    estimatedPomodoros += est;
+    if (est > 0) {
+      estimatedFocusMinutes += est * (t.workMinutes || defaultWm);
+    } else if (t.estimatedPomodoros === 0) {
+      estimatedOtherMinutes += t.workMinutes || 0;
+    }
+  }
+
+  return {
+    completed,
+    total,
+    estimatedPomodoros,
+    estimatedFocusMinutes,
+    estimatedOtherMinutes
+  };
+}
+
+export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
+  const defaultWm = clamp(Math.round(Number(defaultWorkMinutes) || 25), 1, 180);
+  const rolloverH = clamp(Math.round(Number(dayStartHour) || 0), 0, 6);
+  const todayStr = logicalTodayStr(rolloverH);
+  const anchor = parseYmd(q.anchorDate) || parseYmd(todayStr);
+
+  const dailyD = formatYmd(anchor);
+  const weekMon = mondayOfDate(anchor);
+  const weekStart = formatYmd(weekMon);
+  const weekEnd = formatYmd(addDays(weekMon, 6));
+
+  const monthFirst = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const nextMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1);
+  const monthKey = `${String(anchor.getFullYear()).padStart(4, '0')}-${String(anchor.getMonth() + 1).padStart(2, '0')}`;
+  const monthStart = formatYmd(monthFirst);
+  const monthEnd = formatYmd(addDays(nextMonth, -1));
+  const monthWeekMin = formatYmd(addDays(monthFirst, -6));
+
+  const yearKey = String(anchor.getFullYear()).padStart(4, '0');
+  const yearStart = `${yearKey}-01-01`;
+  const yearEnd = `${yearKey}-12-31`;
+
+  let rangeStart = null;
+  let rangeEnd = null;
+  if (q.range === 'daily') {
+    rangeStart = dailyD;
+    rangeEnd = dailyD;
+  } else if (q.range === 'weekly') {
+    rangeStart = weekStart;
+    rangeEnd = weekEnd;
+  } else if (q.range === 'monthly') {
+    rangeStart = monthStart;
+    rangeEnd = monthEnd;
+  } else if (q.range === 'yearly') {
+    rangeStart = yearStart;
+    rangeEnd = yearEnd;
+  }
+
+  const [allTasksRaw, allCats, allSessionsRaw] = await Promise.all([
+    getAllFromStore('tasks'),
+    listCategories(),
+    getAllFromStore('sessions')
+  ]);
+
+  const hiddenCatIds = new Set(allCats.filter((c) => c.isHidden).map((c) => c.id));
+  const kwLower = (q.search || '').trim().toLowerCase();
+  const baseTasks = allTasksRaw.filter((t) =>
+    matchesCommonFilters(t, hiddenCatIds, q.categoryId, kwLower)
+  );
+
+  const rangeCounts = {
+    daily: computeRangeCount(baseTasks, 'daily', dailyD, dailyD, monthKey, yearKey, monthWeekMin, defaultWm),
+    weekly: computeRangeCount(baseTasks, 'weekly', weekStart, weekEnd, monthKey, yearKey, monthWeekMin, defaultWm),
+    monthly: computeRangeCount(baseTasks, 'monthly', monthStart, monthEnd, monthKey, yearKey, monthWeekMin, defaultWm),
+    yearly: computeRangeCount(baseTasks, 'yearly', yearStart, yearEnd, monthKey, yearKey, monthWeekMin, defaultWm),
+    all: computeRangeCount(baseTasks, 'all', '', '', monthKey, yearKey, monthWeekMin, defaultWm)
+  };
+
+  let tasks = baseTasks.filter((t) => {
+    if (!matchesRange(t, q.range, rangeStart || '', rangeEnd || '', monthKey, yearKey, monthWeekMin)) {
+      return false;
+    }
+    if (q.status === 'active' && t.isCompleted) return false;
+    if (q.status === 'completed' && !t.isCompleted) return false;
+    return true;
+  });
+
+  // Sort: incomplete first, scheduledDate asc (nulls last), sortOrder asc, id asc
+  tasks.sort((a, b) => {
+    if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+    if (a.scheduledDate && b.scheduledDate) {
+      const cmp = a.scheduledDate.localeCompare(b.scheduledDate);
+      if (cmp !== 0) return cmp;
+    } else if (a.scheduledDate && !b.scheduledDate) {
+      return -1;
+    } else if (!a.scheduledDate && b.scheduledDate) {
+      return 1;
+    }
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.id - b.id;
+  });
+
+  // Overdue tasks only in daily view when viewing logical today
+  let overdueTasks = [];
+  if (q.range === 'daily' && rangeStart === todayStr) {
+    overdueTasks = baseTasks
+      .filter((t) => !t.isCompleted && t.scheduleType === 'day' && t.scheduledDate && t.scheduledDate < todayStr)
+      .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate) || (b.id - a.id));
+  }
+
+  // Unassigned weekly/monthly counts in daily view
+  let weekUnassignedCount = 0;
+  let monthUnassignedCount = 0;
+  if (q.range === 'daily') {
+    for (const t of baseTasks) {
+      if (t.isCompleted) continue;
+      if (t.scheduleType === 'week' && t.scheduledDate === weekStart) {
+        weekUnassignedCount += 1;
+      } else if (
+        (t.scheduleType === 'month' && t.scheduledDate === monthKey) ||
+        (t.scheduleType === 'week' && t.scheduledDate && t.scheduledDate >= monthWeekMin && t.scheduledDate <= monthEnd && t.scheduledDate !== weekStart)
+      ) {
+        monthUnassignedCount += 1;
+      }
+    }
+  }
+
+  // Yearly 12-month summaries
+  const monthSummaries = [];
+  if (q.range === 'yearly') {
+    for (let m = 1; m <= 12; m++) {
+      const prefix = `${yearKey}-${String(m).padStart(2, '0')}`;
+      let totalTasks = 0;
+      let completedTasks = 0;
+      let totalPomodoros = 0;
+      for (const t of tasks) {
+        if (t.scheduledDate && t.scheduledDate.startsWith(prefix)) {
+          totalTasks += 1;
+          if (t.isCompleted) completedTasks += 1;
+          totalPomodoros += t.completedPomodoros || 0;
+        }
+      }
+      monthSummaries.push({ month: m, totalTasks, completedTasks, totalPomodoros });
+    }
+  }
+
+  // Session stats by actual endedAt
+  let totalPomodorosInRange = 0;
+  let totalWorkSecs = 0;
+  let totalBreakSecs = 0;
+
+  let startTs = null;
+  let endTs = null;
+  if (rangeStart && rangeEnd) {
+    const hStr = String(rolloverH).padStart(2, '0');
+    startTs = `${rangeStart} ${hStr}:00:00`;
+    const endDateObj = parseYmd(rangeEnd);
+    const endNextStr = endDateObj ? formatYmd(addDays(endDateObj, 1)) : rangeEnd;
+    endTs = `${endNextStr} ${hStr}:00:00`;
+  }
+
+  for (const s of allSessionsRaw) {
+    if (s.deletedAt) continue;
+    if (startTs && endTs) {
+      if (!s.endedAt || s.endedAt < startTs || s.endedAt >= endTs) continue;
+    }
+    if (s.phase === 'work') {
+      totalPomodorosInRange += 1;
+      totalWorkSecs += s.durationSeconds || 0;
+    } else if (s.phase === 'work_partial') {
+      totalWorkSecs += s.durationSeconds || 0;
+    } else if (
+      s.phase === 'shortBreak' ||
+      s.phase === 'longBreak' ||
+      s.phase === 'short_break' ||
+      s.phase === 'long_break'
+    ) {
+      totalBreakSecs += s.durationSeconds || 0;
+    }
+  }
+
+  return {
+    rangeStart,
+    rangeEnd,
+    tasks,
+    overdueTasks,
+    monthSummaries,
+    rangeCounts,
+    totalPomodorosInRange,
+    totalFocusMinutesInRange: Math.floor(totalWorkSecs / 60),
+    totalBreakMinutesInRange: Math.floor(totalBreakSecs / 60),
+    weekUnassignedCount,
+    monthUnassignedCount
+  };
+}
+
+// ---------- Export (Desktop v1.1.0 Compatible) ----------
+
+export async function buildExportBundle() {
+  const [cats, allTasks, allSessions] = await Promise.all([
+    listCategories(),
+    getAllFromStore('tasks'),
+    getAllFromStore('sessions')
+  ]);
+
+  const categories = cats.map((c) => ({
+    id: c.id,
+    name: c.name,
+    color: c.color,
+    sortOrder: c.sortOrder,
+    isHidden: Boolean(c.isHidden)
+  }));
+
+  const tasks = allTasks
+    .filter((t) => !t.deletedAt)
+    .sort((a, b) => a.id - b.id)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      notes: t.notes || '',
+      categoryId: t.categoryId ?? null,
+      scheduleType: t.scheduleType || (t.scheduledDate ? 'day' : 'none'),
+      scheduledDate: t.scheduledDate ?? null,
+      estimatedPomodoros: t.estimatedPomodoros ?? null,
+      completedPomodoros: t.completedPomodoros || 0,
+      isCompleted: Boolean(t.isCompleted),
+      completedAt: t.completedAt ?? null,
+      sortOrder: t.sortOrder || 0,
+      repeatRule: t.repeatRule || 'none',
+      repeatInterval: t.repeatInterval || 1,
+      workMinutes: t.workMinutes ?? null,
+      refCode: t.refCode ?? null,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt
+    }));
+
+  const sessions = allSessions
+    .filter((s) => !s.deletedAt)
+    .sort((a, b) => b.endedAt.localeCompare(a.endedAt))
+    .map((s) => ({
+      id: s.id,
+      taskId: s.taskId ?? null,
+      taskTitle: s.taskTitle ?? null,
+      phase: s.phase,
+      durationSeconds: s.durationSeconds || 0,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      focusQuality: s.focusQuality ?? null
+    }));
+
+  return {
+    exportedAt: formatDateTime(),
+    version: '1.1.0',
+    categories,
+    tasks,
+    sessions
+  };
+}
+
+function csvEscape(field) {
+  const str = String(field ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export async function buildCsvExport() {
+  const bundle = await buildExportBundle();
+  const catMap = new Map(bundle.categories.map((c) => [c.id, c.name]));
+  const focusSecsMap = new Map();
+  const breakSecsMap = new Map();
+  const manualSecsMap = new Map();
+
+  for (const s of bundle.sessions) {
+    if (s.taskId == null) continue;
+    if (s.phase === 'work' || s.phase === 'work_partial') {
+      focusSecsMap.set(s.taskId, (focusSecsMap.get(s.taskId) || 0) + (s.durationSeconds || 0));
+    } else if (
+      s.phase === 'shortBreak' ||
+      s.phase === 'longBreak' ||
+      s.phase === 'short_break' ||
+      s.phase === 'long_break'
+    ) {
+      breakSecsMap.set(s.taskId, (breakSecsMap.get(s.taskId) || 0) + (s.durationSeconds || 0));
+    } else if (s.phase === 'manual') {
+      manualSecsMap.set(s.taskId, (manualSecsMap.get(s.taskId) || 0) + (s.durationSeconds || 0));
+    }
+  }
+
+  let out = '\uFEFF';
+  out += 'ID,任務名稱,分類,編號/單號,排定日期,狀態,已完成番茄數,預估番茄數,專注總時長(分鐘),休息總時長(分鐘),補記耗時(分鐘),建立時間,完成時間,備註\r\n';
+
+  for (const t of bundle.tasks) {
+    const catName = (t.categoryId != null && catMap.get(t.categoryId)) || '未分類';
+    const refCode = t.refCode || '';
+    const status = t.isCompleted ? '已完成' : '進行中';
+    const est = t.estimatedPomodoros !== null && t.estimatedPomodoros !== undefined ? String(t.estimatedPomodoros) : '';
+    const focusMins = Math.floor(((focusSecsMap.get(t.id) || 0) + 30) / 60);
+    const breakMins = Math.floor(((breakSecsMap.get(t.id) || 0) + 30) / 60);
+    const manualMins = Math.floor(((manualSecsMap.get(t.id) || 0) + 30) / 60);
+
+    let sched = '未排期';
+    if (t.scheduledDate) {
+      if (t.scheduleType === 'week') sched = `${t.scheduledDate} (週)`;
+      else if (t.scheduleType === 'month') sched = `${t.scheduledDate} (月)`;
+      else if (t.scheduleType === 'year') sched = `${t.scheduledDate} (年)`;
+      else if (t.scheduleType === 'day') sched = t.scheduledDate;
+    }
+
+    const row = [
+      String(t.id),
+      csvEscape(t.title),
+      csvEscape(catName),
+      csvEscape(refCode),
+      csvEscape(sched),
+      csvEscape(status),
+      String(t.completedPomodoros || 0),
+      est,
+      String(focusMins),
+      String(breakMins),
+      String(manualMins),
+      csvEscape(t.createdAt || ''),
+      csvEscape(t.completedAt || ''),
+      csvEscape(t.notes || '')
+    ].join(',');
+    out += row + '\r\n';
+  }
+  return out;
+}
+
+// ---------- Import (Desktop v1.1.0 Compatible) ----------
+
+export async function importBundle(bundle, mode = 'merge') {
+  if (mode !== 'merge' && mode !== 'overwrite') {
+    throw new Error('不支援的匯入模式');
+  }
+  if (!bundle || typeof bundle !== 'object') {
+    throw new Error('無效的 JSON 備份格式');
+  }
+
+  const inCats = Array.isArray(bundle.categories) ? bundle.categories : [];
+  const inTasks = Array.isArray(bundle.tasks) ? bundle.tasks : [];
+  const inSessions = Array.isArray(bundle.sessions) ? bundle.sessions : [];
+
+  const db = await openDb();
+  const tx = db.transaction(['categories', 'tasks', 'sessions'], 'readwrite');
+  const catStore = tx.objectStore('categories');
+  const taskStore = tx.objectStore('tasks');
+  const sessStore = tx.objectStore('sessions');
+
+  if (mode === 'overwrite') {
+    await reqToPromise(sessStore.clear());
+    await reqToPromise(taskStore.clear());
+    await reqToPromise(catStore.clear());
+  }
+
+  const existingCats = mode === 'merge' ? (await reqToPromise(catStore.getAll())).filter((c) => !c.deletedAt) : [];
+  const existingTasks = mode === 'merge' ? (await reqToPromise(taskStore.getAll())).filter((t) => !t.deletedAt) : [];
+  const existingSessions = mode === 'merge' ? (await reqToPromise(sessStore.getAll())).filter((s) => !s.deletedAt) : [];
+
+  const catNameMap = new Map(existingCats.map((c) => [c.name.trim(), c]));
+  const taskSigMap = new Map(
+    existingTasks.map((t) => [`${t.title}\u0000${t.scheduledDate || ''}\u0000${t.createdAt || ''}`, t])
+  );
+  const sessSigSet = new Set(
+    existingSessions.map((s) => `${s.startedAt}\u0000${s.endedAt}\u0000${s.phase}`)
+  );
+
+  const catIdMap = new Map(); // oldId -> { id, syncId }
+  const taskIdMap = new Map(); // oldId -> { id, syncId }
+
+  let categoriesAdded = 0;
+  let tasksAdded = 0;
+  let sessionsAdded = 0;
+  const now = formatDateTime();
+
+  // 1. Categories
+  for (const c of inCats) {
+    const cleanName = String(c.name || '').trim();
+    if (!cleanName) continue;
+    const found = catNameMap.get(cleanName);
+    if (found) {
+      catIdMap.set(c.id, { id: found.id, syncId: found.syncId });
+    } else {
+      const rec = {
+        syncId: c.syncId || generateSyncId(),
+        name: cleanName,
+        color: c.color || '#4a89dc',
+        sortOrder: Number(c.sortOrder) || 0,
+        isHidden: Boolean(c.isHidden),
+        updatedAt: c.updatedAt || now,
+        deletedAt: null
+      };
+      const newId = await reqToPromise(catStore.add(rec));
+      const full = { ...rec, id: newId };
+      catNameMap.set(cleanName, full);
+      catIdMap.set(c.id, { id: newId, syncId: rec.syncId });
+      categoriesAdded += 1;
+    }
+  }
+
+  // 2. Tasks
+  for (const t of inTasks) {
+    const mappedCat = t.categoryId != null ? catIdMap.get(t.categoryId) : null;
+    const sig = `${t.title || ''}\u0000${t.scheduledDate || ''}\u0000${t.createdAt || ''}`;
+    const found = mode === 'merge' ? taskSigMap.get(sig) : null;
+    if (found) {
+      taskIdMap.set(t.id, { id: found.id, syncId: found.syncId });
+    } else {
+      const { scheduleType, scheduledDate } = normalizeSchedule(t.scheduleType, t.scheduledDate);
+      const { repeatRule, repeatInterval } = normalizeRepeat(t.repeatRule, t.repeatInterval);
+      const est = (t.estimatedPomodoros !== null && t.estimatedPomodoros !== undefined && Number(t.estimatedPomodoros) >= 0)
+        ? Math.round(Number(t.estimatedPomodoros))
+        : null;
+      const maxWm = est === 0 ? 1440 : 180;
+      const workMinutes = (t.workMinutes !== null && t.workMinutes !== undefined && Number(t.workMinutes) > 0)
+        ? clamp(Math.round(Number(t.workMinutes)), 1, maxWm)
+        : null;
+      const isDone = Boolean(t.isCompleted);
+      const rec = {
+        syncId: t.syncId || generateSyncId(),
+        title: String(t.title || '').trim() || '未命名任務',
+        notes: typeof t.notes === 'string' ? t.notes : '',
+        categoryId: mappedCat ? mappedCat.id : null,
+        categorySyncId: mappedCat ? mappedCat.syncId : null,
+        scheduleType,
+        scheduledDate,
+        estimatedPomodoros: est,
+        completedPomodoros: Math.max(0, Math.round(Number(t.completedPomodoros) || 0)),
+        isCompleted: isDone,
+        completedAt: t.completedAt || null,
+        sortOrder: Number(t.sortOrder) || 0,
+        repeatRule,
+        repeatInterval,
+        repeatGenerated: isDone,
+        workMinutes,
+        refCode: normalizeRefCode(t.refCode),
+        createdAt: t.createdAt || now,
+        updatedAt: t.updatedAt || now,
+        deletedAt: null
+      };
+      const newId = await reqToPromise(taskStore.add(rec));
+      const full = { ...rec, id: newId };
+      taskSigMap.set(sig, full);
+      taskIdMap.set(t.id, { id: newId, syncId: rec.syncId });
+      tasksAdded += 1;
+    }
+  }
+
+  // 3. Sessions
+  for (const s of inSessions) {
+    const mappedTask = s.taskId != null ? taskIdMap.get(s.taskId) : null;
+    const sig = `${s.startedAt || ''}\u0000${s.endedAt || ''}\u0000${s.phase || ''}`;
+    if (mode === 'merge' && sessSigSet.has(sig)) continue;
+
+    const validQ = ['distracted', 'normal', 'flow'];
+    const focusQuality = validQ.includes(s.focusQuality) ? s.focusQuality : null;
+    const rec = {
+      syncId: s.syncId || generateSyncId(),
+      taskId: mappedTask ? mappedTask.id : null,
+      taskSyncId: mappedTask ? mappedTask.syncId : null,
+      taskTitle: s.taskTitle ?? null,
+      phase: s.phase || 'work',
+      durationSeconds: Math.max(0, Math.round(Number(s.durationSeconds) || 0)),
+      startedAt: s.startedAt || now,
+      endedAt: s.endedAt || now,
+      focusQuality,
+      updatedAt: s.updatedAt || s.endedAt || now,
+      deletedAt: null
+    };
+    await reqToPromise(sessStore.add(rec));
+    sessSigSet.add(sig);
+    sessionsAdded += 1;
+  }
+
+  await txDone(tx);
+  notifyLocalMutation('import');
+  return { categoriesAdded, tasksAdded, sessionsAdded };
+}
+
+// ---------- Cloud Sync Primitives & Pre-Sync Safety Snapshots ----------
+
+export async function getSyncMeta() {
+  const row = await getById('settings', 'sync_meta');
+  return row && row.value ? row.value : {
+    token: null,
+    user: null,
+    lastSyncAt: null,
+    lastLocalSyncAt: null
+  };
+}
+
+export async function saveSyncMeta(meta) {
+  const db = await openDb();
+  const tx = db.transaction('settings', 'readwrite');
+  tx.objectStore('settings').put({
+    key: 'sync_meta',
+    value: {
+      token: meta.token || null,
+      user: meta.user || null,
+      lastSyncAt: meta.lastSyncAt || null,
+      lastLocalSyncAt: meta.lastLocalSyncAt || null
+    },
+    updatedAt: formatDateTime()
+  });
+  await txDone(tx);
+}
+
+export async function clearSyncMeta() {
+  await saveSyncMeta({ token: null, user: null, lastSyncAt: null, lastLocalSyncAt: null });
+}
+
+export async function collectLocalChangesSince(lastLocalSyncAt) {
+  const [cats, tasks, sessions] = await Promise.all([
+    getAllFromStore('categories'),
+    getAllFromStore('tasks'),
+    getAllFromStore('sessions')
+  ]);
+
+  const catSyncById = new Map(cats.map((c) => [c.id, c.syncId]));
+  const taskSyncById = new Map(tasks.map((t) => [t.id, t.syncId]));
+
+  const isChanged = (r) => !lastLocalSyncAt || !r.updatedAt || r.updatedAt >= lastLocalSyncAt;
+
+  return {
+    categories: cats.filter(isChanged).map((c) => ({
+      syncId: c.syncId,
+      name: c.name,
+      color: c.color,
+      sortOrder: c.sortOrder || 0,
+      isHidden: Boolean(c.isHidden),
+      updatedAt: c.updatedAt,
+      deletedAt: c.deletedAt || null
+    })),
+    tasks: tasks.filter(isChanged).map((t) => ({
+      syncId: t.syncId,
+      title: t.title,
+      notes: t.notes || '',
+      categorySyncId: t.categorySyncId || (t.categoryId != null ? (catSyncById.get(t.categoryId) || null) : null),
+      scheduleType: t.scheduleType || 'none',
+      scheduledDate: t.scheduledDate || null,
+      estimatedPomodoros: t.estimatedPomodoros ?? null,
+      completedPomodoros: t.completedPomodoros || 0,
+      isCompleted: Boolean(t.isCompleted),
+      completedAt: t.completedAt || null,
+      sortOrder: t.sortOrder || 0,
+      repeatRule: t.repeatRule || 'none',
+      repeatInterval: t.repeatInterval || 1,
+      repeatGenerated: Boolean(t.repeatGenerated),
+      workMinutes: t.workMinutes ?? null,
+      refCode: t.refCode || null,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+      deletedAt: t.deletedAt || null
+    })),
+    sessions: sessions.filter(isChanged).map((s) => ({
+      syncId: s.syncId,
+      taskSyncId: s.taskSyncId || (s.taskId != null ? (taskSyncById.get(s.taskId) || null) : null),
+      taskTitle: s.taskTitle || null,
+      phase: s.phase,
+      durationSeconds: s.durationSeconds || 0,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      focusQuality: s.focusQuality || null,
+      updatedAt: s.updatedAt || s.endedAt,
+      deletedAt: s.deletedAt || null
+    }))
+  };
+}
+
+export async function applyRemoteChanges(remote) {
+  const inCats = Array.isArray(remote?.categories) ? remote.categories : [];
+  const inTasks = Array.isArray(remote?.tasks) ? remote.tasks : [];
+  const inSessions = Array.isArray(remote?.sessions) ? remote.sessions : [];
+
+  if (!inCats.length && !inTasks.length && !inSessions.length) {
+    return { categoriesApplied: 0, tasksApplied: 0, sessionsApplied: 0 };
+  }
+
+  const db = await openDb();
+  const tx = db.transaction(['categories', 'tasks', 'sessions'], 'readwrite');
+  const catStore = tx.objectStore('categories');
+  const taskStore = tx.objectStore('tasks');
+  const sessStore = tx.objectStore('sessions');
+
+  let categoriesApplied = 0;
+  let tasksApplied = 0;
+  let sessionsApplied = 0;
+
+  // 1. Categories
+  const localCats = await reqToPromise(catStore.getAll());
+  const catBySyncId = new Map(localCats.map((c) => [c.syncId, c]));
+  const activeCatByName = new Map(
+    localCats.filter((c) => !c.deletedAt).map((c) => [c.name.trim(), c])
+  );
+
+  for (const rc of inCats) {
+    if (!rc || !rc.syncId) continue;
+    const existing = catBySyncId.get(rc.syncId);
+    if (existing) {
+      if (!existing.updatedAt || (rc.updatedAt && rc.updatedAt >= existing.updatedAt)) {
+        const merged = {
+          ...existing,
+          name: rc.name,
+          color: rc.color,
+          sortOrder: rc.sortOrder || 0,
+          isHidden: Boolean(rc.isHidden),
+          updatedAt: rc.updatedAt,
+          deletedAt: rc.deletedAt || null
+        };
+        catStore.put(merged);
+        catBySyncId.set(rc.syncId, merged);
+        categoriesApplied += 1;
+      }
+    } else if (!rc.deletedAt && activeCatByName.has(String(rc.name || '').trim())) {
+      // Adopt remote syncId on matching default category to avoid duplicates across devices
+      const sameNameCat = activeCatByName.get(String(rc.name || '').trim());
+      const oldSyncId = sameNameCat.syncId;
+      const merged = {
+        ...sameNameCat,
+        syncId: rc.syncId,
+        color: rc.color || sameNameCat.color,
+        sortOrder: rc.sortOrder ?? sameNameCat.sortOrder,
+        isHidden: Boolean(rc.isHidden),
+        updatedAt: rc.updatedAt > sameNameCat.updatedAt ? rc.updatedAt : sameNameCat.updatedAt,
+        deletedAt: null
+      };
+      catStore.put(merged);
+      catBySyncId.delete(oldSyncId);
+      catBySyncId.set(rc.syncId, merged);
+      categoriesApplied += 1;
+    } else {
+      const rec = {
+        syncId: rc.syncId,
+        name: rc.name,
+        color: rc.color || '#4a89dc',
+        sortOrder: rc.sortOrder || 0,
+        isHidden: Boolean(rc.isHidden),
+        updatedAt: rc.updatedAt,
+        deletedAt: rc.deletedAt || null
+      };
+      const newId = await reqToPromise(catStore.add(rec));
+      catBySyncId.set(rc.syncId, { ...rec, id: newId });
+      categoriesApplied += 1;
+    }
+  }
+
+  // 2. Tasks
+  const localTasks = await reqToPromise(taskStore.getAll());
+  const taskBySyncId = new Map(localTasks.map((t) => [t.syncId, t]));
+
+  for (const rt of inTasks) {
+    if (!rt || !rt.syncId) continue;
+    const mappedCat = rt.categorySyncId ? catBySyncId.get(rt.categorySyncId) : null;
+    const categoryId = mappedCat && !mappedCat.deletedAt ? mappedCat.id : null;
+
+    const existing = taskBySyncId.get(rt.syncId);
+    if (existing) {
+      if (!existing.updatedAt || (rt.updatedAt && rt.updatedAt >= existing.updatedAt)) {
+        const merged = {
+          ...existing,
+          title: rt.title,
+          notes: rt.notes || '',
+          categoryId,
+          categorySyncId: rt.categorySyncId || null,
+          scheduleType: rt.scheduleType || 'none',
+          scheduledDate: rt.scheduledDate || null,
+          estimatedPomodoros: rt.estimatedPomodoros ?? null,
+          completedPomodoros: rt.completedPomodoros || 0,
+          isCompleted: Boolean(rt.isCompleted),
+          completedAt: rt.completedAt || null,
+          sortOrder: rt.sortOrder || 0,
+          repeatRule: rt.repeatRule || 'none',
+          repeatInterval: rt.repeatInterval || 1,
+          repeatGenerated: Boolean(rt.repeatGenerated),
+          workMinutes: rt.workMinutes ?? null,
+          refCode: rt.refCode || null,
+          createdAt: rt.createdAt || existing.createdAt,
+          updatedAt: rt.updatedAt,
+          deletedAt: rt.deletedAt || null
+        };
+        taskStore.put(merged);
+        taskBySyncId.set(rt.syncId, merged);
+        tasksApplied += 1;
+      }
+    } else {
+      const rec = {
+        syncId: rt.syncId,
+        title: rt.title,
+        notes: rt.notes || '',
+        categoryId,
+        categorySyncId: rt.categorySyncId || null,
+        scheduleType: rt.scheduleType || 'none',
+        scheduledDate: rt.scheduledDate || null,
+        estimatedPomodoros: rt.estimatedPomodoros ?? null,
+        completedPomodoros: rt.completedPomodoros || 0,
+        isCompleted: Boolean(rt.isCompleted),
+        completedAt: rt.completedAt || null,
+        sortOrder: rt.sortOrder || 0,
+        repeatRule: rt.repeatRule || 'none',
+        repeatInterval: rt.repeatInterval || 1,
+        repeatGenerated: Boolean(rt.repeatGenerated),
+        workMinutes: rt.workMinutes ?? null,
+        refCode: rt.refCode || null,
+        createdAt: rt.createdAt || rt.updatedAt,
+        updatedAt: rt.updatedAt,
+        deletedAt: rt.deletedAt || null
+      };
+      const newId = await reqToPromise(taskStore.add(rec));
+      taskBySyncId.set(rt.syncId, { ...rec, id: newId });
+      tasksApplied += 1;
+    }
+  }
+
+  // 3. Sessions
+  const localSessions = await reqToPromise(sessStore.getAll());
+  const sessBySyncId = new Map(localSessions.map((s) => [s.syncId, s]));
+
+  for (const rs of inSessions) {
+    if (!rs || !rs.syncId) continue;
+    const mappedTask = rs.taskSyncId ? taskBySyncId.get(rs.taskSyncId) : null;
+    const taskId = mappedTask ? mappedTask.id : null;
+
+    const existing = sessBySyncId.get(rs.syncId);
+    if (existing) {
+      if (!existing.updatedAt || (rs.updatedAt && rs.updatedAt >= existing.updatedAt)) {
+        const merged = {
+          ...existing,
+          taskId,
+          taskSyncId: rs.taskSyncId || null,
+          taskTitle: rs.taskTitle || null,
+          phase: rs.phase,
+          durationSeconds: rs.durationSeconds || 0,
+          startedAt: rs.startedAt,
+          endedAt: rs.endedAt,
+          focusQuality: rs.focusQuality || null,
+          updatedAt: rs.updatedAt,
+          deletedAt: rs.deletedAt || null
+        };
+        sessStore.put(merged);
+        sessBySyncId.set(rs.syncId, merged);
+        sessionsApplied += 1;
+      }
+    } else {
+      const rec = {
+        syncId: rs.syncId,
+        taskId,
+        taskSyncId: rs.taskSyncId || null,
+        taskTitle: rs.taskTitle || null,
+        phase: rs.phase,
+        durationSeconds: rs.durationSeconds || 0,
+        startedAt: rs.startedAt,
+        endedAt: rs.endedAt,
+        focusQuality: rs.focusQuality || null,
+        updatedAt: rs.updatedAt || rs.endedAt,
+        deletedAt: rs.deletedAt || null
+      };
+      const newId = await reqToPromise(sessStore.add(rec));
+      sessBySyncId.set(rs.syncId, { ...rec, id: newId });
+      sessionsApplied += 1;
+    }
+  }
+
+  await txDone(tx);
+  return { categoriesApplied, tasksApplied, sessionsApplied };
+}
+
+export async function saveSafetySnapshot(reason = 'pre-sync') {
+  try {
+    const bundle = await buildExportBundle();
+    const today = formatYmd(new Date());
+    const row = await getById('settings', 'safety_snapshots');
+    let list = Array.isArray(row?.value) ? row.value : [];
+
+    // Keep at most one snapshot per day (plus latest pre-first-sync), max 7 snapshots
+    list = list.filter((s) => !(s.date === today && s.reason === reason));
+    list.unshift({
+      date: today,
+      createdAt: formatDateTime(),
+      reason,
+      bundle
+    });
+    if (list.length > 7) list = list.slice(0, 7);
+
+    const db = await openDb();
+    const tx = db.transaction('settings', 'readwrite');
+    tx.objectStore('settings').put({
+      key: 'safety_snapshots',
+      value: list,
+      updatedAt: formatDateTime()
+    });
+    await txDone(tx);
+  } catch (_) {}
+}
+
+export async function listSafetySnapshots() {
+  const row = await getById('settings', 'safety_snapshots');
+  return Array.isArray(row?.value) ? row.value : [];
+}

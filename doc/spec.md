@@ -1,0 +1,234 @@
+# PomodoroTaskWeb — 技術與功能規格書（v0.1 規劃版）
+
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v1.1.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，供後續各階段開發、測試與跨裝置同步設計使用。
+
+---
+
+## 1. 專案定位與核心原則
+
+* **專案名稱**：`PomodoroTaskWeb`（與桌面版 `PomodoroTaskClock` 成對命名，聚焦「番茄鐘＋任務管理」，不含桌面浮動指針時鐘）
+* **目標平台**：
+  * 桌面／行動端瀏覽器（Chrome、Safari、Edge）
+  * iOS / Android「加入主畫面」PWA（Progressive Web App）
+* **核心原則**：
+  1. **離線優先（Offline-First）**：所有資料與計時狀態均以本機 `IndexedDB`（與 `localStorage`）為第一真相來源，斷網、飛航模式皆可秒開、記任務、計時與結算。
+  2. **零打包／輕量化**：延續桌面版原生 HTML5 / CSS / ES Modules 風格，無複雜前端框架與建置負擔，直接由靜態檔案部署至 Cloudflare Pages（永久免費、無頻寬上限）。
+  3. **零蘋果稅（免 App Store 年費）**：透過 PWA + iOS 捷徑（`shortcuts://`）連動系統原生計時器達成 iOS 離線鎖屏響鈴與靈動島倒數。
+  4. **與桌面版 `.exe` 無縫相容**：
+     * Phase 1–2：完全相容桌面版 `v1.1.0` 之 JSON 備份（匯出／合併匯入／覆蓋還原）與 UTF-8 BOM CSV 匯出，**桌面 `.exe` 零變動即可互通資料**。
+     * Phase 3–4：導入 Cloudflare Workers + D1（SQLite）支援 **50 人以內模式 A（獨立個人帳號）** 之背景增量雙向同步，並為桌面版提供選用之 `v1.2.0` 雲端同步擴充。
+
+---
+
+## 2. 系統架構與目錄規劃
+
+```text
+PomodoroTaskWeb/
+├── doc/
+│   ├── spec.md                 # 本技術與功能規格書
+│   └── dev-plan.md             # 分階段開發與測試計畫
+├── web/                        # PWA 靜態前端（部署至 Cloudflare Pages）
+│   ├── index.html              # 主頁面（改寫自 PomodoroTaskClock/ui/pomodoro.html）
+│   ├── manifest.webmanifest    # PWA Manifest（圖示、standalone 顯示模式、主題色）
+│   ├── sw.js                   # Service Worker（App Shell 離線快取策略）
+│   ├── icons/                  # PWA 192x192 / 512x512 / apple-touch-icon
+│   ├── css/
+│   │   └── app.css             # 核心樣式 + 手機 RWD 斷點（抽屜改 Bottom Sheet / 全螢幕）
+│   └── js/
+│       ├── app.js              # UI 互動與畫面渲染（改寫自 pomodoro.js，抽離 IPC 依賴）
+│       ├── storage-idb.js      # IndexedDB 資料層（CRUD、查詢、統計、Routine、匯出入）
+│       ├── timer-engine.js     # endAt 時間戳防漂移番茄鐘狀態機
+│       ├── sound.js            # Web Audio 柔和合成音 + 本機音檔（選用）
+│       ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、Android 輔助提醒
+│       └── sync-client.js      # Phase 3：Cloudflare Workers 增量雙向同步客戶端
+└── worker/                     # Phase 3：Cloudflare Workers + D1 同步後端
+    ├── wrangler.toml           # Cloudflare 部署與 D1 綁定設定
+    ├── schema.sql              # D1（SQLite）多用戶資料表與索引定義
+    └── src/
+        ├── index.js            # 路由、CORS、大小限制、錯誤處理
+        ├── auth.js             # 50 人獨立帳號／邀請制 Token 或 OAuth + JWT 驗證
+        └── sync.js             # 增量雙向同步 API（/api/sync/pull, /api/sync/push）
+```
+
+---
+
+## 3. 資料模型設計（相容桌面版 v1.1.0 並預留雲端同步欄位）
+
+### 3.1 IndexedDB Object Stores（本機資料庫：`pomodoro_task_web`）
+
+所有記錄均採用與桌面版 `models.rs` 一致的 **camelCase** 欄位命名，並預先內建同步所需欄位（`syncId`、`updatedAt`、`deletedAt`），避免日後重構：
+
+1. **`categories`（任務分類）**
+   * `id`: 本機自增整數（相容既有 UI 邏輯）
+   * `syncId`: `string`（UUID v4，全域唯一鍵，供跨裝置同步去重）
+   * `name`: `string`
+   * `color`: `string`（預設 `#4a89dc`）
+   * `sortOrder`: `number`（預設 `0`）
+   * `isHidden`: `boolean`（預設 `false`）
+   * `updatedAt`: `string`（ISO-8601 UTC 或 `YYYY-MM-DD HH:mm:ss`）
+   * `deletedAt`: `string | null`（軟刪除 Tombstone，預設 `null`）
+
+2. **`tasks`（任務清單）**
+   * `id`: 本機自增整數
+   * `syncId`: `string`（UUID v4）
+   * `title`: `string`
+   * `notes`: `string`（預設 `""`）
+   * `categoryId`: `number | null`（另存 `categorySyncId` 供雲端關聯對應）
+   * `scheduleType`: `'none' | 'day' | 'week' | 'month' | 'year'`（預設 `'day'`）
+   * `scheduledDate`: `string | null`（`YYYY-MM-DD` / 週一 `YYYY-MM-DD` / `YYYY-MM` / `YYYY` / `null`）
+   * `estimatedPomodoros`: `number | null`（預設 `1`；`0` = 純待辦不可計時；`null` = 無上限可計時）
+   * `completedPomodoros`: `number`（預設 `0`）
+   * `isCompleted`: `boolean`（預設 `false`）
+   * `completedAt`: `string | null`
+   * `sortOrder`: `number`（預設 `0`）
+   * `repeatRule`: `'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'custom_days'`
+   * `repeatInterval`: `number`（`1–365`，預設 `1`）
+   * `repeatGenerated`: `boolean`（防重複產生下一期旗標）
+   * `workMinutes`: `number | null`（專注任務 `1–180` 分；純待辦 `1–1440` 分；`null` 跟隨全域）
+   * `createdAt`: `string`
+   * `updatedAt`: `string`
+   * `deletedAt`: `string | null`
+
+3. **`sessions`（專注與補記耗時紀錄，對應桌面版 `pomodoro_sessions`）**
+   * `id`: 本機自增整數
+   * `syncId`: `string`（UUID v4）
+   * `taskId`: `number | null`（另存 `taskSyncId` 供雲端關聯）
+   * `taskTitle`: `string | null`（歷史名稱快照）
+   * `phase`: `'work' | 'shortBreak' | 'longBreak' | 'manual'`
+   * `durationSeconds`: `number`
+   * `startedAt`: `string`
+   * `endedAt`: `string`
+   * `focusQuality`: `'distracted' | 'normal' | 'flow' | null`
+   * `updatedAt`: `string`
+   * `deletedAt`: `string | null`
+
+4. **`settings`（番茄鐘、音效、手機捷徑與同步設定）**
+   * 以 key-value 儲存：
+     * 番茄鐘設定（`workMinutes`、`shortBreakMinutes`、`longBreakMinutes`、`longBreakEnabled`、`longBreakInterval`、`autoCompleteOnTarget`、`autoStartBreak`、`autoStartNextWork`）
+     * 音效設定（音量、靜音、三階段內建音效開關；自訂本機音檔僅限單機，不上傳雲端）
+     * 手機計時輔助設定（`iosShortcutEnabled`、`iosShortcutName`、`wakeLockEnabled`、`androidWebhookUrl`）
+     * 同步狀態（`syncEndpoint`、`syncToken`、`lastSyncAt`）
+
+### 3.2 與桌面版 v1.1.0 JSON 備份格式 100% 雙向相容
+
+桌面版 `v1.1.0` 匯出之 JSON 結構如下（匯入／匯出必須完全相容）：
+
+```json
+{
+  "exportedAt": "2026-12-06 02:08:55",
+  "version": "1.1.0",
+  "categories": [
+    { "id": 1, "name": "程式", "color": "#3b82f6", "sortOrder": 1, "isHidden": false }
+  ],
+  "tasks": [
+    {
+      "id": 1, "title": "開發番茄鐘", "notes": "", "categoryId": 1,
+      "scheduleType": "day", "scheduledDate": "2026-12-03",
+      "estimatedPomodoros": 1, "completedPomodoros": 1,
+      "isCompleted": true, "completedAt": "2026-12-03 01:29:05",
+      "sortOrder": 1, "repeatRule": "none", "repeatInterval": 1,
+      "workMinutes": null,
+      "createdAt": "2026-12-03 01:24:05", "updatedAt": "2026-12-03 01:30:14"
+    }
+  ],
+  "sessions": [
+    {
+      "id": 1, "taskId": 1, "taskTitle": "開發番茄鐘", "phase": "work",
+      "durationSeconds": 1500, "startedAt": "2026-12-03 01:24:05",
+      "endedAt": "2026-12-03 01:29:05", "focusQuality": "flow"
+    }
+  ]
+}
+```
+
+* **相容策略**：
+  * 匯入舊版無 `syncId` 的桌面 JSON 時，自動依內容簽章或新 UUID 補齊 `syncId`，並沿用「合併匯入（去重補入）」與「覆蓋還原（二次確認）」兩種模式。
+  * 匯出 JSON 給桌面版時，輸出標準欄位，確保桌面版 `v1.1.0` 可直接無痛匯入（多餘欄位如 `syncId` 會被桌面版 `serde` 安全忽略）。
+  * CSV 匯出維持 UTF-8 BOM，含 `專注總時長(分鐘)` 與 `補記耗時(分鐘)`。
+
+---
+
+## 4. 核心功能規格
+
+### 4.1 承襲桌面版 v1.1.0 之完整任務與統計功能
+完整保留並相容 [PomodoroTaskClock spec.md](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) 第 4.2 與 4.3 節之核心行為：
+* 五種時間區間檢視：`每日`（含頂部 `📌 待安排提醒` 與底部今日逾期折疊區）、`每週`、`每月`（含跨月週次）、`每年`（12 月彙總卡片）、`全部`（含搜尋與狀態篩選）。
+* 區間統計歸屬規則：預估番茄數依 `scheduledDate` 統計；已完成番茄數與專注時長依 `sessions.endedAt` 實際發生日統計。
+* 整合式 5 模式排期日曆面板（日／週／月／年／未排期）。
+* 分類彩色圓點下拉選單、頂部膠囊篩選、分類隱藏。
+* 任務詳情面板：支援單任務客製專注時長、純待辦預計耗時、補記耗時（`manual`）、專注品質三態膠囊（分心／普通／心流，可再點清除）、複製任務草稿模式、7 種 Routine 例行重複自動生成。
+* 自由專注自動建立「無設定任務」、達標自動打勾與切換至當日下一項未完成任務、已完成任務續做累加番茄。
+
+### 4.2 離線無飄移番茄鐘引擎（`timer-engine.js`）
+* **禁止以 `setInterval` 遞減剩餘秒數**。
+* 持久化計時快照至 `localStorage`（鍵名 `ptw_timer_state`）：
+  ```json
+  {
+    "status": "running | paused | idle",
+    "phase": "work | shortBreak | longBreak",
+    "taskId": 12,
+    "startedAtMs": 1765210000000,
+    "endAtMs": 1765211500000,
+    "totalSeconds": 1500,
+    "pausedRemainingSeconds": null,
+    "completedWorkInCycle": 1
+  }
+  ```
+* 每次畫面 `visibilitychange`（切回前景）或頁面重開時，立即計算 `remaining = Math.ceil((endAtMs - Date.now()) / 1000)`：
+  * 若 `remaining > 0`：無縫接續顯示倒數。
+  * 若 `remaining <= 0`：立即觸發「離線結算流程」（寫入 `sessions`、更新 `completedPomodoros`、觸發自動達標／Routine 下一期、顯示專注品質評分條）。
+
+### 4.3 手機鎖屏響鈴與計時輔助（`mobile-bridge.js`）
+
+#### A. iOS（免蘋果稅核心方案：iOS 捷徑連動）
+* 設定頁提供開關：「**啟動計時時連動 iOS 系統計時器（透過捷徑）**」＋可自訂捷徑名稱（預設 `PomodoroTimer`）＋「**一鍵安裝捷徑**」iCloud 分享連結與簡易圖文指引。
+* 捷徑內容（僅 2 步）：接收文字輸入（分鐘數或秒數）→ 執行系統動作「開始計時器」。
+* 觸發方式：使用者按下開始計時時，先寫入 `ptw_timer_state`（確保 `endAtMs` 持久化），再呼叫：
+  ```js
+  window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(shortcutName)}&input=text&text=${minutes}`;
+  ```
+* 達成效果：100% 離線、鎖屏即時活動／靈動島倒數、時間到由系統時鐘準時響鈴。
+
+#### B. Android（現階段 PWA 輔助方案）
+* **技術備註**：現代 Android Chrome 基於安全限制，不允許網頁直接透過 `intent://` 呼叫系統時鐘的 `ACTION_SET_TIMER`（因缺少 `CATEGORY_BROWSABLE`）。
+* 因此 Android 網頁端採用三層輔助：
+  1. **Screen Wake Lock API**（`navigator.wakeLock.request('screen')`）：計時中可選擇保持螢幕常亮不休眠，避免背景節流並正常播放 Web Audio 提示音。
+  2. **Web Notification + 震動 API**（`navigator.vibrate`）：搭配 Service Worker 顯示系統通知與震動。
+  3. **進階自動化連動（選用）**：設定頁預留「自訂計時觸發 URL / Deep Link」（例如支援使用者搭配免費版 **MacroDroid** 或 **HTTP Shortcuts** 觸發 Android 原生計時器，與 iOS 捷徑同概念）。
+
+### 4.4 手機端 RWD 互動改造重點
+* **響應式斷點**：
+  * `> 900px`：維持桌面寬螢幕版面（左側清單＋右側 Slide-over 抽屜）。
+  * `<= 900px`（手機／平板窄螢幕）：
+    * 頂部計時控制區精簡折行，確保「時間倒數＋開始／暫停鈕」永遠在第一視窗高度內一眼可見。
+    * 任務詳情抽屜改為**全螢幕覆蓋或由下往上滑出之 Bottom Sheet**。
+    * 任務列取消「僅 hover 顯示操作鈕」，改為清楚的觸控點擊區（點擊列開詳情、右側固定 `▶` 鈕、複製與刪除收進詳情頁）。
+    * 排期日曆面板改為居中 Modal，移除依賴滑鼠 hover 的整週框選，改為「點選週模式後，點該週任一天即選中整週」。
+    * 同日拖曳排序支援觸控 Pointer Events（搭配 `touch-action: none` 僅作用於左側 `⋮⋮` 把手，避免干擾頁面捲動）。
+
+---
+
+## 5. Phase 3 雲端同步與 50 人模式 A 資安架構（Cloudflare Workers + D1）
+
+### 5.1 規模與額度定位
+* 服務對象：**50 人以內群組（模式 A：各自獨立帳號與資料空間，互不干擾）**。
+* 費用目標：**\$0**（Cloudflare Pages + Workers + D1 免費層，不綁信用卡）。
+
+### 5.2 D1 資料表與索引設計（`worker/schema.sql`）
+* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`, `is_active INTEGER`, `created_at TEXT`
+* `categories` / `tasks` / `sessions`：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`，主鍵 `(user_id, sync_id)`。
+* **強制建立複合索引**：`CREATE INDEX idx_tasks_user_updated ON tasks(user_id, updated_at);`（同用於 `categories` 與 `sessions`），確保每次增量拉取只讀異動列數，節省 D1 免費讀取額度。
+
+### 5.3 同步協議（Incremental LWW）
+* `POST /api/sync`（單次請求合併 push + pull，減少請求次數）：
+  * Request：`{ lastSyncAt, changes: { categories: [...], tasks: [...], sessions: [...] } }`
+  * Server 端：依 JWT 解析 `user_id` → 驗證欄位與單次 Payload 上限（≤ 512 KB）→ 以 `updatedAt` 較新者勝出（Last-Write-Wins）寫入 D1 → 回傳 `serverTime` 與 `updated_at > lastSyncAt` 的遠端異動。
+* 觸發時機：App 開啟／切回前景時拉取；本地有異動後延遲 **3 秒 debounce** 批次推送；禁止高頻輪詢。
+
+### 5.4 資安防護清單
+1. **一人一憑證**：嚴禁共用單一密鑰；採獨立帳號密碼（PBKDF2/Argon2 雜湊）或 Google/GitHub OAuth＋白名單，核發短期 JWT。
+2. **強制 Row-level 隔離**：所有 SQL 強制帶入 `WHERE user_id = ?`（取自驗證後的 JWT，絕不信任前端傳入的 `user_id`）。
+3. **參數化查詢**：全面使用 D1 `.bind(...)`，杜絕 SQL Injection。
+4. **防 XSS 與 CSP**：所有使用者文字一律經 `escapeHtml()` 或 `textContent` 渲染，並於 Cloudflare Pages 設定嚴格 `_headers` CSP。
+5. **Cloudflare WAF / Rate Limit**：針對登入與同步端點設定 IP 錯誤次數限流；免費版免綁信用卡杜絕意外帳單。
+6. **本機自動防呆備份**：同步前保留最近 7 天自動快照，防止誤刪同步造成資料不可逆遺失。

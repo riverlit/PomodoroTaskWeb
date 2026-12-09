@@ -1,0 +1,26 @@
+{
+  "name": "番茄鐘與任務清單 — PomodoroTaskWeb",
+  "short_name": "番茄任務鐘",
+  "description": "離線優先的番茄鐘與任務管理 PWA，與桌面版 PomodoroTaskClock 完全相容。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f6f8",
+  "theme_color": "#e05a47",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

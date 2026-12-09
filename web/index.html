@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#e05a47">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="番茄任務鐘">
+  <title>番茄鐘與任務清單 — PomodoroTaskWeb</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Pomodoro Header -->
+    <header class="pomo-header">
+      <div class="pomo-top-row">
+        <div class="pomo-left">
+          <div class="phase-tabs" id="phaseTabs">
+            <button type="button" class="phase-btn active" data-phase="work">專注</button>
+            <button type="button" class="phase-btn" data-phase="shortBreak">短休息</button>
+            <button type="button" class="phase-btn" data-phase="longBreak">長休息</button>
+          </div>
+          <div class="timer-display work" id="timerDisplay">25:00</div>
+          <div class="pomo-controls">
+            <button type="button" class="btn work-btn" id="btnPomoToggle">▶ 開始</button>
+            <button type="button" class="btn hidden" id="btnPomoSettle" title="提前結束本次專注並將已專注時間計入統計（不計入完整番茄顆數）">⏹ 結算</button>
+            <button type="button" class="btn" id="btnPomoReset" title="重設目前階段">↻ 重設</button>
+            <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段">⏭ 跳過</button>
+          </div>
+        </div>
+        <div class="pomo-right-tools">
+          <span class="offline-badge hidden" id="offlineBadge" title="目前已離線，所有資料將安全儲存在本機">✈ 離線模式</span>
+          <button type="button" class="btn sync-btn" id="btnOpenSync" title="雲端同步帳號與狀態">
+            <span class="sync-dot" id="syncStatusDot"></span>
+            <span>☁ <span class="btn-label" id="syncBtnLabel">同步</span></span>
+          </button>
+          <button type="button" class="btn" id="btnOpenSettings" title="番茄鐘、音效與手機輔助設定">⚙ <span class="btn-label">設定</span></button>
+          <button type="button" class="btn" id="btnOpenExport" title="匯入／匯出 JSON 與 CSV">📤 <span class="btn-label">匯出入</span></button>
+        </div>
+      </div>
+
+      <div class="pomo-sub-row">
+        <div class="active-task-bar" id="activeTaskBar">
+          <span class="active-task-prefix">目前連動：</span>
+          <span id="activeTaskLabel">自由專注（未綁定任務）</span>
+        </div>
+        <div id="cycleInfo">本輪進度：0 / 4 顆番茄</div>
+      </div>
+
+      <div class="break-quality-row hidden" id="breakQualityRow"></div>
+
+      <div class="pomo-progress-track">
+        <div class="pomo-progress-fill" id="pomoProgressFill"></div>
+      </div>
+    </header>
+
+    <!-- Navigation & Filters -->
+    <section class="nav-bar">
+      <div class="nav-row nav-row-top">
+        <div class="range-tabs" id="rangeTabs">
+          <button type="button" class="range-tab active" data-range="daily">每日</button>
+          <button type="button" class="range-tab" data-range="weekly">每週</button>
+          <button type="button" class="range-tab" data-range="monthly">每月</button>
+          <button type="button" class="range-tab" data-range="yearly">每年</button>
+          <button type="button" class="range-tab" data-range="all">全部</button>
+        </div>
+
+        <div class="date-nav" id="dateNav">
+          <button type="button" class="btn sm" id="btnDatePrev" title="上一區間">◀</button>
+          <span class="date-label" id="dateRangeLabel">2026-12-09</span>
+          <span class="date-picker-wrap">
+            <button type="button" class="btn sm icon-btn" id="btnDateJump" title="選擇指定日期">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
+                <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
+                <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
+                <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
+                <circle cx="7" cy="12" r="0.9" fill="currentColor" stroke="none"></circle>
+                <circle cx="10" cy="12" r="0.9" fill="currentColor" stroke="none"></circle>
+                <circle cx="13" cy="12" r="0.9" fill="currentColor" stroke="none"></circle>
+                <circle cx="7" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle>
+                <circle cx="10" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle>
+              </svg>
+            </button>
+            <input type="date" id="dateJumpPicker" class="sr-date-input" tabindex="-1">
+          </span>
+          <button type="button" class="btn sm" id="btnDateToday">今天</button>
+          <button type="button" class="btn sm" id="btnDateNext" title="下一區間">▶</button>
+        </div>
+
+        <div class="search-controls">
+          <input type="text" id="searchInput" placeholder="🔍 搜尋任務或備註...">
+          <select id="statusFilter">
+            <option value="all">全部狀態</option>
+            <option value="active">進行中</option>
+            <option value="completed">已完成</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="nav-row nav-row-bottom">
+        <div class="category-chips" id="categoryChips"></div>
+        <div class="stats-pill" id="rangeStatsPill">本區間：任務 0/0 ｜ 🍅 0 (0分)</div>
+      </div>
+    </section>
+
+    <!-- Main Task List + Slide-over Detail Drawer (Bottom Sheet on mobile) -->
+    <main class="main-body">
+      <section class="task-pane">
+        <!-- Quick Add Form -->
+        <form class="quick-add" id="quickAddForm">
+          <input type="text" id="newTaskTitle" class="title-input" placeholder="+ 輸入新任務名稱，按 Enter 快速新增..." required>
+          <div class="quick-add-meta">
+            <button type="button" id="btnNewTaskSchedule" class="schedule-trigger" title="點擊選擇排期（日／週／月／年／未排期）"></button>
+            <div class="custom-select" id="newTaskCatDropdown"></div>
+            <div class="est-input-wrap" title="預估番茄數（預設 1，最小 0，清空為不設目標）">
+              <input type="number" id="newTaskEst" class="est-input" min="0" max="99" value="1" placeholder="預估">
+              <span class="est-tomato-icon" aria-hidden="true">🍅</span>
+            </div>
+            <button type="submit" class="btn primary">+ 新增</button>
+          </div>
+        </form>
+
+        <!-- Scrollable List -->
+        <div class="task-list-scroll" id="taskListContainer"></div>
+      </section>
+
+      <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+
+      <!-- Right Slide-over Task Detail Drawer / Mobile Bottom Sheet -->
+      <aside class="detail-drawer hidden" id="detailDrawer">
+        <div class="drawer-handle-bar" aria-hidden="true"><span></span></div>
+        <div class="drawer-header">
+          <h3 id="drawerTitle">任務詳情</h3>
+          <button type="button" class="btn sm" id="btnCloseDrawer">✕</button>
+        </div>
+        <div class="drawer-body">
+          <div class="field">
+            <label>任務名稱</label>
+            <input type="text" id="detailTitle">
+          </div>
+
+          <div class="field" id="detailCompletedField">
+            <label class="inline-check-label">
+              <input type="checkbox" id="detailCompleted"> 已完成此任務
+            </label>
+          </div>
+
+          <div class="field">
+            <label>排定時間（日／週／月／年／未排期）</label>
+            <button type="button" id="btnDetailSchedule" class="schedule-trigger full-width" title="點擊選擇排期"></button>
+          </div>
+
+          <div class="field">
+            <label>重複週期（Routine）</label>
+            <select id="detailRepeatRule">
+              <option value="none">不重複</option>
+              <option value="daily">每天</option>
+              <option value="weekdays">工作日（週一～五）</option>
+              <option value="weekly">每週</option>
+              <option value="monthly">每月</option>
+              <option value="yearly">每年</option>
+              <option value="custom_days">自訂每 N 天</option>
+            </select>
+            <div class="field-row repeat-interval-row hidden" id="detailRepeatIntervalRow">
+              <span style="font-size:12px;">每</span>
+              <input type="number" id="detailRepeatInterval" min="1" max="365" value="2" style="width:66px;">
+              <span style="font-size:12px;">天重複一次</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>任務分類（非必選）</label>
+            <div class="custom-select full-width" id="detailCatDropdown"></div>
+          </div>
+
+          <div class="field">
+            <label>編號 / 單號（選填）</label>
+            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 #12345、ISSUE-01">
+          </div>
+
+          <div class="field">
+            <label>預估番茄數<span id="detailCompletedPomosWrap">（已完成：<strong id="detailCompletedPomos">0</strong> 🍅）</span></label>
+            <div class="est-input-wrap full-width">
+              <input type="number" id="detailEst" class="est-input" min="0" max="99" placeholder="未設定">
+              <span class="est-tomato-icon" aria-hidden="true">🍅</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label id="detailWorkMinLabel">單顆專注時長（分鐘，留空跟隨預設）</label>
+            <input type="number" id="detailWorkMin" min="1" max="180" placeholder="預設 (25分)">
+          </div>
+
+          <div class="field">
+            <label>備註</label>
+            <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結..."></textarea>
+          </div>
+
+          <button type="button" class="btn work-btn" id="btnDetailStartPomo">🍅 綁定並開始專注</button>
+
+          <div class="field" id="detailSessionsField">
+            <div class="sessions-header-row">
+              <label>專注與耗時紀錄</label>
+              <button type="button" class="btn sm" id="btnToggleManualLog">+ 補記耗時</button>
+            </div>
+            <div class="manual-log-form hidden" id="manualLogForm">
+              <input type="number" id="manualLogMins" min="1" max="1440" placeholder="分鐘（如 60）">
+              <span style="font-size:12px;color:#646e82;white-space:nowrap;">分鐘</span>
+              <button type="button" class="btn primary sm" id="btnSubmitManualLog">記錄</button>
+            </div>
+            <div class="session-summary hidden" id="detailSessionsSummary"></div>
+            <div class="session-list" id="detailSessions"></div>
+          </div>
+        </div>
+        <div class="drawer-footer">
+          <div class="field-row">
+            <button type="button" class="btn danger sm" id="btnDeleteTask">🗑 刪除</button>
+            <button type="button" class="btn sm" id="btnSaveAsNewTask" title="保留原任務不動，將目前表單內容存成一筆新任務">📋 另存新任務</button>
+          </div>
+          <button type="button" class="btn primary" id="btnSaveDetail">儲存變更</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings & Sound & Mobile Bridge Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>⚙ 番茄鐘、音效與手機輔助設定</h3>
+        <button type="button" class="btn sm" data-close-modal="settingsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-section">
+          <div class="setting-section-title">時間設定（分鐘）</div>
+          <div class="field-row" style="margin-bottom:4px;flex-wrap:wrap;">
+            <span style="font-size:12px;color:#646e82;">快速套用：</span>
+            <button type="button" class="btn sm preset-btn" data-w="25" data-s="5" data-l="15">25 / 5 經典</button>
+            <button type="button" class="btn sm preset-btn" data-w="50" data-s="10" data-l="20">50 / 10 深度</button>
+            <button type="button" class="btn sm preset-btn" data-w="15" data-s="3" data-l="10">15 / 3 短衝</button>
+          </div>
+          <div class="setting-grid">
+            <div class="field">
+              <label>專注時間</label>
+              <input type="number" id="setWorkMin" min="1" max="180">
+            </div>
+            <div class="field">
+              <label>短休息</label>
+              <input type="number" id="setShortBreakMin" min="1" max="60">
+            </div>
+            <div class="field">
+              <label>長休息</label>
+              <input type="number" id="setLongBreakMin" min="1" max="120">
+            </div>
+          </div>
+          <div class="setting-row" style="flex-wrap:wrap;">
+            <label class="inline-check-label">
+              <input type="checkbox" id="setLongBreakEnabled"> 啟用長休息
+            </label>
+            <div class="field-row">
+              <span style="font-size:12px;">每</span>
+              <input type="number" id="setLongBreakInterval" min="2" max="12" style="width:58px;">
+              <span style="font-size:12px;">顆番茄後進入長休息</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">自動化與通知</div>
+          <label class="inline-check-label">
+            <input type="checkbox" id="setAutoCompleteTask"> 番茄數達預估值時自動標記完成並切換至當日下一項任務
+          </label>
+          <label class="inline-check-label">
+            <input type="checkbox" id="setAutoStartBreak"> 專注結束後自動開始休息
+          </label>
+          <label class="inline-check-label">
+            <input type="checkbox" id="setAutoStartWork"> 休息結束自動續做同一任務（至達標為止）
+          </label>
+          <div class="setting-row" style="flex-wrap:wrap;">
+            <label class="inline-check-label">
+              <input type="checkbox" id="setNotificationsEnabled"> 結束時顯示瀏覽器／系統通知
+            </label>
+            <button type="button" class="btn sm" id="btnRequestNotifyPerm">授權通知</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">工時統計與換日設定</div>
+          <div class="stats-mode-group">
+            <label class="stats-mode-opt">
+              <input type="radio" name="statsTimeMode" id="setStatsModeFocus" value="focus" checked>
+              <span>只統計專注時間</span>
+            </label>
+            <label class="stats-mode-opt">
+              <input type="radio" name="statsTimeMode" id="setStatsModeCycle" value="cycle">
+              <span>統計完整循環（專注＋休息）</span>
+            </label>
+          </div>
+          <div class="setting-row" style="margin-top:4px;flex-wrap:wrap;">
+            <div class="field-row" style="flex-wrap:wrap;">
+              <span style="font-size:12.5px;">每日換日時間：</span>
+              <select id="setDayStartHour" style="width:auto;">
+                <option value="0">00:00（午夜）</option>
+                <option value="1">01:00</option>
+                <option value="2">02:00</option>
+                <option value="3">03:00</option>
+                <option value="4">04:00</option>
+                <option value="5">05:00</option>
+                <option value="6">06:00</option>
+              </select>
+              <span style="font-size:11.5px;color:#646e82;">凌晨未滿此時段前仍歸屬前一日</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">📱 手機鎖屏響鈴與計時輔助</div>
+          <label class="inline-check-label">
+            <input type="checkbox" id="setWakeLockEnabled"> 計時中保持螢幕常亮（Screen Wake Lock，適合 Android／桌面）
+          </label>
+          <label class="inline-check-label">
+            <input type="checkbox" id="setVibrateEnabled"> 階段結束時震動提示（支援震動之行動裝置）
+          </label>
+          <div class="mobile-helper-box">
+            <label class="inline-check-label">
+              <input type="checkbox" id="setIosShortcutEnabled"> <strong>iOS 捷徑連動</strong>（啟動計時時自動呼叫系統計時器，支援鎖屏響鈴與靈動島）
+            </label>
+            <div class="field-row" style="margin-top:6px;flex-wrap:wrap;">
+              <span style="font-size:12px;">捷徑名稱：</span>
+              <input type="text" id="setIosShortcutName" placeholder="PomodoroTimer" style="flex:1;min-width:140px;">
+            </div>
+            <details class="shortcut-guide">
+              <summary>如何建立 2 步驟 iOS 捷徑（100% 離線）？</summary>
+              <ol>
+                <li>打開 iPhone「捷徑」App → 右上角「＋」建立新捷徑，命名為 <code>PomodoroTimer</code>（需與上方一致）。</li>
+                <li>加入動作 <strong>「開始計時器」</strong>，將持續時間點選為 <strong>「捷徑輸入」</strong>，單位設為 <strong>「分鐘」</strong>。</li>
+                <li>開啟上方開關後，每次點「▶ 開始」即自動啟動 iOS 系統計時器，鎖屏與飛航模式皆準時響鈴。</li>
+              </ol>
+            </details>
+          </div>
+          <div class="field" style="margin-top:4px;">
+            <label>Android 進階自動化觸發 URL / Deep Link（選填，例如 MacroDroid）</label>
+            <input type="text" id="setAndroidWebhookUrl" placeholder="例如 macrodroid://trigger?mins={minutes}&phase={phase}">
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">提示音設定（本機自訂音檔僅存於本裝置）</div>
+          <div class="setting-row">
+            <div class="field-row" style="flex:1;">
+              <span style="font-size:12px;white-space:nowrap;">音量：</span>
+              <input type="range" id="setSoundVolume" min="0" max="100" style="flex:1;">
+              <span id="setSoundVolumeVal" style="font-size:12px;width:36px;text-align:right;">70%</span>
+            </div>
+            <label class="inline-check-label" style="white-space:nowrap;">
+              <input type="checkbox" id="setSoundMuted"> 靜音
+            </label>
+          </div>
+
+          <!-- Work Start Sound -->
+          <div class="sound-slot-box">
+            <div class="sound-slot-top">
+              <strong>工作開始提示音</strong>
+              <div class="field-row">
+                <select id="soundModeWorkStart">
+                  <option value="none">無</option>
+                  <option value="builtin">內建柔和音</option>
+                  <option value="custom">自訂音檔</option>
+                </select>
+                <button type="button" class="btn sm pick-sound-btn" data-slot="workStart">選擇音檔…</button>
+                <button type="button" class="btn sm preview-sound-btn" data-slot="workStart">🔊 試聽</button>
+              </div>
+            </div>
+            <div class="sound-path-label" id="soundPathWorkStart">未選擇自訂音檔</div>
+          </div>
+
+          <!-- Work End Sound -->
+          <div class="sound-slot-box">
+            <div class="sound-slot-top">
+              <strong>工作結束提示音</strong>
+              <div class="field-row">
+                <select id="soundModeWorkEnd">
+                  <option value="none">無</option>
+                  <option value="builtin">內建柔和音</option>
+                  <option value="custom">自訂音檔</option>
+                </select>
+                <button type="button" class="btn sm pick-sound-btn" data-slot="workEnd">選擇音檔…</button>
+                <button type="button" class="btn sm preview-sound-btn" data-slot="workEnd">🔊 試聽</button>
+              </div>
+            </div>
+            <div class="sound-path-label" id="soundPathWorkEnd">未選擇自訂音檔</div>
+          </div>
+
+          <!-- Break End Sound -->
+          <div class="sound-slot-box">
+            <div class="sound-slot-top">
+              <strong>休息結束提示音</strong>
+              <div class="field-row">
+                <select id="soundModeBreakEnd">
+                  <option value="none">無</option>
+                  <option value="builtin">內建柔和音</option>
+                  <option value="custom">自訂音檔</option>
+                </select>
+                <button type="button" class="btn sm pick-sound-btn" data-slot="breakEnd">選擇音檔…</button>
+                <button type="button" class="btn sm preview-sound-btn" data-slot="breakEnd">🔊 試聽</button>
+              </div>
+            </div>
+            <div class="sound-path-label" id="soundPathBreakEnd">未選擇自訂音檔</div>
+          </div>
+          <input type="file" id="soundFileInput" accept="audio/*" class="hidden">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="settingsModal">取消</button>
+        <button type="button" class="btn primary" id="btnSaveSettings">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category Manager Modal -->
+  <div class="modal-backdrop hidden" id="categoryModal">
+    <div class="modal sm">
+      <div class="modal-header">
+        <h3>🏷 管理任務分類</h3>
+        <button type="button" class="btn sm" data-close-modal="categoryModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="categoryManageList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div style="border-top:1px solid #e2e6ec;padding-top:10px;">
+          <div class="setting-section-title" style="margin-bottom:6px;">新增分類</div>
+          <div class="cat-manage-row">
+            <input type="color" id="newCatColor" value="#3b82f6">
+            <input type="text" id="newCatName" placeholder="輸入分類名稱（例如：專案、健身）">
+            <button type="button" class="btn primary sm" id="btnAddCategory">+ 新增</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn primary" id="btnFinishCategories">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import / Export Modal -->
+  <div class="modal-backdrop hidden" id="exportModal">
+    <div class="modal sm">
+      <div class="modal-header">
+        <h3>📤 匯入／匯出任務與番茄鐘紀錄</h3>
+        <button type="button" class="btn sm" data-close-modal="exportModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-section">
+          <div class="setting-section-title">匯出資料（與桌面版 PomodoroTaskClock v1.1.0 完全相容）</div>
+          <button type="button" class="btn export-action-btn" id="btnExportCsv">
+            📊 <strong>匯出 CSV</strong> — Excel 開啟不亂碼（UTF-8 BOM）
+          </button>
+          <button type="button" class="btn export-action-btn" id="btnExportJson">
+            📦 <strong>匯出 JSON 備份</strong> — 含分類、任務與專注紀錄
+          </button>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">匯入 JSON 備份檔</div>
+          <button type="button" class="btn export-action-btn" id="btnImportJsonMerge">
+            📥 <strong>合併匯入</strong> — 保留現有資料，補入不重複項目
+          </button>
+          <button type="button" class="btn danger export-action-btn" id="btnImportJsonOverwrite">
+            ♻ <strong>覆蓋還原</strong> — 清空現有資料後完整還原備份
+          </button>
+          <input type="file" id="importJsonFileInput" accept=".json,application/json" class="hidden">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="exportModal">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Sync Modal -->
+  <div class="modal-backdrop hidden" id="syncModal">
+    <div class="modal sm">
+      <div class="modal-header">
+        <h3>☁ 雲端同步（Cloudflare D1）</h3>
+        <button type="button" class="btn sm" data-close-modal="syncModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Logged-out Auth Form -->
+        <div id="syncAuthSection">
+          <p class="sync-hint">
+            登入後可在手機與電腦間自動增量雙向同步；不登入亦可 100% 純離線使用本機資料。每位成員擁有獨立帳號，彼此資料完全隔離。
+          </p>
+          <div class="phase-tabs sync-mode-tabs" id="syncAuthTabs">
+            <button type="button" class="phase-btn active" data-auth-mode="login">登入</button>
+            <button type="button" class="phase-btn" data-auth-mode="register">註冊新帳號</button>
+          </div>
+          <form id="syncAuthForm" class="sync-form">
+            <div class="field">
+              <label>Email</label>
+              <input type="email" id="syncEmail" required autocomplete="email" placeholder="you@example.com">
+            </div>
+            <div class="field">
+              <label>密碼（至少 8 碼）</label>
+              <input type="password" id="syncPassword" required minlength="8" maxlength="128" autocomplete="current-password" placeholder="請輸入密碼">
+            </div>
+            <div class="field hidden" id="syncInviteField">
+              <label>邀請碼（依站長設定）</label>
+              <input type="text" id="syncInviteCode" autocomplete="off" placeholder="若站長使用邀請碼制請填入">
+            </div>
+            <div class="sync-error-box hidden" id="syncAuthError"></div>
+            <button type="submit" class="btn primary" id="btnSyncAuthSubmit" style="height:36px;">登入並開始同步</button>
+          </form>
+        </div>
+
+        <!-- Logged-in Status Panel -->
+        <div id="syncLoggedInSection" class="hidden">
+          <div class="setting-section">
+            <div class="setting-section-title">目前已登入帳號</div>
+            <div class="sync-account-row">
+              <strong id="syncUserEmail"></strong>
+              <span class="cat-badge" id="syncUserRole">user</span>
+            </div>
+            <div class="sync-meta-line">上次同步：<span id="syncLastTime">尚未同步</span></div>
+            <div class="sync-error-box hidden" id="syncRuntimeError"></div>
+          </div>
+          <div class="field-row" style="justify-content:space-between;flex-wrap:wrap;">
+            <button type="button" class="btn primary" id="btnSyncNow" style="flex:1;">🔄 立即同步</button>
+            <button type="button" class="btn" id="btnDownloadSafetySnapshot" title="下載同步前自動保留的本機 JSON 快照">💾 安全快照</button>
+          </div>
+          <button type="button" class="btn danger" id="btnSyncLogout" style="width:100%;">登出（保留本機離線資料）</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="syncModal">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="popover-backdrop hidden" id="popoverBackdrop"></div>
+  <div class="schedule-popover hidden" id="schedulePopover"></div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

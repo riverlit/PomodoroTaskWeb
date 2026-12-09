@@ -1,0 +1,15 @@
+# Cloudflare Pages + D1 configuration (for local dev with Wrangler or dashboard reference)
+# NOTE: Do NOT put secrets (JWT_SECRET, INVITE_CODE, ALLOWED_EMAILS) in this file!
+# Put local dev secrets in `.dev.vars` (gitignored) and production secrets in
+# Cloudflare Dashboard -> Pages -> Settings -> Environment variables.
+
+name = "pomodorotaskweb"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "web"
+
+# In Cloudflare Pages Dashboard -> Settings -> Functions -> D1 database bindings,
+# bind your D1 database with Variable name: DB
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "pomodoro-task-web-db"
+# database_id = "<YOUR_D1_DATABASE_ID>"

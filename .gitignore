@@ -1,0 +1,30 @@
+# Secrets & local environment variables (NEVER commit)
+.dev.vars
+.env
+.env.*
+*.pem
+*.key
+
+# Cloudflare / Wrangler local state & local D1 databases
+.wrangler/
+.mf/
+
+# Local SQLite databases & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+pomodoro-backup*.json
+pomodoro-tasks*.csv
+
+# Dependencies & build artifacts
+node_modules/
+dist/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
