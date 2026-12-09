@@ -574,9 +574,52 @@ function renderPomodoro() {
   timerEl.textContent = formatCountdown(pomoSnap.remainingSeconds);
 
   const isBreak = pomoSnap.phase === 'shortBreak' || pomoSnap.phase === 'longBreak';
-  timerEl.className = 'timer-display ' + (
-    pomoSnap.status === 'paused' ? 'paused' : (isBreak ? 'break' : 'work')
-  );
+  const stateColorClass = pomoSnap.status === 'paused' ? 'paused' : (isBreak ? 'break' : 'work');
+  timerEl.className = 'timer-display ' + stateColorClass;
+
+  // Sync mobile running mini-bar & bottom tab indicator
+  const pomoHeaderEl = document.getElementById('pomoHeader');
+  const hasActiveTimer = pomoSnap.status !== 'idle' || (isBreak && Boolean(pomoSnap.lastWorkSessionId));
+  if (pomoHeaderEl) {
+    pomoHeaderEl.classList.toggle('has-active-timer', hasActiveTimer);
+  }
+  const tabDotEl = document.getElementById('tabTimerRunningDot');
+  const tabLabelEl = document.getElementById('tabTimerLabel');
+  if (tabDotEl) {
+    tabDotEl.className = 'tab-running-dot ' + stateColorClass + (pomoSnap.status === 'idle' ? ' hidden' : '');
+  }
+  if (tabLabelEl) {
+    tabLabelEl.textContent = pomoSnap.status !== 'idle'
+      ? formatCountdown(pomoSnap.remainingSeconds)
+      : '番茄鐘';
+  }
+
+  const miniTimerEl = document.getElementById('miniTimerDisplay');
+  const miniDotEl = document.getElementById('miniPhaseDot');
+  const miniTaskEl = document.getElementById('miniActiveTask');
+  const miniToggleBtn = document.getElementById('btnMiniPomoToggle');
+  if (miniTimerEl) {
+    miniTimerEl.textContent = formatCountdown(pomoSnap.remainingSeconds);
+    miniTimerEl.className = 'mini-timer-display ' + stateColorClass;
+  }
+  if (miniDotEl) {
+    miniDotEl.className = 'mini-phase-dot ' + stateColorClass;
+  }
+  if (miniTaskEl) {
+    if (pomoSnap.activeTaskId && pomoSnap.activeTaskTitle) {
+      miniTaskEl.textContent = pomoSnap.activeTaskTitle;
+    } else if (pomoSnap.phase === 'shortBreak') {
+      miniTaskEl.textContent = '短休息';
+    } else if (pomoSnap.phase === 'longBreak') {
+      miniTaskEl.textContent = '長休息';
+    } else {
+      miniTaskEl.textContent = '自由專注';
+    }
+  }
+  if (miniToggleBtn) {
+    miniToggleBtn.textContent = pomoSnap.status === 'running' ? '⏸' : '▶';
+    miniToggleBtn.className = 'btn mini-play-btn ' + (isBreak ? 'break-btn' : 'work-btn');
+  }
 
   document.querySelectorAll('#phaseTabs .phase-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.phase === pomoSnap.phase);
@@ -763,6 +806,12 @@ function renderCategoryUI() {
   const manageBtn = document.getElementById('btnManageCatsChip');
   if (manageBtn) manageBtn.addEventListener('click', openCategoryModal);
 
+  const filterTabDot = document.getElementById('mobileFilterTabDot');
+  if (filterTabDot) {
+    const anyFilter = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
+    filterTabDot.classList.toggle('hidden', !anyFilter);
+  }
+
   if (newTaskCatId !== null && !getCategoryById(newTaskCatId)) newTaskCatId = null;
   if (detailCatId !== null && !getCategoryById(detailCatId)) detailCatId = null;
 
@@ -818,7 +867,13 @@ function renderDateNav() {
     const isToday = anchorDate === todayStr();
     labelEl.textContent = `${anchorDate} (${weekdayZh(anchorDate)})${isToday ? ' 今天' : ''}`;
   } else if (currentRange === 'weekly' && queryResult) {
-    labelEl.textContent = `${queryResult.rangeStart} ～ ${queryResult.rangeEnd}`;
+    if (window.innerWidth <= 900) {
+      const s = queryResult.rangeStart ? queryResult.rangeStart.slice(2) : '';
+      const e = queryResult.rangeEnd ? queryResult.rangeEnd.slice(2) : '';
+      labelEl.textContent = `${s} ~ ${e}`;
+    } else {
+      labelEl.textContent = `${queryResult.rangeStart} ～ ${queryResult.rangeEnd}`;
+    }
   } else if (currentRange === 'monthly') {
     labelEl.textContent = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
   } else if (currentRange === 'yearly') {
@@ -900,8 +955,12 @@ function renderTaskList() {
   const timePart = estDisplayMin > 0
     ? `(${formatDurationShortZh(actualDisplayMin)}/${formatDurationShortZh(estDisplayMin)})`
     : `(${formatDurationShortZh(actualDisplayMin)})`;
-  const otherPart = estOtherMin > 0 ? ` ｜ 🕒 ${formatDurationShortZh(estOtherMin)}` : '';
-  statsEl.textContent = `${taskPart}${pomoPart} ${timePart}${otherPart}`;
+
+  const statSegments = [];
+  if (rc) statSegments.push(`<span class="stats-seg">任務 ${rc.completed}/${rc.total}</span>`);
+  statSegments.push(`<span class="stats-seg">${pomoPart} ${timePart}</span>`);
+  if (estOtherMin > 0) statSegments.push(`<span class="stats-seg">🕒 ${formatDurationShortZh(estOtherMin)}</span>`);
+  statsEl.innerHTML = statSegments.join('<span class="stats-sep">｜</span>');
 
   const container = document.getElementById('taskListContainer');
   let html = '';
@@ -1193,12 +1252,13 @@ function syncDetailWorkMinFieldUI() {
   const inputEl = document.getElementById('detailWorkMin');
   if (!estEl || !labelEl || !inputEl) return;
   const isZero = estEl.value.trim() !== '' && Number(estEl.value) === 0;
+  const isMobile = window.innerWidth <= 900;
   if (isZero) {
-    labelEl.textContent = '預計耗時（分鐘，選填）';
-    inputEl.placeholder = '未設定（例如 60）';
+    labelEl.textContent = isMobile ? '預計耗時（分）' : '預計耗時（分鐘，選填）';
+    inputEl.placeholder = isMobile ? '例如 60' : '未設定（例如 60）';
     inputEl.max = '1440';
   } else {
-    labelEl.textContent = '單顆專注時長（分鐘，留空跟隨預設）';
+    labelEl.textContent = isMobile ? '單顆時長（分）' : '單顆專注時長（分鐘，留空跟隨預設）';
     inputEl.placeholder = `預設 (${pomoSettings ? pomoSettings.workMinutes : 25}分)`;
     inputEl.max = '180';
   }
@@ -1287,18 +1347,20 @@ async function loadDetailSessions(taskId) {
 
 function applyDrawerModeUI(mode, task) {
   drawerMode = mode;
+  const isCreate = mode === 'create';
   const isCopy = mode === 'copy';
-  document.getElementById('drawerTitle').textContent = isCopy ? '複製任務' : '任務詳情';
-  document.getElementById('btnSaveDetail').textContent = isCopy ? '儲存' : '儲存變更';
-  document.getElementById('detailCompletedField').classList.toggle('hidden', isCopy);
-  document.getElementById('detailCompletedPomosWrap').classList.toggle('hidden', isCopy);
-  document.getElementById('detailSessionsField').classList.toggle('hidden', isCopy);
-  document.getElementById('btnDeleteTask').classList.toggle('hidden', isCopy);
-  document.getElementById('btnSaveAsNewTask').classList.toggle('hidden', isCopy);
+  const isDraft = isCreate || isCopy;
+  document.getElementById('drawerTitle').textContent = isCreate ? '新增任務' : (isCopy ? '複製任務' : '任務詳情');
+  document.getElementById('btnSaveDetail').textContent = isCreate ? '新增任務' : (isCopy ? '儲存' : '儲存變更');
+  document.getElementById('detailCompletedField').classList.toggle('hidden', isDraft);
+  document.getElementById('detailCompletedPomosWrap').classList.toggle('hidden', isDraft);
+  document.getElementById('detailSessionsField').classList.toggle('hidden', isDraft);
+  document.getElementById('btnDeleteTask').classList.toggle('hidden', isDraft);
+  document.getElementById('btnSaveAsNewTask').classList.toggle('hidden', isDraft);
 
   const startBtn = document.getElementById('btnDetailStartPomo');
   if (startBtn) {
-    const hideStart = isCopy || !task || task.estimatedPomodoros === 0;
+    const hideStart = isDraft || !task || task.estimatedPomodoros === 0;
     startBtn.style.display = hideStart ? 'none' : '';
   }
 }
@@ -1306,6 +1368,31 @@ function applyDrawerModeUI(mode, task) {
 function showDrawerOverlay() {
   document.getElementById('detailDrawer').classList.remove('hidden');
   document.getElementById('drawerBackdrop').classList.remove('hidden');
+}
+
+function openNewTaskDrawer() {
+  selectedTaskId = null;
+  applyDrawerModeUI('create', null);
+
+  document.getElementById('detailTitle').value = '';
+  document.getElementById('detailCompleted').checked = false;
+  detailSchedule = { type: newTaskSchedule.type, date: newTaskSchedule.date };
+  renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  detailCatId = (selectedCategoryFilter !== null && selectedCategoryFilter > 0) ? selectedCategoryFilter : null;
+  renderCategoryUI();
+  document.getElementById('detailRefCode').value = '';
+  document.getElementById('detailRepeatRule').value = 'none';
+  document.getElementById('detailRepeatInterval').value = '2';
+  syncRepeatIntervalVisibility();
+  document.getElementById('detailEst').value = '1';
+  document.getElementById('detailWorkMin').value = '';
+  syncDetailWorkMinFieldUI();
+  document.getElementById('manualLogForm').classList.add('hidden');
+  document.getElementById('detailNotes').value = '';
+
+  showDrawerOverlay();
+  renderTaskList();
+  setTimeout(() => document.getElementById('detailTitle')?.focus(), 60);
 }
 
 function openCopyDraftDrawer(sourceTask) {
@@ -1569,6 +1656,62 @@ function wireEvents() {
 
   // Pomodoro controls
   document.getElementById('btnPomoToggle').addEventListener('click', () => timer.toggle());
+
+  // Mobile 3-tab bottom navigation (Tasks / Filter toggle / Timer) & running mini-bar
+  const appShellEl = document.getElementById('appShell');
+  const navBarEl = document.getElementById('navBar');
+  const filterTabBtn = document.getElementById('btnMobileFilterTab');
+
+  const setFiltersOpen = (open) => {
+    if (!navBarEl) return;
+    navBarEl.classList.toggle('filters-open', open);
+    if (filterTabBtn) {
+      filterTabBtn.classList.toggle('filter-active', open);
+      filterTabBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  };
+
+  const setMobileTab = (tab) => {
+    if (!appShellEl) return;
+    const prevTab = appShellEl.dataset.mobileTab;
+    appShellEl.dataset.mobileTab = tab;
+    document.querySelectorAll('#mobileBottomNav .mobile-tab-btn[data-mobile-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mobileTab === tab);
+    });
+    if (tab === 'timer') {
+      setFiltersOpen(false);
+    } else if (tab === 'tasks' && prevTab === 'tasks' && navBarEl?.classList.contains('filters-open')) {
+      setFiltersOpen(false);
+    }
+  };
+
+  document.querySelectorAll('#mobileBottomNav .mobile-tab-btn[data-mobile-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab));
+  });
+
+  filterTabBtn?.addEventListener('click', () => {
+    const onTimer = appShellEl?.dataset.mobileTab === 'timer';
+    if (onTimer) {
+      setMobileTab('tasks');
+      setFiltersOpen(true);
+    } else {
+      setFiltersOpen(!navBarEl.classList.contains('filters-open'));
+    }
+  });
+
+  document.getElementById('btnMiniPomoExpand')?.addEventListener('click', () => setMobileTab('timer'));
+  document.getElementById('btnMiniPomoToggle')?.addEventListener('click', () => timer.toggle());
+  document.getElementById('btnManageCatsFixed')?.addEventListener('click', openCategoryModal);
+
+  const syncMobileFilterDot = () => {
+    const dot = document.getElementById('mobileFilterTabDot');
+    if (!dot) return;
+    const active = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
+    dot.classList.toggle('hidden', !active);
+  };
+
+  // Mobile FAB directly opens full Task Detail Drawer in 'create' mode
+  document.getElementById('btnMobileQuickAddFab')?.addEventListener('click', openNewTaskDrawer);
   document.getElementById('btnPomoSettle').addEventListener('click', async () => {
     try {
       const mins = await timer.finishEarly();
@@ -1642,10 +1785,12 @@ function wireEvents() {
   // Search & Status filter
   document.getElementById('searchInput').addEventListener('input', (e) => {
     searchKeyword = e.target.value;
+    syncMobileFilterDot();
     refreshTasks();
   });
   document.getElementById('statusFilter').addEventListener('change', (e) => {
     statusFilter = e.target.value;
+    syncMobileFilterDot();
     refreshTasks();
   });
 
@@ -1800,12 +1945,14 @@ function wireEvents() {
       showToast('任務名稱不可空白');
       return;
     }
-    if (drawerMode === 'copy') {
+    if (drawerMode === 'copy' || drawerMode === 'create') {
+      const isCreate = drawerMode === 'create';
       try {
         const created = await db.createTask(formInput);
         closeDetailDrawer();
         await refreshTasks();
-        showToast(`已建立複製任務「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
+        const prefix = isCreate ? '已新增任務' : '已建立複製任務';
+        showToast(`${prefix}「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
       } catch (err) {
         showToast(String(err.message || err));
       }
@@ -2149,18 +2296,19 @@ function wireEvents() {
   // Cloud Sync modal & actions
   const renderSyncUI = (state) => {
     const dot = document.getElementById('syncStatusDot');
+    const miniDot = document.getElementById('miniSyncStatusDot');
     const label = document.getElementById('syncBtnLabel');
-    if (dot) {
-      dot.className = 'sync-dot ' + (
-        !state.loggedIn
-          ? ''
-          : state.status === 'syncing'
-            ? 'syncing'
-            : state.status === 'error'
-              ? 'error'
-              : 'online'
-      );
-    }
+    const dotClass = 'sync-dot ' + (
+      !state.loggedIn
+        ? ''
+        : state.status === 'syncing'
+          ? 'syncing'
+          : state.status === 'error'
+            ? 'error'
+            : 'online'
+    );
+    if (dot) dot.className = dotClass;
+    if (miniDot) miniDot.className = dotClass;
     if (label) {
       label.textContent = !state.loggedIn
         ? '同步'

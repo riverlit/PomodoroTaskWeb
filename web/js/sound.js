@@ -31,23 +31,23 @@ function getAudioContext() {
   return audioCtx;
 }
 
-function playSoftTone(ctx, freq, startOffset, duration, peakGain) {
+function playSoftTone(ctx, freq, startOffset, duration, peakGain, wave = 'sine', overtoneWave = 'triangle', overtoneRatio = 0.12) {
   const now = ctx.currentTime + startOffset;
   const osc = ctx.createOscillator();
   const osc2 = ctx.createOscillator();
   const gain = ctx.createGain();
 
-  osc.type = 'sine';
+  osc.type = wave;
   osc.frequency.setValueAtTime(freq, now);
 
-  osc2.type = 'triangle';
+  osc2.type = overtoneWave;
   osc2.frequency.setValueAtTime(freq * 2, now);
 
   const overtoneGain = ctx.createGain();
-  overtoneGain.gain.setValueAtTime(0.12, now);
+  overtoneGain.gain.setValueAtTime(overtoneRatio, now);
 
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(Math.max(0.0001, peakGain), now + 0.025);
+  gain.gain.linearRampToValueAtTime(Math.max(0.0001, peakGain), now + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   osc.connect(gain);
@@ -61,12 +61,48 @@ function playSoftTone(ctx, freq, startOffset, duration, peakGain) {
   osc2.stop(now + duration + 0.05);
 }
 
-function playBuiltinChime(slot, volume) {
+function playBuiltinChime(slot, volume, preset = 'builtin') {
   const ctx = getAudioContext();
   if (!ctx) return;
   const v = Math.max(0, Math.min(1, Number(volume) || 0.7)) * 0.35;
   if (v <= 0.0001) return;
 
+  if (preset === 'bell') {
+    // Crisp crystal twin bell
+    playSoftTone(ctx, 1046.5, 0.0, 0.55, v * 0.85, 'sine', 'sine', 0.22);
+    playSoftTone(ctx, 1567.98, 0.16, 0.85, v * 0.9, 'sine', 'sine', 0.18);
+    return;
+  }
+
+  if (preset === 'marimba') {
+    // Warm wooden pluck arpeggio
+    const notes = slot === 'workStart'
+      ? [523.25, 659.25, 783.99]
+      : [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, idx) => {
+      playSoftTone(ctx, f, idx * 0.11, 0.28, v * 0.95, 'triangle', 'sine', 0.08);
+    });
+    return;
+  }
+
+  if (preset === 'bowl') {
+    // Deep warm singing bowl
+    playSoftTone(ctx, 396.0, 0.0, 1.65, v * 0.9, 'sine', 'sine', 0.15);
+    playSoftTone(ctx, 594.0, 0.05, 1.35, v * 0.55, 'sine', 'triangle', 0.06);
+    return;
+  }
+
+  if (preset === 'digital') {
+    // Clean modern soft double-beep
+    playSoftTone(ctx, 880.0, 0.0, 0.13, v * 0.85, 'sine', 'triangle', 0.05);
+    playSoftTone(ctx, 880.0, 0.19, 0.16, v * 0.85, 'sine', 'triangle', 0.05);
+    if (slot !== 'workStart') {
+      playSoftTone(ctx, 1174.66, 0.39, 0.24, v * 0.9, 'sine', 'triangle', 0.05);
+    }
+    return;
+  }
+
+  // Default 'builtin': soft wind chime
   if (slot === 'workStart') {
     playSoftTone(ctx, 523.25, 0.0, 0.55, v * 0.85);
     playSoftTone(ctx, 783.99, 0.16, 0.75, v);
@@ -154,6 +190,6 @@ export async function playSoundSlot(settings, slot) {
     }
   }
 
-  playBuiltinChime(slot, vol);
-  return { played: true, mode: 'builtin' };
+  playBuiltinChime(slot, vol, mode === 'custom' ? 'builtin' : mode);
+  return { played: true, mode: mode === 'custom' ? 'builtin' : mode };
 }

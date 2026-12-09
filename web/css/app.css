@@ -36,10 +36,62 @@ html, body {
 .app-shell {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
   height: 100vh;
   height: 100dvh;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+}
+
+/* Mobile-only elements hidden on desktop */
+.pomo-mini-bar,
+.mobile-nav-toggles,
+.mobile-cat-actions,
+.mobile-fab,
+.mobile-bottom-nav {
+  display: none;
+}
+
+.detail-field-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stats-seg {
+  white-space: nowrap;
+}
+
+.stats-sep {
+  margin: 0 4px;
+  color: #aeb7c4;
+}
+
+.category-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sound-mobile-tip {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin-top: -2px;
+}
+
+.filter-active-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
 }
 
 /* ---------- Top Pomodoro Header ---------- */
@@ -411,6 +463,7 @@ input:focus, select:focus, textarea:focus {
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
 }
 
 .sr-date-input {
@@ -1655,41 +1708,336 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* ================================================================
-   Mobile & Tablet RWD Breakpoint (<= 900px)
+   Mobile & Tablet RWD Breakpoint (<= 900px) — Phase 3.5 Scheme B (iPhone 16)
    ================================================================ */
 @media (max-width: 900px) {
-  .pomo-header {
-    padding: 10px 12px 8px;
+  html, body {
+    font-size: 16px;
+  }
+
+  .app-shell {
+    padding-bottom: 0;
+  }
+
+  /* Larger readable typography & touch targets; >= 16px inputs prevent iOS zoom */
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="number"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 17px;
+    padding: 9px 11px;
+    border-radius: 9px;
+  }
+
+  button.btn {
+    height: 42px;
+    padding: 0 14px;
+    font-size: 15.5px;
+    border-radius: 9px;
+  }
+
+  button.btn.sm {
+    height: 36px;
+    padding: 0 10px;
+    font-size: 14.5px;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 36px;
+  }
+
+  .icon-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* ---------- Bottom Tab Navigation (Native App Style) ---------- */
+  .mobile-bottom-nav {
+    display: flex;
+    align-items: stretch;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+    z-index: 90;
+    box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.05);
+  }
+
+  .mobile-tab-btn {
+    flex: 1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    padding: 9px 2px;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-family: inherit;
+    border-radius: 10px;
+  }
+
+  .mobile-tab-icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-tab-icon {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  .mobile-tab-svg {
+    width: 19px;
+    height: 19px;
+    display: block;
+    flex-shrink: 0;
+  }
+
+  .mobile-tab-label {
+    font-size: 15.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .mobile-tab-btn.active,
+  .mobile-tab-btn.filter-active {
+    color: var(--primary);
+    background: #f2f6ff;
+  }
+
+  .mobile-tab-btn.active[data-mobile-tab="timer"] {
+    color: var(--work);
+    background: #fdf2f0;
+  }
+
+  .tab-running-dot,
+  .tab-filter-dot {
+    position: absolute;
+    top: -2px;
+    right: -5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--work);
+    border: 1.5px solid var(--surface);
+  }
+  .tab-running-dot.break { background: var(--break); }
+  .tab-running-dot.paused { background: var(--paused); }
+  .tab-filter-dot { background: var(--primary); }
+
+  /* ---------- Tab 1: Tasks View (default) ---------- */
+  /* When idle on Tasks tab, hide Pomodoro header completely to maximize task list */
+  .app-shell[data-mobile-tab="tasks"] .pomo-header {
+    display: none;
+  }
+
+  /* When running/paused (or break quality prompt active) on Tasks tab, show slim top running bar */
+  .app-shell[data-mobile-tab="tasks"] .pomo-header.has-active-timer {
+    display: block;
+    padding: 7px 12px 5px;
+    max-width: 100%;
+  }
+
+  .app-shell[data-mobile-tab="tasks"] .pomo-header.has-active-timer .pomo-mini-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+  }
+
+  .app-shell[data-mobile-tab="tasks"] .pomo-full-panel {
+    display: none;
+  }
+
+  .pomo-mini-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: none;
+    background: transparent;
+    padding: 2px;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    color: var(--text);
+  }
+
+  .mini-phase-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--work);
+  }
+  .mini-phase-dot.break { background: var(--break); }
+  .mini-phase-dot.paused { background: var(--paused); }
+
+  .mini-timer-display {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Segoe UI", monospace;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+    color: var(--work);
+  }
+  .mini-timer-display.break { color: var(--break); }
+  .mini-timer-display.paused { color: var(--paused); }
+
+  .mini-active-task {
+    font-size: 14.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pomo-mini-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mini-play-btn {
+    height: 36px !important;
+    min-width: 46px;
+    padding: 0 12px !important;
+    font-size: 16px !important;
+  }
+
+  .pomo-progress-track {
+    margin-top: 6px;
+  }
+
+  /* ---------- Tab 2: Full-Screen Pomodoro Timer View ---------- */
+  .app-shell[data-mobile-tab="timer"] .nav-bar,
+  .app-shell[data-mobile-tab="timer"] .main-body,
+  .app-shell[data-mobile-tab="timer"] .mobile-fab {
+    display: none !important;
+  }
+
+  .app-shell[data-mobile-tab="timer"] .pomo-header {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 20px 18px 14px;
+    border-bottom: none;
+    background: var(--surface);
+  }
+
+  .app-shell[data-mobile-tab="timer"] .pomo-mini-bar {
+    display: none !important;
+  }
+
+  .app-shell[data-mobile-tab="timer"] .pomo-full-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    justify-content: center;
+    gap: 18px;
   }
 
   .pomo-top-row {
-    gap: 8px;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    flex: 1;
+    justify-content: center;
   }
 
   .pomo-left {
     width: 100%;
-    justify-content: space-between;
-    gap: 8px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+
+  .phase-tabs {
+    width: 100%;
+    max-width: 340px;
+    justify-content: center;
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  .phase-btn {
+    flex: 1;
+    padding: 9px 10px;
+    font-size: 15.5px;
+    text-align: center;
   }
 
   .timer-display {
-    font-size: 28px;
+    font-size: 64px;
+    letter-spacing: 2px;
+    text-align: center;
+    margin: 6px 0;
   }
 
   .pomo-controls {
+    width: 100%;
+    max-width: 360px;
+    justify-content: center;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 10px;
+  }
+
+  .pomo-controls button.btn {
+    flex: 1 1 auto;
+    min-width: 92px;
+    height: 46px;
+    font-size: 16px;
+    font-weight: 600;
   }
 
   .pomo-right-tools {
     width: 100%;
-    justify-content: flex-end;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: auto;
+    padding-top: 16px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .pomo-right-tools button.btn {
+    height: 42px;
+    font-size: 15px;
+    padding: 0 14px;
   }
 
   .pomo-sub-row {
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    margin-top: 0;
+    font-size: 15px;
+  }
+
+  .active-task-bar {
+    justify-content: center;
+    width: 100%;
   }
 
   .active-task-prefix {
@@ -1697,117 +2045,310 @@ input:focus, select:focus, textarea:focus {
   }
 
   .active-task-badge {
-    max-width: 65vw;
+    max-width: 90vw;
+    font-size: 15px;
+    padding: 5px 12px;
   }
 
+  .break-quality-row {
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    font-size: 14.5px;
+    padding: 10px 12px;
+  }
+
+  .quality-toggle .q-seg {
+    font-size: 14.5px;
+    padding: 6px 14px;
+  }
+
+  /* ---------- 2-Row Compact Nav Bar + Collapsible Search & Categories ---------- */
   .nav-bar {
-    padding: 8px 12px;
-    gap: 6px;
-  }
-
-  .nav-row-top {
-    gap: 6px;
-  }
-
-  .range-tabs {
-    width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  .range-tabs::-webkit-scrollbar { display: none; }
-
-  .range-tab {
-    flex: 1 0 auto;
-    text-align: center;
-    padding: 6px 10px;
-  }
-
-  .date-nav {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .date-label {
-    flex: 1;
+    padding: 8px 10px;
+    gap: 7px;
+    max-width: 100%;
     min-width: 0;
   }
 
+  .nav-row {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .nav-row-top {
+    gap: 7px;
+  }
+
+  .range-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    width: 100%;
+    gap: 3px;
+    background: #f1f3f7;
+    padding: 3px;
+    border-radius: 9px;
+  }
+
+  .range-tab {
+    text-align: center;
+    padding: 7px 2px;
+    font-size: 15px;
+    border-radius: 7px;
+  }
+
+  .range-tab.active {
+    background: var(--surface);
+    border-color: #d6e2f7;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  /* Fixed Row 2: Pure spacious Date Navigation (◀ | 📅 Date | 今天 | ▶) */
+  .date-nav {
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+  }
+
+  .date-nav > button.btn.sm {
+    height: 38px;
+    padding: 0 12px;
+    font-size: 15px;
+    min-width: 38px;
+  }
+
+  .date-picker-wrap {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 10px;
+    background: #f5f7fb;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+
+  .date-picker-wrap .icon-btn {
+    border: none;
+    background: transparent;
+    width: auto;
+    height: auto;
+    padding: 0 !important;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .date-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 15.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  /* iOS Safari fix: transparent native date input covers the whole date pill */
+  .sr-date-input {
+    pointer-events: auto;
+    cursor: pointer;
+    z-index: 2;
+  }
+
+  /* Collapsible Filter Panel (toggled by bottom tab 🔍 篩選) */
   .search-controls {
+    display: none;
     width: 100%;
     margin-left: 0;
+    gap: 8px;
+  }
+
+  .nav-bar.filters-open .search-controls {
+    display: flex;
   }
 
   .search-controls input[type="text"] {
     flex: 1;
     width: auto;
-    height: 34px;
+    height: 42px;
+    font-size: 16.5px;
   }
 
   .search-controls select {
-    height: 34px;
+    height: 42px;
+    font-size: 15.5px;
+    padding: 0 8px;
   }
 
+  /* Collapsible Category Chips + Pinned Manage Button + Stats Pill */
   .nav-row-bottom {
+    display: none;
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .nav-bar.filters-open .nav-row-bottom {
+    display: flex;
+  }
+
+  .category-bar-wrap {
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
     gap: 6px;
   }
 
   .category-chips {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    padding-bottom: 2px;
+    touch-action: pan-x;
+    padding: 2px 2px 3px 0;
     scrollbar-width: none;
   }
   .category-chips::-webkit-scrollbar { display: none; }
 
+  .chip {
+    font-size: 14.5px;
+    padding: 7px 13px;
+    border-radius: 18px;
+    flex-shrink: 0;
+  }
+
+  /* Hide end-of-scroll manage chip on mobile; pinned button is always visible */
+  .chip.manage-chip {
+    display: none;
+  }
+
+  .mobile-cat-actions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .mobile-manage-pill {
+    height: 36px !important;
+    padding: 0 11px !important;
+    font-size: 14px !important;
+    border-radius: 16px !important;
+  }
+
   .stats-pill {
     margin-left: 0;
-    text-align: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .task-pane {
-    padding: 8px 12px;
-    gap: 8px;
-  }
-
-  .quick-add {
-    padding: 8px;
-    gap: 8px;
-  }
-
-  .quick-add .title-input {
-    width: 100%;
-    flex: 1 0 100%;
-    height: 36px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 10px;
     font-size: 14px;
+    padding: 7px 10px;
+    white-space: normal;
+    line-height: 1.4;
   }
 
-  .quick-add-meta {
-    width: 100%;
-    justify-content: space-between;
+  .stats-pill .stats-sep {
+    display: none;
   }
 
-  .quick-add-meta .schedule-trigger,
-  .quick-add-meta .custom-select-trigger,
-  .quick-add-meta .est-input,
-  .quick-add-meta button[type="submit"] {
-    height: 34px;
+  .stats-pill .stats-seg {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  /* ---------- Task List & Mobile FAB ---------- */
+  .task-pane {
+    padding: 8px 12px 0;
+    gap: 8px;
+  }
+
+  /* Desktop quick-add bar hidden on mobile (FAB opens full Detail Drawer directly) */
+  .quick-add {
+    display: none;
+  }
+
+  .task-list-scroll {
+    padding-bottom: 84px;
+  }
+
+  .group-header {
+    font-size: 15px;
+    margin: 12px 0 8px;
+  }
+
+  .unassigned-reminder-banner {
+    font-size: 14.5px;
+    padding: 9px 11px;
+  }
+
+  .reminder-jump-btn {
+    font-size: 14.5px;
+    padding: 3px 6px;
+  }
+
+  .empty-state {
+    font-size: 16px;
+    padding: 44px 16px;
   }
 
   .task-item {
-    min-height: 48px;
-    padding: 10px;
-    gap: 8px;
+    min-height: 60px;
+    padding: 12px;
+    gap: 10px;
+    border-radius: 11px;
+    margin-bottom: 9px;
+  }
+
+  .drag-handle {
+    font-size: 18px;
+    padding: 8px 4px;
   }
 
   .task-cb {
-    width: 20px;
-    height: 20px;
+    width: 23px;
+    height: 23px;
+  }
+
+  .task-title {
+    font-size: 17px;
+    line-height: 1.4;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .task-meta {
+    font-size: 14px;
+    gap: 7px;
+    margin-top: 5px;
+  }
+
+  .cat-badge,
+  .repeat-badge,
+  .work-min-badge,
+  .other-min-badge {
+    font-size: 13.5px;
+    padding: 3px 9px;
+  }
+
+  .pomo-count {
+    font-size: 14.5px;
   }
 
   /* Hide hover-only copy button on mobile; available in detail sheet */
@@ -1816,12 +2357,37 @@ input:focus, select:focus, textarea:focus {
   }
 
   .play-task-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 13px;
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
   }
 
-  /* Detail Drawer becomes a Bottom Sheet */
+  /* Floating Action Button (sits cleanly above Bottom Tab Bar) */
+  .mobile-fab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: fixed;
+    right: 18px;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    border: none;
+    background: var(--primary);
+    color: #fff;
+    font-size: 30px;
+    line-height: 1;
+    box-shadow: 0 6px 20px rgba(47, 111, 237, 0.44);
+    cursor: pointer;
+    z-index: 95;
+  }
+
+  .mobile-fab:active {
+    transform: scale(0.95);
+  }
+
+  /* ---------- Detail Drawer (Create / Edit / Copy Bottom Sheet) ---------- */
   .drawer-backdrop {
     display: block;
     position: fixed;
@@ -1838,7 +2404,7 @@ input:focus, select:focus, textarea:focus {
   }
 
   .drawer-handle-bar span {
-    width: 40px;
+    width: 42px;
     height: 4px;
     border-radius: 999px;
     background: #cfd6e1;
@@ -1850,29 +2416,173 @@ input:focus, select:focus, textarea:focus {
     right: 0;
     bottom: 0;
     width: 100%;
-    height: 88dvh;
+    height: 92dvh;
     border-left: none;
     border-top: 1px solid var(--border);
-    border-radius: 16px 16px 0 0;
+    border-radius: 18px 18px 0 0;
     z-index: 120;
     box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.22);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .drawer-body input[type="text"],
-  .drawer-body input[type="number"],
-  .drawer-body select,
-  .drawer-body textarea {
-    font-size: 14px;
-    padding: 7px 10px;
+  .drawer-header h3 {
+    font-size: 18px;
   }
 
-  /* Schedule Popover becomes centered Modal on mobile */
+  .drawer-body {
+    gap: 14px;
+    padding: 14px 16px;
+  }
+
+  .desktop-label-hint {
+    display: none;
+  }
+
+  .detail-field-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    align-items: end;
+  }
+
+  .detail-field-pair .field {
+    min-width: 0;
+  }
+
+  .detail-field-pair input,
+  .detail-field-pair select,
+  .detail-field-pair .schedule-trigger {
+    width: 100%;
+    height: 44px;
+  }
+
+  .field label {
+    font-size: 14.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .inline-check-label,
+  .stats-mode-opt {
+    font-size: 15.5px;
+    gap: 8px;
+  }
+
+  .inline-check-label input[type="checkbox"],
+  .stats-mode-opt input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
+  .drawer-body .schedule-trigger,
+  .drawer-body .custom-select-trigger {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .drawer-body .custom-select-option {
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+
+  .session-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .session-item-row,
+  .session-summary {
+    font-size: 14.5px;
+  }
+
+  .quality-toggle.mini .q-seg {
+    font-size: 13.5px;
+    padding: 5px 9px;
+  }
+
+  /* ---------- Modals (Settings, Categories, Export, Sync) ---------- */
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .modal {
+    max-height: 92dvh;
+    border-radius: 14px;
+  }
+
+  .modal-header h3 {
+    font-size: 18px;
+  }
+
+  .modal-body {
+    padding: 14px;
+    gap: 14px;
+  }
+
+  .setting-section {
+    padding: 13px;
+    gap: 10px;
+  }
+
+  .setting-section-title {
+    font-size: 15px;
+  }
+
+  .sound-mobile-tip,
+  .sound-path-label,
+  .shortcut-guide,
+  .sync-hint,
+  .sync-meta-line,
+  .sync-error-box {
+    font-size: 14.5px;
+  }
+
+  .sound-slot-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .sound-slot-top strong {
+    font-size: 15.5px;
+  }
+
+  .sound-slot-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .sound-slot-controls select {
+    flex: 1 1 160px;
+    height: 42px;
+    font-size: 16px;
+  }
+
+  .cat-manage-row input[type="color"] {
+    width: 42px;
+    height: 42px;
+  }
+
+  .cat-manage-row input[type="text"] {
+    height: 42px;
+  }
+
+  .export-action-btn {
+    height: auto !important;
+    min-height: 48px;
+    padding: 10px 12px !important;
+    font-size: 15.5px !important;
+  }
+
+  /* ---------- Schedule Popover becomes centered Modal on mobile ---------- */
   .popover-backdrop {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(15, 20, 30, 0.4);
+    background: rgba(15, 20, 30, 0.42);
     z-index: 170;
   }
 
@@ -1880,36 +2590,74 @@ input:focus, select:focus, textarea:focus {
     left: 50% !important;
     top: 50% !important;
     transform: translate(-50%, -50%);
-    width: min(320px, 92vw);
-    padding: 12px;
+    width: min(350px, 94vw);
+    padding: 14px;
+  }
+
+  .sp-nav-title {
+    font-size: 16.5px;
+  }
+
+  .sp-weekdays {
+    font-size: 14px;
   }
 
   .cal-day {
-    height: 36px;
-    font-size: 13px;
+    height: 40px;
+    font-size: 16px;
   }
 
   .sp-mode-btn {
-    padding: 7px 2px;
-    font-size: 12px;
+    padding: 8px 2px;
+    font-size: 14.5px;
   }
 
-  .break-quality-row {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
+  .sp-cell-btn {
+    height: 44px;
+    font-size: 15.5px;
+  }
+
+  .month-card-title {
+    font-size: 16px;
+  }
+
+  .month-card-stats {
+    font-size: 14px;
   }
 
   .year-grid {
     grid-template-columns: repeat(3, 1fr);
   }
+
+  .toast {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    font-size: 15px;
+    line-height: 1.45;
+    padding: 12px 16px;
+    border-radius: 14px;
+    max-width: 92vw;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+
+  .toast-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .toast-action-btn {
+    font-size: 14.5px;
+    padding: 7px 14px;
+    border-radius: 14px;
+  }
 }
 
 @media (max-width: 480px) {
-  .pomo-right-tools .btn-label {
-    display: none;
-  }
-
   .year-grid {
     grid-template-columns: repeat(2, 1fr);
   }
