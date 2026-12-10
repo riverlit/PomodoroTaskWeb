@@ -9,6 +9,19 @@ import { SyncClient } from './sync-client.js';
 import { playSoundSlot, stopSound, unlockAudio } from './sound.js';
 import { requestNotificationPermission } from './mobile-bridge.js';
 
+// ---------- Unified 2D Flat Minimalist SVG Icons ----------
+const UI_ICONS = {
+  play: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg>',
+  pause: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/></svg>',
+  stop: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.2"/></svg>',
+  tomato: '<svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  calendar: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="16" y1="2.5" x2="16" y2="6.5"/></svg>',
+  repeat: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 2 21 6 17 10"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 22 3 18 7 14"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+  stopwatch: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><polyline points="12 10 12 13.5 14.8 15"/><line x1="9.5" y1="3" x2="14.5" y2="3"/></svg>',
+  clock: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+  note: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>'
+};
+
 // ---------- App UI State ----------
 let timer = null;
 let syncClient = null;
@@ -39,6 +52,7 @@ let popoverState = {
 };
 let overdueExpanded = true;
 let toastTimer = null;
+let dismissedQualitySessionId = null;
 let pendingSoundSlot = null;
 let pendingImportMode = 'merge';
 
@@ -579,7 +593,11 @@ function renderPomodoro() {
 
   // Sync mobile running mini-bar & bottom tab indicator
   const pomoHeaderEl = document.getElementById('pomoHeader');
-  const hasActiveTimer = pomoSnap.status !== 'idle' || (isBreak && Boolean(pomoSnap.lastWorkSessionId));
+  const shouldShowBreakQuality = isBreak
+    && Boolean(pomoSnap.lastWorkSessionId)
+    && dismissedQualitySessionId !== pomoSnap.lastWorkSessionId
+    && !pomoSnap.lastWorkSessionQuality;
+  const hasActiveTimer = pomoSnap.status !== 'idle' || shouldShowBreakQuality;
   if (pomoHeaderEl) {
     pomoHeaderEl.classList.toggle('has-active-timer', hasActiveTimer);
   }
@@ -617,7 +635,7 @@ function renderPomodoro() {
     }
   }
   if (miniToggleBtn) {
-    miniToggleBtn.textContent = pomoSnap.status === 'running' ? '⏸' : '▶';
+    miniToggleBtn.innerHTML = pomoSnap.status === 'running' ? UI_ICONS.pause : UI_ICONS.play;
     miniToggleBtn.className = 'btn mini-play-btn ' + (isBreak ? 'break-btn' : 'work-btn');
   }
 
@@ -626,11 +644,11 @@ function renderPomodoro() {
   });
 
   if (pomoSnap.status === 'running') {
-    toggleBtn.textContent = '⏸ 暫停';
+    toggleBtn.innerHTML = `${UI_ICONS.pause} 暫停`;
   } else if (pomoSnap.status === 'paused') {
-    toggleBtn.textContent = '▶ 繼續';
+    toggleBtn.innerHTML = `${UI_ICONS.play} 繼續`;
   } else {
-    toggleBtn.textContent = '▶ 開始';
+    toggleBtn.innerHTML = `${UI_ICONS.play} 開始`;
   }
   toggleBtn.className = 'btn ' + (isBreak ? 'break-btn' : 'work-btn');
 
@@ -654,7 +672,7 @@ function renderPomodoro() {
     activeLabel.innerHTML = `
       <span class="active-task-badge">
         <span title="${escapeHtml(pomoSnap.activeTaskTitle)}">${escapeHtml(pomoSnap.activeTaskTitle)}</span>
-        <small>🍅 ${pomoSnap.activeTaskCompletedPomodoros}${estPart}</small>
+        <small>${UI_ICONS.tomato} ${pomoSnap.activeTaskCompletedPomodoros}${estPart}</small>
         <button type="button" class="unbind-btn" id="btnUnbindTask" title="解除綁定（切換回自由專注）">✕</button>
       </span>
     `;
@@ -678,7 +696,7 @@ function renderPomodoro() {
 
   const breakQualityRow = document.getElementById('breakQualityRow');
   if (breakQualityRow) {
-    if (isBreak && pomoSnap.lastWorkSessionId) {
+    if (shouldShowBreakQuality) {
       const taskLabel = pomoSnap.lastWorkSessionTitle
         ? `剛才專注「${pomoSnap.lastWorkSessionTitle}」品質：`
         : '剛才這輪專注品質：';
@@ -690,11 +708,30 @@ function renderPomodoro() {
         breakQualityRow.dataset.renderedQ = nextQ;
         breakQualityRow.innerHTML = `
           <span class="break-quality-label" title="${escapeHtml(taskLabel)}">✨ ${escapeHtml(taskLabel)}</span>
-          ${renderQualityToggleHtml(pomoSnap.lastWorkSessionId, nextQ, false)}
+          <div class="break-quality-actions">
+            ${renderQualityToggleHtml(pomoSnap.lastWorkSessionId, nextQ, false)}
+            <button type="button" class="break-quality-close" id="btnDismissBreakQuality" title="略過並關閉">✕</button>
+          </div>
         `;
         breakQualityRow.classList.remove('hidden');
+        document.getElementById('btnDismissBreakQuality')?.addEventListener('click', () => {
+          dismissedQualitySessionId = pomoSnap.lastWorkSessionId;
+          breakQualityRow.classList.add('hidden');
+          if (pomoHeaderEl && pomoSnap.status === 'idle') {
+            pomoHeaderEl.classList.remove('has-active-timer');
+          }
+        });
         wireQualityToggles(breakQualityRow, (updated) => {
           breakQualityRow.dataset.renderedQ = updated.focusQuality || '';
+          if (updated.focusQuality) {
+            dismissedQualitySessionId = updated.id;
+            setTimeout(() => {
+              breakQualityRow.classList.add('hidden');
+              if (pomoHeaderEl && pomoSnap && pomoSnap.status === 'idle') {
+                pomoHeaderEl.classList.remove('has-active-timer');
+              }
+            }, 220);
+          }
         });
       }
     } else {
@@ -889,7 +926,7 @@ function renderTaskRowHtml(t, showDate) {
   const isZeroEst = t.estimatedPomodoros === 0;
   const estText = (hasEst && !isZeroEst) ? `/${t.estimatedPomodoros}` : '';
   const pomoText = (t.completedPomodoros > 0 || (hasEst && t.estimatedPomodoros > 0))
-    ? `🍅 ${t.completedPomodoros}${estText}`
+    ? `${UI_ICONS.tomato}<span>${t.completedPomodoros}${estText}</span>`
     : '';
   const stype = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
   const canDrag = !t.isCompleted && stype === 'day' && Boolean(t.scheduledDate);
@@ -906,19 +943,19 @@ function renderTaskRowHtml(t, showDate) {
       <div class="task-main">
         <div class="task-title">${escapeHtml(t.title)}</div>
         <div class="task-meta">
+          ${showDate ? `<span class="task-meta-item">${UI_ICONS.calendar} ${escapeHtml(schedLabel)}</span>` : ''}
           ${cat ? `<span class="cat-badge"><span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>${escapeHtml(cat.name)}</span>` : ''}
           ${t.refCode ? `<span class="ref-code-badge" title="編號 / 單號">${escapeHtml(t.refCode.startsWith('#') ? t.refCode : ('#' + t.refCode))}</span>` : ''}
-          ${showDate ? `<span>📅 ${escapeHtml(schedLabel)}</span>` : ''}
-          ${repeatLabel ? `<span class="repeat-badge">🔁 ${escapeHtml(repeatLabel)}</span>` : ''}
           ${t.workMinutes ? (isZeroEst
-            ? `<span class="other-min-badge" title="非專注預計耗時">🕒 ${formatDurationZh(t.workMinutes)}</span>`
-            : `<span class="work-min-badge" title="自訂單顆專注時長">⏱ ${t.workMinutes}分</span>`) : ''}
-          ${t.notes ? `<span>📝 有備註</span>` : ''}
+            ? `<span class="other-min-badge" title="非專注預計耗時">${UI_ICONS.clock} ${formatDurationZh(t.workMinutes)}</span>`
+            : `<span class="work-min-badge" title="自訂單顆專注時長">${UI_ICONS.stopwatch} ${t.workMinutes}分</span>`) : ''}
+          ${repeatLabel ? `<span class="repeat-badge">${UI_ICONS.repeat} ${escapeHtml(repeatLabel)}</span>` : ''}
+          ${t.notes ? `<span class="task-meta-item">${UI_ICONS.note} 有備註</span>` : ''}
         </div>
       </div>
       ${pomoText ? `<span class="pomo-count">${pomoText}</span>` : ''}
       <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）">📋</button>
-      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" title="${t.isCompleted ? '繼續綁定此已完成任務並開始專注' : '綁定此任務並開始番茄鐘'}">▶</button>` : ''}
+      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" title="${t.isCompleted ? '繼續綁定此已完成任務並開始專注' : '綁定此任務並開始番茄鐘'}">${UI_ICONS.play}</button>` : ''}
     </div>
   `;
 }
@@ -932,8 +969,8 @@ function renderTaskList() {
   const taskPart = rc ? `任務 ${rc.completed}/${rc.total} ｜ ` : '';
   const estTotal = rc ? (rc.estimatedPomodoros || 0) : 0;
   const pomoPart = estTotal > 0
-    ? `🍅 ${queryResult.totalPomodorosInRange}/${estTotal}`
-    : `🍅 ${queryResult.totalPomodorosInRange}`;
+    ? `${UI_ICONS.tomato} ${queryResult.totalPomodorosInRange}/${estTotal}`
+    : `${UI_ICONS.tomato} ${queryResult.totalPomodorosInRange}`;
   const actualFocusMin = queryResult.totalFocusMinutesInRange || 0;
   const actualBreakMin = queryResult.totalBreakMinutesInRange || 0;
   const estFocusMin = rc ? (rc.estimatedFocusMinutes || 0) : 0;
@@ -959,7 +996,7 @@ function renderTaskList() {
   const statSegments = [];
   if (rc) statSegments.push(`<span class="stats-seg">任務 ${rc.completed}/${rc.total}</span>`);
   statSegments.push(`<span class="stats-seg">${pomoPart} ${timePart}</span>`);
-  if (estOtherMin > 0) statSegments.push(`<span class="stats-seg">🕒 ${formatDurationShortZh(estOtherMin)}</span>`);
+  if (estOtherMin > 0) statSegments.push(`<span class="stats-seg">${UI_ICONS.clock} ${formatDurationShortZh(estOtherMin)}</span>`);
   statsEl.innerHTML = statSegments.join('<span class="stats-sep">｜</span>');
 
   const container = document.getElementById('taskListContainer');
@@ -995,7 +1032,7 @@ function renderTaskList() {
           <div class="month-card-title">${ms.month} 月</div>
           <div class="month-card-stats">
             <span>任務 ${ms.completedTasks}/${ms.totalTasks}</span>
-            <span>🍅 ${ms.totalPomodoros}</span>
+            <span class="task-meta-item">${UI_ICONS.tomato} ${ms.totalPomodoros}</span>
           </div>
         </div>
       `;
@@ -1246,6 +1283,23 @@ function syncRepeatIntervalVisibility() {
   document.getElementById('detailRepeatIntervalRow').classList.toggle('hidden', rule !== 'custom_days');
 }
 
+function syncDetailEstWheelFromInput() {
+  const estEl = document.getElementById('detailEst');
+  const wheelEl = document.getElementById('detailEstWheel');
+  if (!estEl || !wheelEl) return;
+  const val = estEl.value.trim();
+  // Remove any previously injected overflow option (> 15)
+  wheelEl.querySelectorAll('option[data-dynamic="1"]').forEach((opt) => opt.remove());
+  if (val !== '' && !Array.from(wheelEl.options).some((opt) => opt.value === val)) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = `${val} 顆`;
+    opt.dataset.dynamic = '1';
+    wheelEl.appendChild(opt);
+  }
+  wheelEl.value = val;
+}
+
 function syncDetailWorkMinFieldUI() {
   const estEl = document.getElementById('detailEst');
   const labelEl = document.getElementById('detailWorkMinLabel');
@@ -1311,7 +1365,7 @@ async function loadDetailSessions(taskId) {
             </div>
           `;
         }
-        const iconLabel = s.phase === 'work_partial' ? '⏹ 結算' : '🍅';
+        const iconLabel = s.phase === 'work_partial' ? `${UI_ICONS.stop} 結算` : UI_ICONS.tomato;
         return `
           <div class="session-item-row">
             <div class="session-item-top">
@@ -1385,6 +1439,7 @@ function openNewTaskDrawer() {
   document.getElementById('detailRepeatInterval').value = '2';
   syncRepeatIntervalVisibility();
   document.getElementById('detailEst').value = '1';
+  syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = '';
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
@@ -1411,6 +1466,7 @@ function openCopyDraftDrawer(sourceTask) {
   document.getElementById('detailRepeatInterval').value = '2';
   syncRepeatIntervalVisibility();
   document.getElementById('detailEst').value = (sourceTask.estimatedPomodoros != null) ? String(sourceTask.estimatedPomodoros) : '';
+  syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = sourceTask.workMinutes ? String(sourceTask.workMinutes) : '';
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
@@ -1439,6 +1495,7 @@ async function openDetailDrawer(taskId) {
   document.getElementById('detailRepeatInterval').value = String(Math.max(1, Number(task.repeatInterval) || 2));
   syncRepeatIntervalVisibility();
   document.getElementById('detailEst').value = (task.estimatedPomodoros != null) ? String(task.estimatedPomodoros) : '';
+  syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = task.workMinutes ? String(task.workMinutes) : '';
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
@@ -1738,7 +1795,9 @@ function wireEvents() {
   document.getElementById('btnDatePrev').addEventListener('click', () => shiftAnchor(-1));
   document.getElementById('btnDateNext').addEventListener('click', () => shiftAnchor(1));
   document.getElementById('btnDateToday').addEventListener('click', () => {
+    currentRange = 'daily';
     anchorDate = todayStr();
+    syncRangeTabsUI();
     syncQuickAddDateDefault();
     refreshTasks();
   });
@@ -1863,7 +1922,14 @@ function wireEvents() {
   // Detail Drawer actions
   document.getElementById('btnCloseDrawer').addEventListener('click', closeDetailDrawer);
   document.getElementById('detailRepeatRule').addEventListener('change', syncRepeatIntervalVisibility);
-  document.getElementById('detailEst').addEventListener('input', syncDetailWorkMinFieldUI);
+  document.getElementById('detailEst').addEventListener('input', () => {
+    syncDetailEstWheelFromInput();
+    syncDetailWorkMinFieldUI();
+  });
+  document.getElementById('detailEstWheel')?.addEventListener('change', (e) => {
+    document.getElementById('detailEst').value = e.target.value;
+    syncDetailWorkMinFieldUI();
+  });
   document.getElementById('btnToggleManualLog').addEventListener('click', () => {
     const form = document.getElementById('manualLogForm');
     form.classList.toggle('hidden');

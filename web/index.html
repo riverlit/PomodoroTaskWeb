@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=11">
+  <link rel="stylesheet" href="./css/app.css?v=15">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -25,7 +25,9 @@
           <span class="mini-active-task" id="miniActiveTask">自由專注</span>
         </button>
         <div class="pomo-mini-actions">
-          <button type="button" class="btn work-btn mini-play-btn" id="btnMiniPomoToggle" title="開始／暫停">⏸</button>
+          <button type="button" class="btn work-btn mini-play-btn" id="btnMiniPomoToggle" title="開始／暫停">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/></svg>
+          </button>
         </div>
       </div>
 
@@ -39,20 +41,27 @@
             </div>
             <div class="timer-display work" id="timerDisplay">25:00</div>
             <div class="pomo-controls">
-              <button type="button" class="btn work-btn" id="btnPomoToggle">▶ 開始</button>
-              <button type="button" class="btn hidden" id="btnPomoSettle" title="提前結束本次專注並將已專注時間計入統計（不計入完整番茄顆數）">⏹ 結算</button>
-              <button type="button" class="btn" id="btnPomoReset" title="重設目前階段">↻ 重設</button>
-              <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段">⏭ 跳過</button>
+              <button type="button" class="btn work-btn" id="btnPomoToggle"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg> 開始</button>
+              <button type="button" class="btn hidden" id="btnPomoSettle" title="提前結束本次專注並將已專注時間計入統計（不計入完整番茄顆數）"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.2"/></svg> 結算</button>
+              <button type="button" class="btn" id="btnPomoReset" title="重設目前階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> 重設</button>
+              <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.5 6.2a1 1 0 0 1 1.55-.83l7.45 5.05a1 1 0 0 1 0 1.66l-7.45 5.05a1 1 0 0 1-1.55-.83V6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg> 跳過</button>
             </div>
           </div>
           <div class="pomo-right-tools">
             <span class="offline-badge hidden" id="offlineBadge" title="目前已離線，所有資料將安全儲存在本機">✈ 離線模式</span>
             <button type="button" class="btn sync-btn" id="btnOpenSync" title="雲端同步帳號與狀態">
               <span class="sync-dot" id="syncStatusDot"></span>
-              <span>☁ <span class="btn-label" id="syncBtnLabel">同步</span></span>
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a5 5 0 0 1-.8-9.94A6 6 0 0 1 19.8 11a4 4 0 0 1-2.3 8z"/></svg>
+              <span class="btn-label" id="syncBtnLabel">同步</span>
             </button>
-            <button type="button" class="btn" id="btnOpenSettings" title="番茄鐘、音效與手機輔助設定">⚙ <span class="btn-label">設定</span></button>
-            <button type="button" class="btn" id="btnOpenExport" title="匯入／匯出 JSON 與 CSV">📤 <span class="btn-label">匯出入</span></button>
+            <button type="button" class="btn" id="btnOpenSettings" title="番茄鐘、音效與手機輔助設定">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="btn-label">設定</span>
+            </button>
+            <button type="button" class="btn" id="btnOpenExport" title="匯入／匯出 JSON 與 CSV">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+              <span class="btn-label">匯出入</span>
+            </button>
           </div>
         </div>
 
@@ -120,7 +129,7 @@
         <div class="category-bar-wrap">
           <div class="category-chips" id="categoryChips"></div>
           <div class="mobile-cat-actions">
-            <button type="button" class="btn sm mobile-manage-pill" id="btnManageCatsFixed" title="管理分類">🏷 管理</button>
+            <button type="button" class="btn sm mobile-manage-pill" id="btnManageCatsFixed" title="管理分類"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg> 管理</button>
           </div>
         </div>
         <div class="stats-pill" id="rangeStatsPill">本區間：任務 0/0 ｜ 🍅 0 (0分)</div>
@@ -132,13 +141,13 @@
       <section class="task-pane">
         <!-- Quick Add Form (Inline on desktop; hidden on mobile since FAB opens Detail Drawer directly) -->
         <form class="quick-add" id="quickAddForm">
-          <input type="text" id="newTaskTitle" class="title-input" placeholder="+ 輸入新任務名稱，按 Enter 快速新增..." required>
+          <input type="text" id="newTaskTitle" class="title-input" placeholder="+ 輸入新任務名稱，按 Enter 快速新增...勿輸入敏感資安訊息" required>
           <div class="quick-add-meta">
             <button type="button" id="btnNewTaskSchedule" class="schedule-trigger" title="點擊選擇排期（日／週／月／年／未排期）"></button>
             <div class="custom-select" id="newTaskCatDropdown"></div>
             <div class="est-input-wrap" title="預估番茄數（預設 1，最小 0，清空為不設目標）">
               <input type="number" id="newTaskEst" class="est-input" min="0" max="99" value="1" placeholder="預估">
-              <span class="est-tomato-icon" aria-hidden="true">🍅</span>
+              <span class="est-tomato-icon" aria-hidden="true"><svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </div>
             <button type="submit" class="btn primary">+ 新增</button>
           </div>
@@ -163,7 +172,7 @@
         <div class="drawer-body">
           <div class="field">
             <label>任務名稱</label>
-            <input type="text" id="detailTitle">
+            <input type="text" id="detailTitle" placeholder="輸入任務名稱...勿輸入敏感資安訊息">
           </div>
 
           <div class="field" id="detailCompletedField">
@@ -209,10 +218,24 @@
 
           <div class="detail-field-pair">
             <div class="field">
-              <label>預估番茄<span id="detailCompletedPomosWrap">（已完成 <strong id="detailCompletedPomos">0</strong><span class="desktop-label-hint"> 🍅</span>）</span></label>
+              <label>預估番茄<span id="detailCompletedPomosWrap">（已完成 <strong id="detailCompletedPomos">0</strong>）</span></label>
               <div class="est-input-wrap full-width">
-                <input type="number" id="detailEst" class="est-input" min="0" max="99" placeholder="未設定">
-                <span class="est-tomato-icon" aria-hidden="true">🍅</span>
+                <input type="number" id="detailEst" class="est-input detail-est-desktop" min="0" max="99" placeholder="未設定">
+                <span class="est-tomato-icon detail-est-desktop" aria-hidden="true"><svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <select id="detailEstWheel" class="est-wheel-select" aria-label="預估番茄數">
+                  <option value="">不設目標</option>
+                  <option value="0">0 顆（純待辦）</option>
+                  <option value="1">1 顆</option>
+                  <option value="2">2 顆</option>
+                  <option value="3">3 顆</option>
+                  <option value="4">4 顆</option>
+                  <option value="5">5 顆</option>
+                  <option value="6">6 顆</option>
+                  <option value="7">7 顆</option>
+                  <option value="8">8 顆</option>
+                  <option value="9">9 顆</option>
+                  <option value="10">10 顆</option>
+                </select>
               </div>
             </div>
 
@@ -224,10 +247,10 @@
 
           <div class="field">
             <label>備註</label>
-            <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結..."></textarea>
+            <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結...勿輸入敏感資安訊息"></textarea>
           </div>
 
-          <button type="button" class="btn work-btn" id="btnDetailStartPomo">🍅 綁定並開始專注</button>
+          <button type="button" class="btn work-btn" id="btnDetailStartPomo"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg> 綁定並開始專注</button>
 
           <div class="field" id="detailSessionsField">
             <div class="sessions-header-row">
@@ -656,6 +679,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=11"></script>
+  <script type="module" src="./js/app.js?v=15"></script>
 </body>
 </html>
