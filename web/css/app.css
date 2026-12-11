@@ -375,6 +375,13 @@ button.btn.sm {
   cursor: pointer;
   font-size: 12.5px;
   line-height: 1.4;
+  flex-wrap: wrap;
+}
+
+.detail-completed-at {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8a94a6;
 }
 
 input[type="text"],
@@ -2534,6 +2541,10 @@ input:focus, select:focus, textarea:focus {
   .stats-mode-opt {
     font-size: 15.5px;
     gap: 8px;
+  }
+
+  .detail-completed-at {
+    font-size: 13px;
   }
 
   .inline-check-label input[type="checkbox"],

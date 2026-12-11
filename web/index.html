@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=15">
+  <link rel="stylesheet" href="./css/app.css?v=16">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -178,6 +178,7 @@
           <div class="field" id="detailCompletedField">
             <label class="inline-check-label">
               <input type="checkbox" id="detailCompleted"> 已完成此任務
+              <span id="detailCompletedAt" class="detail-completed-at hidden"></span>
             </label>
           </div>
 
@@ -325,9 +326,9 @@
           <div class="setting-section-title">時間設定（分鐘）</div>
           <div class="field-row" style="margin-bottom:4px;flex-wrap:wrap;">
             <span style="font-size:12px;color:#646e82;">快速套用：</span>
-            <button type="button" class="btn sm preset-btn" data-w="25" data-s="5" data-l="15">25 / 5 經典</button>
-            <button type="button" class="btn sm preset-btn" data-w="50" data-s="10" data-l="20">50 / 10 深度</button>
-            <button type="button" class="btn sm preset-btn" data-w="15" data-s="3" data-l="10">15 / 3 短衝</button>
+            <button type="button" class="btn sm preset-btn" data-w="25" data-s="5" data-l="15">25 / 5</button>
+            <button type="button" class="btn sm preset-btn" data-w="50" data-s="10" data-l="20">50 / 10</button>
+            <button type="button" class="btn sm preset-btn" data-w="15" data-s="3" data-l="10">15 / 3</button>
           </div>
           <div class="setting-grid">
             <div class="field">
@@ -679,6 +680,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=15"></script>
+  <script type="module" src="./js/app.js?v=16"></script>
 </body>
 </html>

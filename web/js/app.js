@@ -1424,12 +1424,28 @@ function showDrawerOverlay() {
   document.getElementById('drawerBackdrop').classList.remove('hidden');
 }
 
+function formatCompletedAt(ts) {
+  if (!ts || typeof ts !== 'string') return '';
+  const m = ts.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+  if (!m) return '';
+  return `(${m[1]} ${m[2]})`;
+}
+
+function renderDetailCompletedAt(task) {
+  const el = document.getElementById('detailCompletedAt');
+  if (!el) return;
+  const text = (task && task.isCompleted && task.completedAt) ? formatCompletedAt(task.completedAt) : '';
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+}
+
 function openNewTaskDrawer() {
   selectedTaskId = null;
   applyDrawerModeUI('create', null);
 
   document.getElementById('detailTitle').value = '';
   document.getElementById('detailCompleted').checked = false;
+  renderDetailCompletedAt(null);
   detailSchedule = { type: newTaskSchedule.type, date: newTaskSchedule.date };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   detailCatId = (selectedCategoryFilter !== null && selectedCategoryFilter > 0) ? selectedCategoryFilter : null;
@@ -1457,6 +1473,7 @@ function openCopyDraftDrawer(sourceTask) {
 
   document.getElementById('detailTitle').value = sourceTask.title;
   document.getElementById('detailCompleted').checked = false;
+  renderDetailCompletedAt(null);
   detailSchedule = { type: 'none', date: null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   detailCatId = sourceTask.categoryId || null;
@@ -1485,6 +1502,7 @@ async function openDetailDrawer(taskId) {
 
   document.getElementById('detailTitle').value = task.title;
   document.getElementById('detailCompleted').checked = task.isCompleted;
+  renderDetailCompletedAt(task);
   const stype = task.scheduleType || (task.scheduledDate ? 'day' : 'none');
   detailSchedule = { type: stype, date: task.scheduledDate || null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
@@ -1663,6 +1681,7 @@ async function refreshTasks() {
         document.getElementById('detailCompletedPomos').textContent = String(stillThere.completedPomodoros || 0);
         const drawerOpen = !document.getElementById('detailDrawer').classList.contains('hidden');
         if (drawerOpen && drawerMode === 'edit') {
+          renderDetailCompletedAt(stillThere);
           loadDetailSessions(selectedTaskId);
         }
       }
