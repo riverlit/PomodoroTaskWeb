@@ -843,11 +843,37 @@ function renderCategoryUI() {
   const manageBtn = document.getElementById('btnManageCatsChip');
   if (manageBtn) manageBtn.addEventListener('click', openCategoryModal);
 
-  const filterTabDot = document.getElementById('mobileFilterTabDot');
-  if (filterTabDot) {
-    const anyFilter = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
-    filterTabDot.classList.toggle('hidden', !anyFilter);
+  // Sync mobile filter bottom sheet category chips
+  const mobileChipsEl = document.getElementById('mobileFilterCategoryChips');
+  if (mobileChipsEl) {
+    let mHtml = `
+      <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
+      <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
+    `;
+    for (const c of categories) {
+      if (c.isHidden) continue;
+      const isAct = selectedCategoryFilter === c.id;
+      mHtml += `
+        <button type="button" class="chip ${isAct ? 'active' : ''}" data-cat="${c.id}">
+          <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+          ${escapeHtml(c.name)}
+        </button>
+      `;
+    }
+    mobileChipsEl.innerHTML = mHtml;
+    mobileChipsEl.querySelectorAll('.chip[data-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.cat;
+        if (val === 'all') selectedCategoryFilter = null;
+        else if (val === 'none') selectedCategoryFilter = -1;
+        else selectedCategoryFilter = Number(val);
+        renderCategoryUI();
+        refreshTasks();
+      });
+    });
   }
+
+  renderMobileActiveFilters();
 
   if (newTaskCatId !== null && !getCategoryById(newTaskCatId)) newTaskCatId = null;
   if (detailCatId !== null && !getCategoryById(detailCatId)) detailCatId = null;
@@ -1042,6 +1068,11 @@ function renderTaskList() {
   }
 
   const tasks = queryResult.tasks || [];
+  const visibleCount = tasks.length + (queryResult.overdueTasks || []).length;
+  const applyFilterBtn = document.getElementById('btnApplyMobileFilters');
+  if (applyFilterBtn) {
+    applyFilterBtn.textContent = `查看結果（${visibleCount} 筆）`;
+  }
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br>可在上方直接新增任務，或切換其他日期／分類查看。</div>`;
   } else if (currentRange === 'weekly') {
@@ -1863,6 +1894,156 @@ function syncQuickAddDateDefault() {
   renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
 }
 
+function renderMobileActiveFilters() {
+  const anyFilter = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
+
+  const dot = document.getElementById('mobileFilterTabDot');
+  if (dot) dot.classList.toggle('hidden', !anyFilter);
+
+  const resetBtn = document.getElementById('btnResetMobileFilters');
+  if (resetBtn) resetBtn.classList.toggle('hidden', !anyFilter);
+
+  const stripEl = document.getElementById('mobileActiveFilters');
+  const chipsWrap = document.getElementById('mobileActiveFilterChips');
+  if (!stripEl || !chipsWrap) return;
+
+  if (!anyFilter) {
+    stripEl.classList.add('hidden');
+    chipsWrap.innerHTML = '';
+    return;
+  }
+
+  const pills = [];
+  if (selectedCategoryFilter !== null) {
+    if (selectedCategoryFilter === -1) {
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-filter="category">
+          <span class="active-filter-chip-text">未分類</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    } else {
+      const cat = getCategoryById(selectedCategoryFilter);
+      if (cat) {
+        pills.push(`
+          <button type="button" class="active-filter-chip" data-remove-filter="category">
+            <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
+            <span class="active-filter-chip-text">${escapeHtml(cat.name)}</span>
+            <span class="active-filter-chip-x" aria-hidden="true">×</span>
+          </button>
+        `);
+      }
+    }
+  }
+
+  if (statusFilter !== 'all') {
+    const statusLabel = statusFilter === 'active' ? '進行中' : '已完成';
+    pills.push(`
+      <button type="button" class="active-filter-chip" data-remove-filter="status">
+        <span class="active-filter-chip-text">${statusLabel}</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </button>
+    `);
+  }
+
+  const kw = searchKeyword.trim();
+  if (kw) {
+    pills.push(`
+      <button type="button" class="active-filter-chip" data-remove-filter="search">
+        <span class="active-filter-chip-text">「${escapeHtml(kw)}」</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </button>
+    `);
+  }
+
+  chipsWrap.innerHTML = pills.join('');
+  stripEl.classList.remove('hidden');
+
+  chipsWrap.querySelectorAll('.active-filter-chip[data-remove-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.removeFilter;
+      if (type === 'category') {
+        selectedCategoryFilter = null;
+        renderCategoryUI();
+      } else if (type === 'status') {
+        statusFilter = 'all';
+        syncMobileFilterControls();
+      } else if (type === 'search') {
+        searchKeyword = '';
+        syncMobileFilterControls();
+      }
+      renderMobileActiveFilters();
+      refreshTasks();
+    });
+  });
+}
+
+function syncMobileFilterControls() {
+  const desktopSearch = document.getElementById('searchInput');
+  const mobileSearch = document.getElementById('mobileSearchInput');
+  const clearSearchBtn = document.getElementById('btnClearMobileSearch');
+  if (desktopSearch && desktopSearch.value !== searchKeyword) desktopSearch.value = searchKeyword;
+  if (mobileSearch && mobileSearch.value !== searchKeyword) mobileSearch.value = searchKeyword;
+  if (clearSearchBtn) clearSearchBtn.classList.toggle('hidden', !searchKeyword);
+
+  const desktopStatus = document.getElementById('statusFilter');
+  if (desktopStatus && desktopStatus.value !== statusFilter) desktopStatus.value = statusFilter;
+  document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.status === statusFilter);
+  });
+}
+
+function resetAllFilters() {
+  selectedCategoryFilter = null;
+  statusFilter = 'all';
+  searchKeyword = '';
+  syncMobileFilterControls();
+  renderCategoryUI();
+  refreshTasks();
+}
+
+function openMobileFilterDrawer() {
+  const drawer = document.getElementById('mobileFilterDrawer');
+  const backdrop = document.getElementById('mobileFilterBackdrop');
+  const filterTabBtn = document.getElementById('btnMobileFilterTab');
+  if (!drawer) return;
+  syncMobileFilterControls();
+  renderCategoryUI();
+  drawer.style.transform = '';
+  drawer.classList.remove('sheet-dragging');
+  if (backdrop) backdrop.style.opacity = '';
+  drawer.classList.remove('hidden');
+  backdrop?.classList.remove('hidden');
+  if (filterTabBtn) {
+    filterTabBtn.classList.add('filter-active');
+    filterTabBtn.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function closeMobileFilterDrawer() {
+  const drawer = document.getElementById('mobileFilterDrawer');
+  const backdrop = document.getElementById('mobileFilterBackdrop');
+  const filterTabBtn = document.getElementById('btnMobileFilterTab');
+  if (drawer) {
+    drawer.style.transform = '';
+    drawer.classList.remove('sheet-dragging');
+    drawer.classList.add('hidden');
+  }
+  if (backdrop) {
+    backdrop.style.opacity = '';
+    backdrop.classList.add('hidden');
+  }
+  if (filterTabBtn) {
+    filterTabBtn.classList.remove('filter-active');
+    filterTabBtn.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function isMobileFilterDrawerOpen() {
+  const drawer = document.getElementById('mobileFilterDrawer');
+  return Boolean(drawer && !drawer.classList.contains('hidden'));
+}
+
 // ---------- Event Wiring ----------
 function wireEvents() {
   // Online / Offline indicator
@@ -1882,18 +2063,13 @@ function wireEvents() {
   // Pomodoro controls
   document.getElementById('btnPomoToggle').addEventListener('click', () => timer.toggle());
 
-  // Mobile 3-tab bottom navigation (Tasks / Filter toggle / Timer) & running mini-bar
+  // Mobile 3-tab bottom navigation (Tasks / Filter bottom sheet / Timer) & running mini-bar
   const appShellEl = document.getElementById('appShell');
-  const navBarEl = document.getElementById('navBar');
   const filterTabBtn = document.getElementById('btnMobileFilterTab');
 
   const setFiltersOpen = (open) => {
-    if (!navBarEl) return;
-    navBarEl.classList.toggle('filters-open', open);
-    if (filterTabBtn) {
-      filterTabBtn.classList.toggle('filter-active', open);
-      filterTabBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    }
+    if (open) openMobileFilterDrawer();
+    else closeMobileFilterDrawer();
   };
 
   const setMobileTab = (tab) => {
@@ -1905,7 +2081,7 @@ function wireEvents() {
     });
     if (tab === 'timer') {
       setFiltersOpen(false);
-    } else if (tab === 'tasks' && prevTab === 'tasks' && navBarEl?.classList.contains('filters-open')) {
+    } else if (tab === 'tasks' && prevTab === 'tasks' && isMobileFilterDrawerOpen()) {
       setFiltersOpen(false);
     }
   };
@@ -1920,19 +2096,139 @@ function wireEvents() {
       setMobileTab('tasks');
       setFiltersOpen(true);
     } else {
-      setFiltersOpen(!navBarEl.classList.contains('filters-open'));
+      setFiltersOpen(!isMobileFilterDrawerOpen());
     }
   });
+
+  document.getElementById('btnCloseFilterDrawer')?.addEventListener('click', closeMobileFilterDrawer);
+  document.getElementById('mobileFilterBackdrop')?.addEventListener('click', closeMobileFilterDrawer);
+  document.getElementById('btnApplyMobileFilters')?.addEventListener('click', closeMobileFilterDrawer);
+  document.getElementById('btnResetMobileFilters')?.addEventListener('click', resetAllFilters);
+  document.getElementById('btnMobileClearFilters')?.addEventListener('click', resetAllFilters);
+  document.getElementById('btnManageCatsDrawer')?.addEventListener('click', () => {
+    closeMobileFilterDrawer();
+    openCategoryModal();
+  });
+
+  document.getElementById('mobileSearchInput')?.addEventListener('input', (e) => {
+    searchKeyword = e.target.value;
+    syncMobileFilterControls();
+    renderMobileActiveFilters();
+    refreshTasks();
+  });
+
+  document.getElementById('btnClearMobileSearch')?.addEventListener('click', () => {
+    searchKeyword = '';
+    syncMobileFilterControls();
+    renderMobileActiveFilters();
+    refreshTasks();
+    document.getElementById('mobileSearchInput')?.focus();
+  });
+
+  document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      statusFilter = btn.dataset.status || 'all';
+      syncMobileFilterControls();
+      renderMobileActiveFilters();
+      refreshTasks();
+    });
+  });
+
+  // Mobile Filter Bottom Sheet pull-down-to-dismiss gesture
+  (() => {
+    const drawer = document.getElementById('mobileFilterDrawer');
+    const backdrop = document.getElementById('mobileFilterBackdrop');
+    const body = document.getElementById('filterDrawerBody');
+    const header = document.getElementById('filterDrawerHeader');
+    const handle = document.getElementById('filterDrawerHandleBar');
+    if (!drawer) return;
+
+    let startY = 0;
+    let startX = 0;
+    let startTime = 0;
+    let dragging = false;
+    let canDrag = false;
+    let deltaY = 0;
+
+    drawer.addEventListener('touchstart', (e) => {
+      if (window.innerWidth > 900 || e.touches.length !== 1) return;
+      const target = e.target;
+      const fromHandleOrHeader = Boolean(
+        (handle && handle.contains(target)) ||
+        (header && header.contains(target) && !target.closest('button'))
+      );
+      const fromBodyTop = Boolean(body && body.contains(target) && body.scrollTop <= 0 && !target.closest('input'));
+      if (!fromHandleOrHeader && !fromBodyTop) {
+        canDrag = false;
+        return;
+      }
+      canDrag = true;
+      dragging = false;
+      deltaY = 0;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      startTime = Date.now();
+    }, { passive: true });
+
+    drawer.addEventListener('touchmove', (e) => {
+      if (!canDrag || e.touches.length !== 1) return;
+      const curY = e.touches[0].clientY;
+      const curX = e.touches[0].clientX;
+      const dy = curY - startY;
+      const dx = curX - startX;
+
+      if (!dragging) {
+        if (dy > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          dragging = true;
+          drawer.classList.add('sheet-dragging');
+        } else if (dy < -6 || Math.abs(dx) > 12) {
+          canDrag = false;
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (dragging) {
+        deltaY = Math.max(0, dy);
+        drawer.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+        if (backdrop) {
+          const ratio = Math.max(0, 1 - deltaY / Math.max(240, drawer.offsetHeight * 0.7));
+          backdrop.style.opacity = String(ratio);
+        }
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+
+    const finishDrag = () => {
+      if (!dragging) {
+        canDrag = false;
+        return;
+      }
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const velocity = deltaY / elapsed;
+      drawer.classList.remove('sheet-dragging');
+      if (deltaY > 85 || velocity > 0.55) {
+        closeMobileFilterDrawer();
+      } else {
+        drawer.style.transform = '';
+        if (backdrop) backdrop.style.opacity = '';
+      }
+      dragging = false;
+      canDrag = false;
+      deltaY = 0;
+    };
+
+    drawer.addEventListener('touchend', finishDrag, { passive: true });
+    drawer.addEventListener('touchcancel', finishDrag, { passive: true });
+  })();
 
   document.getElementById('btnMiniPomoExpand')?.addEventListener('click', () => setMobileTab('timer'));
   document.getElementById('btnMiniPomoToggle')?.addEventListener('click', () => timer.toggle());
   document.getElementById('btnManageCatsFixed')?.addEventListener('click', openCategoryModal);
 
   const syncMobileFilterDot = () => {
-    const dot = document.getElementById('mobileFilterTabDot');
-    if (!dot) return;
-    const active = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
-    dot.classList.toggle('hidden', !active);
+    renderMobileActiveFilters();
   };
 
   // Mobile FAB directly opens full Task Detail Drawer in 'create' mode
@@ -2012,11 +2308,13 @@ function wireEvents() {
   // Search & Status filter
   document.getElementById('searchInput').addEventListener('input', (e) => {
     searchKeyword = e.target.value;
+    syncMobileFilterControls();
     syncMobileFilterDot();
     refreshTasks();
   });
   document.getElementById('statusFilter').addEventListener('change', (e) => {
     statusFilter = e.target.value;
+    syncMobileFilterControls();
     syncMobileFilterDot();
     refreshTasks();
   });
@@ -2938,6 +3236,7 @@ function wireEvents() {
       closeAllCustomDropdowns();
       pendingClearCompletedAction = null;
       document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
+      closeMobileFilterDrawer();
       closeDetailDrawer();
     }
   });

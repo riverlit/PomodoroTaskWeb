@@ -1,15 +1,15 @@
-const CACHE_NAME = 'ptw-app-shell-v21';
+const CACHE_NAME = 'ptw-app-shell-v22';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/app.css?v=21',
+  './css/app.css?v=22',
   './js/storage-idb.js',
   './js/sound.js',
   './js/mobile-bridge.js',
   './js/timer-engine.js',
   './js/sync-client.js',
-  './js/app.js?v=21',
+  './js/app.js?v=22',
   './icons/favicon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

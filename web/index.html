@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=21">
+  <link rel="stylesheet" href="./css/app.css?v=22">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -133,6 +133,12 @@
           </div>
         </div>
         <div class="stats-pill" id="rangeStatsPill">本區間：任務 0/0 ｜ 🍅 0 (0分)</div>
+      </div>
+
+      <!-- Mobile Active Filters Strip (shown only on mobile when filters are active) -->
+      <div class="mobile-active-filters hidden" id="mobileActiveFilters">
+        <div class="mobile-active-filter-chips" id="mobileActiveFilterChips"></div>
+        <button type="button" class="mobile-clear-filters-btn" id="btnMobileClearFilters">清除</button>
       </div>
     </section>
 
@@ -281,6 +287,51 @@
             <button type="button" class="btn sm" id="btnSaveAsNewTask" title="保留原任務不動，將目前表單內容存成一筆新任務">📋 另存新任務</button>
           </div>
           <button type="button" class="btn primary" id="btnSaveDetail">儲存變更</button>
+        </div>
+      </aside>
+
+      <!-- Mobile Filter Bottom Sheet (<= 900px only) -->
+      <div class="drawer-backdrop hidden" id="mobileFilterBackdrop"></div>
+      <aside class="mobile-filter-drawer hidden" id="mobileFilterDrawer" aria-label="篩選與搜尋">
+        <div class="drawer-handle-bar" id="filterDrawerHandleBar" aria-hidden="true"><span></span></div>
+        <div class="drawer-header" id="filterDrawerHeader">
+          <h3>篩選與搜尋</h3>
+          <div class="filter-drawer-header-actions">
+            <button type="button" class="filter-reset-link hidden" id="btnResetMobileFilters">重設</button>
+            <button type="button" class="icon-close-btn" id="btnCloseFilterDrawer" aria-label="關閉篩選" title="關閉">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="filter-drawer-body" id="filterDrawerBody">
+          <div class="filter-section">
+            <label class="filter-section-label" for="mobileSearchInput">關鍵字搜尋</label>
+            <div class="mobile-search-input-wrap">
+              <svg class="mobile-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="mobileSearchInput" placeholder="搜尋任務或備註...">
+              <button type="button" class="mobile-search-clear hidden" id="btnClearMobileSearch" aria-label="清除搜尋">×</button>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <span class="filter-section-label">任務狀態</span>
+            <div class="filter-status-pills" id="mobileStatusPills">
+              <button type="button" class="filter-pill active" data-status="all">全部</button>
+              <button type="button" class="filter-pill" data-status="active">進行中</button>
+              <button type="button" class="filter-pill" data-status="completed">已完成</button>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <div class="filter-section-head">
+              <span class="filter-section-label">任務分類</span>
+              <button type="button" class="filter-manage-link" id="btnManageCatsDrawer">管理分類</button>
+            </div>
+            <div class="filter-category-chips" id="mobileFilterCategoryChips"></div>
+          </div>
+        </div>
+        <div class="filter-drawer-footer">
+          <button type="button" class="btn primary filter-apply-btn" id="btnApplyMobileFilters">查看結果</button>
         </div>
       </aside>
     </main>
@@ -743,6 +794,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=21"></script>
+  <script type="module" src="./js/app.js?v=22"></script>
 </body>
 </html>
