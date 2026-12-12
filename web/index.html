@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=20">
+  <link rel="stylesheet" href="./css/app.css?v=21">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -414,15 +414,18 @@
           </div>
         </div>
 
-        <div class="setting-section">
-          <div class="setting-section-title">📱 手機鎖屏響鈴與計時輔助</div>
+        <div class="setting-section" id="mobileHelperSection">
+          <div class="setting-section-title">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="10" y1="18.5" x2="14" y2="18.5"/></svg>
+            <span>手機鎖屏響鈴與計時輔助</span>
+          </div>
           <label class="inline-check-label">
             <input type="checkbox" id="setWakeLockEnabled"> 計時中保持螢幕常亮（Screen Wake Lock，適合 Android／桌面）
           </label>
           <label class="inline-check-label">
             <input type="checkbox" id="setVibrateEnabled"> 階段結束時震動提示（支援震動之行動裝置）
           </label>
-          <div class="mobile-helper-box">
+          <div class="mobile-helper-box" id="iosShortcutBox">
             <label class="inline-check-label">
               <input type="checkbox" id="setIosShortcutEnabled"> <strong>iOS 捷徑連動</strong>（啟動計時時自動呼叫系統計時器，支援鎖屏響鈴與靈動島）
             </label>
@@ -439,13 +442,13 @@
               </ol>
             </details>
           </div>
-          <div class="field" style="margin-top:4px;">
+          <div class="field" id="androidWebhookField" style="margin-top:4px;">
             <label>Android 進階自動化觸發 URL / Deep Link（選填，例如 MacroDroid）</label>
             <input type="text" id="setAndroidWebhookUrl" placeholder="例如 macrodroid://trigger?mins={minutes}&phase={phase}">
           </div>
         </div>
 
-        <div class="setting-section">
+        <div class="setting-section" id="soundSettingsSection">
           <div class="setting-section-title">提示音設定（內建 5 種柔和音，離線免選檔）</div>
           <div class="sound-mobile-tip">手機端建議直接挑選內建柔和音；若要自訂音檔，請先將 MP3/M4A/WAV 存於「檔案」App 中。</div>
           <div class="setting-row">
@@ -740,6 +743,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=20"></script>
+  <script type="module" src="./js/app.js?v=21"></script>
 </body>
 </html>

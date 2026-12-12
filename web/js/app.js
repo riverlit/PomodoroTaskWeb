@@ -1661,7 +1661,30 @@ function closeDetailDrawer() {
 }
 
 // ---------- Settings Modal ----------
+function detectDeviceCaps() {
+  const ua = navigator.userAgent || '';
+  const platform = navigator.platform || '';
+  const maxTouch = navigator.maxTouchPoints || 0;
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
+  const isAndroid = /Android/i.test(ua);
+  const coarseOnly =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches &&
+    !window.matchMedia('(any-pointer: fine)').matches;
+  const isMobileOrTablet = isIOS || isAndroid || (/Mobile|Tablet|Touch/i.test(ua) && maxTouch > 0) || coarseOnly;
+  return { isIOS, isAndroid, isMobileOrTablet };
+}
+
+function applyDeviceSettingsVisibility() {
+  const { isIOS, isAndroid, isMobileOrTablet } = detectDeviceCaps();
+  document.getElementById('mobileHelperSection')?.classList.toggle('hidden', !isMobileOrTablet);
+  document.getElementById('soundSettingsSection')?.classList.toggle('hidden', isIOS);
+  document.getElementById('iosShortcutBox')?.classList.toggle('hidden', isAndroid && !isIOS);
+  document.getElementById('androidWebhookField')?.classList.toggle('hidden', isIOS && !isAndroid);
+}
+
 function syncSettingsModalFields() {
+  applyDeviceSettingsVisibility();
   if (!pomoSettings) return;
   document.getElementById('setWorkMin').value = pomoSettings.workMinutes;
   document.getElementById('setShortBreakMin').value = pomoSettings.shortBreakMinutes;

@@ -1487,6 +1487,9 @@ body.is-dragging-task * {
 }
 
 .setting-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-muted);
