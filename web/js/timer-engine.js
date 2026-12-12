@@ -56,7 +56,9 @@ export class TimerEngine {
       lastWorkTaskId: null,
       lastWorkSessionId: null,
       lastWorkSessionTitle: null,
-      lastWorkSessionQuality: null
+      lastWorkSessionQuality: null,
+      pendingSwitchFromTaskId: null,
+      pendingSwitchScheduledDate: null
     };
   }
 
@@ -305,8 +307,33 @@ export class TimerEngine {
     return this.getSnapshot();
   }
 
+  async _applyPendingNextTaskSwitch() {
+    if (this.state.pendingSwitchFromTaskId === null || this.state.pendingSwitchFromTaskId === undefined) {
+      return null;
+    }
+    const fromId = this.state.pendingSwitchFromTaskId;
+    const schedDate = this.state.pendingSwitchScheduledDate || null;
+    this.state.pendingSwitchFromTaskId = null;
+    this.state.pendingSwitchScheduledDate = null;
+
+    const nextTask = await db.findNextIncompleteTask(
+      fromId,
+      schedDate,
+      this.settings.dayStartHour
+    );
+    if (nextTask) {
+      this._syncActiveTaskMeta(nextTask);
+      return nextTask.title;
+    }
+    this._syncActiveTaskMeta(null);
+    return null;
+  }
+
   async switchPhase(phase) {
     if (!['work', 'shortBreak', 'longBreak'].includes(phase)) return this.getSnapshot();
+    if (phase === 'work') {
+      await this._applyPendingNextTaskSwitch();
+    }
     this.state.phase = phase;
     return this.reset();
   }
@@ -357,6 +384,8 @@ export class TimerEngine {
 
   async selectTask(taskId, autoStart = false) {
     unlockAudio();
+    this.state.pendingSwitchFromTaskId = null;
+    this.state.pendingSwitchScheduledDate = null;
     const task = taskId !== null && taskId !== undefined ? await db.getTask(taskId) : null;
     if (task && task.estimatedPomodoros === 0) {
       throw new Error('預估番茄數為 0 的純待辦任務不可啟動番茄鐘');
@@ -431,18 +460,15 @@ export class TimerEngine {
         if (reachedTarget) {
           await db.markTaskCompleted(updatedTask.id, endedAt);
           taskAutoCompleted = true;
-          const nextTask = await db.findNextIncompleteTask(
-            updatedTask.id,
-            updatedTask.scheduledDate,
-            this.settings.dayStartHour
-          );
-          if (nextTask) {
-            switchedToTaskTitle = nextTask.title;
-            this._syncActiveTaskMeta(nextTask);
-          } else {
-            this._syncActiveTaskMeta(null);
-          }
+          // Keep the completed task bound through its paired break so the break
+          // visually & persistently belongs to this task; switch to next task when
+          // returning to Work phase (break finishes or is skipped).
+          this.state.pendingSwitchFromTaskId = updatedTask.id;
+          this.state.pendingSwitchScheduledDate = updatedTask.scheduledDate || null;
+          this._syncActiveTaskMeta(updatedTask);
         } else {
+          this.state.pendingSwitchFromTaskId = null;
+          this.state.pendingSwitchScheduledDate = null;
           canContinueSameTask = !isAutoFreeTask &&
             !updatedTask.isCompleted &&
             updatedTask.estimatedPomodoros != null &&
@@ -474,9 +500,11 @@ export class TimerEngine {
       }
     } else if (finishedPhase === 'shortBreak') {
       nextPhase = 'work';
+      switchedToTaskTitle = await this._applyPendingNextTaskSwitch();
     } else {
       this.state.completedCyclesInRound = 0;
       nextPhase = 'work';
+      switchedToTaskTitle = await this._applyPendingNextTaskSwitch();
     }
 
     this.state.phase = nextPhase;
@@ -601,6 +629,8 @@ export class TimerEngine {
     this.state.lastWorkSessionId = null;
     this.state.lastWorkSessionTitle = null;
     this.state.lastWorkSessionQuality = null;
+    this.state.pendingSwitchFromTaskId = null;
+    this.state.pendingSwitchScheduledDate = null;
     await this.reset();
   }
 

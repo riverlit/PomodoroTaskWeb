@@ -940,7 +940,6 @@ function renderTaskRowHtml(t, showDate) {
          data-task-id="${t.id}"
          data-sched-date="${escapeHtml(stype === 'day' ? (t.scheduledDate || '') : '')}"
          data-draggable="${canDrag ? 'true' : 'false'}">
-      ${canDrag ? '<span class="drag-handle" title="按住上下拖曳調整同日順序">⋮⋮</span>' : ''}
       <input type="checkbox" class="task-cb" ${t.isCompleted ? 'checked' : ''} data-toggle-id="${t.id}">
       <div class="task-main">
         <div class="task-title">${escapeHtml(t.title)}</div>
@@ -2209,6 +2208,28 @@ function wireEvents() {
     } catch (err) {
       showToast('複製失敗：' + String(err.message || err), { duration: 2000 });
     }
+  });
+
+  const clearNotesModal = document.getElementById('confirmClearNotesModal');
+  document.getElementById('btnClearDetailNotes')?.addEventListener('click', () => {
+    const notesEl = document.getElementById('detailNotes');
+    const text = notesEl ? notesEl.value : '';
+    if (!text) {
+      showToast('備註目前為空', { duration: 2000 });
+      return;
+    }
+    clearNotesModal?.classList.remove('hidden');
+  });
+
+  document.getElementById('btnCancelClearNotes')?.addEventListener('click', () => {
+    clearNotesModal?.classList.add('hidden');
+  });
+
+  document.getElementById('btnConfirmClearNotes')?.addEventListener('click', () => {
+    const notesEl = document.getElementById('detailNotes');
+    if (notesEl) notesEl.value = '';
+    clearNotesModal?.classList.add('hidden');
+    showToast('已清空備註', { duration: 2000 });
   });
 
   document.getElementById('btnDetailStartPomo').addEventListener('click', async () => {
