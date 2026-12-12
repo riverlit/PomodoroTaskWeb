@@ -875,6 +875,8 @@ function renderCategoryUI() {
   );
 }
 
+let isTaskDragging = false;
+
 // ---------- Task List Rendering ----------
 function shiftAnchor(delta) {
   const d = parseYmdSafe(anchorDate);
@@ -1175,6 +1177,8 @@ function renderTaskList() {
 
   container.querySelectorAll('.task-item[data-task-id]').forEach((row) => {
     row.addEventListener('click', () => {
+      const suppressUntil = Number(row.dataset.suppressClickUntil || 0);
+      if (Date.now() < suppressUntil) return;
       const id = Number(row.dataset.taskId);
       const drawerOpen = !document.getElementById('detailDrawer').classList.contains('hidden');
       if (drawerOpen && drawerMode === 'edit' && selectedTaskId === id) {
@@ -1184,21 +1188,27 @@ function renderTaskList() {
       }
     });
 
-    // Same-day Pointer drag-reorder (works on both mouse & mobile touch!)
-    const handle = row.querySelector('.drag-handle');
-    if (handle && row.dataset.draggable === 'true') {
-      handle.addEventListener('click', (e) => e.stopPropagation());
-      handle.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 && e.pointerType === 'mouse') return;
-        e.preventDefault();
-        e.stopPropagation();
+    // Same-day drag-reorder: immediate on .drag-handle, or ~280ms long-press anywhere on the row
+    if (row.dataset.draggable === 'true') {
+      const handle = row.querySelector('.drag-handle');
+      if (handle) {
+        handle.addEventListener('click', (e) => e.stopPropagation());
+      }
 
+      const startDragSession = (startEvt, pointerId) => {
         const srcId = Number(row.dataset.taskId);
         const srcDate = row.dataset.schedDate || null;
         if (!srcId || !srcDate) return;
 
+        isTaskDragging = true;
         row.classList.add('dragging');
-        document.body.style.userSelect = 'none';
+        document.body.classList.add('is-dragging-task');
+        try {
+          window.getSelection?.()?.removeAllRanges?.();
+        } catch (_) {}
+        if (startEvt.pointerType === 'touch' && navigator.vibrate) {
+          try { navigator.vibrate(15); } catch (_) {}
+        }
 
         let currentTargetRow = null;
         let currentInsertBefore = true;
@@ -1209,7 +1219,7 @@ function renderTaskList() {
           });
         };
 
-        const onPointerMove = (moveEvt) => {
+        const updateDropTarget = (clientY) => {
           clearIndicators();
           currentTargetRow = null;
           const sameDayRows = [...container.querySelectorAll('.task-item[data-draggable="true"]')]
@@ -1217,25 +1227,41 @@ function renderTaskList() {
 
           for (const candidate of sameDayRows) {
             const rect = candidate.getBoundingClientRect();
-            if (moveEvt.clientY >= rect.top - 6 && moveEvt.clientY <= rect.bottom + 6) {
+            if (clientY >= rect.top - 6 && clientY <= rect.bottom + 6) {
               const candId = Number(candidate.dataset.taskId);
               if (candId === srcId) break;
               currentTargetRow = candidate;
-              currentInsertBefore = (moveEvt.clientY - rect.top) < rect.height / 2;
+              currentInsertBefore = (clientY - rect.top) < rect.height / 2;
               candidate.classList.add(currentInsertBefore ? 'drag-over-top' : 'drag-over-bottom');
               break;
             }
           }
         };
 
-        const onPointerUp = async () => {
+        const onPointerMove = (moveEvt) => {
+          if (pointerId != null && moveEvt.pointerId !== pointerId) return;
+          updateDropTarget(moveEvt.clientY);
+        };
+
+        const onTouchMovePrevent = (tEvt) => {
+          if (tEvt.cancelable) tEvt.preventDefault();
+          if (tEvt.touches && tEvt.touches[0]) {
+            updateDropTarget(tEvt.touches[0].clientY);
+          }
+        };
+
+        const onPointerUp = async (upEvt) => {
+          if (pointerId != null && upEvt && upEvt.pointerId !== undefined && upEvt.pointerId !== pointerId) return;
           window.removeEventListener('pointermove', onPointerMove);
           window.removeEventListener('pointerup', onPointerUp);
           window.removeEventListener('pointercancel', onPointerUp);
+          window.removeEventListener('touchmove', onTouchMovePrevent, { passive: false });
 
+          isTaskDragging = false;
           row.classList.remove('dragging');
           clearIndicators();
-          document.body.style.userSelect = '';
+          document.body.classList.remove('is-dragging-task');
+          row.dataset.suppressClickUntil = String(Date.now() + 380);
 
           if (!currentTargetRow) return;
           const targetId = Number(currentTargetRow.dataset.taskId);
@@ -1265,6 +1291,52 @@ function renderTaskList() {
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('pointerup', onPointerUp);
         window.addEventListener('pointercancel', onPointerUp);
+        window.addEventListener('touchmove', onTouchMovePrevent, { passive: false });
+      };
+
+      row.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (e.target.closest('input, button, a, select, textarea')) return;
+
+        const isHandle = Boolean(e.target.closest('.drag-handle'));
+        if (isHandle) {
+          e.preventDefault();
+          e.stopPropagation();
+          startDragSession(e, e.pointerId);
+          return;
+        }
+
+        // Long-press anywhere on the row (~280ms without moving > 8px)
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pid = e.pointerId;
+        let armed = true;
+
+        const cancelArm = () => {
+          if (!armed) return;
+          armed = false;
+          clearTimeout(timerId);
+          window.removeEventListener('pointermove', onArmMove);
+          window.removeEventListener('pointerup', cancelArm);
+          window.removeEventListener('pointercancel', cancelArm);
+        };
+
+        const onArmMove = (moveEvt) => {
+          if (moveEvt.pointerId !== pid) return;
+          if (Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY) > 8) {
+            cancelArm();
+          }
+        };
+
+        const timerId = setTimeout(() => {
+          if (!armed) return;
+          cancelArm();
+          startDragSession(e, pid);
+        }, 280);
+
+        window.addEventListener('pointermove', onArmMove);
+        window.addEventListener('pointerup', cancelArm);
+        window.addEventListener('pointercancel', cancelArm);
       });
     }
   });
@@ -1420,8 +1492,13 @@ function applyDrawerModeUI(mode, task) {
 }
 
 function showDrawerOverlay() {
-  document.getElementById('detailDrawer').classList.remove('hidden');
-  document.getElementById('drawerBackdrop').classList.remove('hidden');
+  const drawer = document.getElementById('detailDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  drawer.style.transform = '';
+  drawer.classList.remove('sheet-dragging');
+  backdrop.style.opacity = '';
+  drawer.classList.remove('hidden');
+  backdrop.classList.remove('hidden');
 }
 
 function formatCompletedAt(ts) {
@@ -1537,8 +1614,13 @@ async function openDetailDrawer(taskId) {
 function closeDetailDrawer() {
   selectedTaskId = null;
   drawerMode = 'edit';
-  document.getElementById('detailDrawer').classList.add('hidden');
-  document.getElementById('drawerBackdrop').classList.add('hidden');
+  const drawer = document.getElementById('detailDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  drawer.style.transform = '';
+  drawer.classList.remove('sheet-dragging');
+  backdrop.style.opacity = '';
+  drawer.classList.add('hidden');
+  backdrop.classList.add('hidden');
   renderTaskList();
 }
 
@@ -2459,7 +2541,8 @@ function wireEvents() {
       const syncBtn = document.getElementById('btnSyncNow');
       if (syncBtn) {
         syncBtn.disabled = state.status === 'syncing';
-        syncBtn.textContent = state.status === 'syncing' ? '🔄 同步中…' : '🔄 立即同步';
+        const svgIcon = '<svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>';
+        syncBtn.innerHTML = `${svgIcon} ${state.status === 'syncing' ? '同步中…' : '立即同步'}`;
       }
     }
   };
@@ -2596,6 +2679,140 @@ function wireEvents() {
       submitBtn.disabled = false;
     }
   });
+
+  // Task list horizontal swipe to navigate prev/next day (or week/month/year)
+  const taskScrollEl = document.getElementById('taskListContainer');
+  if (taskScrollEl) {
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    let swipeStartTime = 0;
+    let swipeValid = false;
+
+    taskScrollEl.addEventListener('touchstart', (e) => {
+      swipeValid = false;
+      if (isTaskDragging || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      // Avoid iOS Safari edge back/forward swipe zone
+      if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
+      if (e.target.closest('input, button, select, textarea, .category-chips')) return;
+      swipeStartX = t.clientX;
+      swipeStartY = t.clientY;
+      swipeStartTime = Date.now();
+      swipeValid = true;
+    }, { passive: true });
+
+    taskScrollEl.addEventListener('touchend', (e) => {
+      if (!swipeValid || isTaskDragging) {
+        swipeValid = false;
+        return;
+      }
+      swipeValid = false;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - swipeStartX;
+      const dy = t.clientY - swipeStartY;
+      const dt = Date.now() - swipeStartTime;
+      if (dt < 600 && Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (dx < 0) shiftAnchor(1);
+        else shiftAnchor(-1);
+      }
+    }, { passive: true });
+
+    taskScrollEl.addEventListener('touchcancel', () => {
+      swipeValid = false;
+    }, { passive: true });
+  }
+
+  // Mobile Detail Drawer: pull down to dismiss
+  const detailDrawerEl = document.getElementById('detailDrawer');
+  const drawerBackdropEl = document.getElementById('drawerBackdrop');
+  if (detailDrawerEl && drawerBackdropEl) {
+    const drawerBodyEl = detailDrawerEl.querySelector('.drawer-body');
+    let sheetStartY = 0;
+    let sheetStartX = 0;
+    let sheetStartTime = 0;
+    let sheetLastY = 0;
+    let sheetCandidate = false;
+    let sheetDragging = false;
+    let sheetFromHeader = false;
+
+    detailDrawerEl.addEventListener('touchstart', (e) => {
+      sheetCandidate = false;
+      sheetDragging = false;
+      if (window.innerWidth > 900 || detailDrawerEl.classList.contains('hidden')) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      if (e.target.closest('button, input, textarea, select')) return;
+
+      const t = e.touches[0];
+      sheetFromHeader = Boolean(e.target.closest('#drawerHandleBar, #drawerHeader'));
+      const atTop = !drawerBodyEl || drawerBodyEl.scrollTop <= 0;
+      if (!sheetFromHeader && !atTop) return;
+
+      sheetStartY = t.clientY;
+      sheetStartX = t.clientX;
+      sheetLastY = t.clientY;
+      sheetStartTime = Date.now();
+      sheetCandidate = true;
+    }, { passive: true });
+
+    detailDrawerEl.addEventListener('touchmove', (e) => {
+      if (!sheetCandidate || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - sheetStartY;
+      const dx = t.clientX - sheetStartX;
+
+      if (!sheetDragging) {
+        if (dy < 0 || (!sheetFromHeader && drawerBodyEl && drawerBodyEl.scrollTop > 0)) {
+          sheetCandidate = false;
+          return;
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > dy) {
+          sheetCandidate = false;
+          return;
+        }
+        if (dy > 8) {
+          sheetDragging = true;
+          detailDrawerEl.classList.add('sheet-dragging');
+        }
+      }
+
+      if (sheetDragging) {
+        if (e.cancelable) e.preventDefault();
+        sheetLastY = t.clientY;
+        const offset = Math.max(0, dy);
+        detailDrawerEl.style.transform = `translateY(${offset}px)`;
+        const ratio = Math.max(0.15, 1 - offset / 420);
+        drawerBackdropEl.style.opacity = String(ratio);
+      }
+    }, { passive: false });
+
+    const finishSheetDrag = () => {
+      if (!sheetDragging) {
+        sheetCandidate = false;
+        return;
+      }
+      const dy = Math.max(0, sheetLastY - sheetStartY);
+      const dt = Math.max(1, Date.now() - sheetStartTime);
+      const velocity = dy / dt;
+      sheetCandidate = false;
+      sheetDragging = false;
+      detailDrawerEl.classList.remove('sheet-dragging');
+
+      if (dy > 90 || (dy > 40 && velocity > 0.55)) {
+        detailDrawerEl.style.transform = 'translateY(100%)';
+        drawerBackdropEl.style.opacity = '0';
+        setTimeout(() => {
+          closeDetailDrawer();
+        }, 190);
+      } else {
+        detailDrawerEl.style.transform = '';
+        drawerBackdropEl.style.opacity = '';
+      }
+    };
+
+    detailDrawerEl.addEventListener('touchend', finishSheetDrag, { passive: true });
+    detailDrawerEl.addEventListener('touchcancel', finishSheetDrag, { passive: true });
+  }
 
   // Escape closes modals / popover / drawer
   window.addEventListener('keydown', (e) => {

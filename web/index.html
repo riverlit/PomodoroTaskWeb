@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=17">
+  <link rel="stylesheet" href="./css/app.css?v=18">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -164,10 +164,12 @@
 
       <!-- Right Slide-over Task Detail Drawer / Mobile Bottom Sheet -->
       <aside class="detail-drawer hidden" id="detailDrawer">
-        <div class="drawer-handle-bar" aria-hidden="true"><span></span></div>
-        <div class="drawer-header">
+        <div class="drawer-handle-bar" id="drawerHandleBar" aria-hidden="true"><span></span></div>
+        <div class="drawer-header" id="drawerHeader">
           <h3 id="drawerTitle">任務詳情</h3>
-          <button type="button" class="btn sm" id="btnCloseDrawer">✕</button>
+          <button type="button" class="icon-close-btn" id="btnCloseDrawer" aria-label="關閉任務詳情" title="關閉">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
         <div class="drawer-body">
           <div class="field">
@@ -322,7 +324,9 @@
     <div class="modal">
       <div class="modal-header">
         <h3>⚙ 番茄鐘、音效與手機輔助設定</h3>
-        <button type="button" class="btn sm" data-close-modal="settingsModal">✕</button>
+        <button type="button" class="icon-close-btn" data-close-modal="settingsModal" aria-label="關閉設定" title="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="setting-section">
@@ -529,7 +533,9 @@
     <div class="modal sm">
       <div class="modal-header">
         <h3>🏷 管理任務分類</h3>
-        <button type="button" class="btn sm" data-close-modal="categoryModal">✕</button>
+        <button type="button" class="icon-close-btn" data-close-modal="categoryModal" aria-label="關閉分類管理" title="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div id="categoryManageList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -553,7 +559,9 @@
     <div class="modal sm">
       <div class="modal-header">
         <h3>📤 匯入／匯出任務與番茄鐘紀錄</h3>
-        <button type="button" class="btn sm" data-close-modal="exportModal">✕</button>
+        <button type="button" class="icon-close-btn" data-close-modal="exportModal" aria-label="關閉匯入匯出" title="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="setting-section">
@@ -585,16 +593,21 @@
 
   <!-- Cloud Sync Modal -->
   <div class="modal-backdrop hidden" id="syncModal">
-    <div class="modal sm">
+    <div class="modal sm sync-modal">
       <div class="modal-header">
-        <h3>☁ 雲端同步（Cloudflare D1）</h3>
-        <button type="button" class="btn sm" data-close-modal="syncModal">✕</button>
+        <h3 class="sync-modal-title">
+          <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          雲端同步
+        </h3>
+        <button type="button" class="icon-close-btn" data-close-modal="syncModal" aria-label="關閉雲端同步" title="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body sync-modal-body">
         <!-- Logged-out Auth Form -->
-        <div id="syncAuthSection">
+        <div id="syncAuthSection" class="sync-section-stack">
           <p class="sync-hint">
-            登入後可在手機與電腦間自動增量雙向同步；不登入亦可 100% 純離線使用本機資料。每位成員擁有獨立帳號，彼此資料完全隔離。
+            登入後可在手機與電腦間自動增量雙向同步；不登入亦可 100% 純離線使用本機資料。
           </p>
           <div class="phase-tabs sync-mode-tabs" id="syncAuthTabs">
             <button type="button" class="phase-btn active" data-auth-mode="login">登入</button>
@@ -614,14 +627,14 @@
               <input type="text" id="syncInviteCode" autocomplete="off" placeholder="若站長使用邀請碼制請填入">
             </div>
             <div class="sync-error-box hidden" id="syncAuthError"></div>
-            <button type="submit" class="btn primary" id="btnSyncAuthSubmit" style="height:36px;">登入並開始同步</button>
+            <button type="submit" class="btn primary sync-primary-btn" id="btnSyncAuthSubmit">登入並開始同步</button>
           </form>
         </div>
 
         <!-- Logged-in Status Panel -->
-        <div id="syncLoggedInSection" class="hidden">
-          <div class="setting-section">
-            <div class="setting-section-title">目前已登入帳號</div>
+        <div id="syncLoggedInSection" class="sync-section-stack hidden">
+          <div class="sync-account-card">
+            <div class="sync-account-label">目前已登入帳號</div>
             <div class="sync-account-row">
               <strong id="syncUserEmail"></strong>
               <span class="cat-badge" id="syncUserRole">user</span>
@@ -629,52 +642,67 @@
             <div class="sync-meta-line">上次同步：<span id="syncLastTime">尚未同步</span></div>
             <div class="sync-error-box hidden" id="syncRuntimeError"></div>
           </div>
-          <div class="field-row" style="justify-content:space-between;flex-wrap:wrap;">
-            <button type="button" class="btn primary" id="btnSyncNow" style="flex:1;">🔄 立即同步</button>
-            <button type="button" class="btn" id="btnDownloadSafetySnapshot" title="下載同步前自動保留的本機 JSON 快照">💾 安全快照</button>
+
+          <div class="sync-action-row">
+            <button type="button" class="btn primary sync-primary-btn" id="btnSyncNow">
+              <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              立即同步
+            </button>
+            <button type="button" class="sync-ghost-btn" id="btnDownloadSafetySnapshot" title="下載同步前自動保留的本機 JSON 快照">
+              <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              安全快照
+            </button>
           </div>
 
-          <details class="shortcut-guide" id="syncChangePwDetails" style="margin-top:2px;">
-            <summary>🔑 變更密碼</summary>
-            <form id="syncChangePwForm" class="sync-form" style="margin-top:8px;">
-              <div class="field">
-                <label>目前密碼</label>
-                <input type="password" id="syncCurrentPw" required autocomplete="current-password" placeholder="請輸入目前密碼">
-              </div>
-              <div class="field">
-                <label>新密碼（至少 8 碼）</label>
-                <input type="password" id="syncNewPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請輸入新密碼">
-              </div>
-              <div class="field">
-                <label>確認新密碼</label>
-                <input type="password" id="syncConfirmPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請再次輸入新密碼">
-              </div>
-              <div class="sync-error-box hidden" id="syncChangePwError"></div>
-              <button type="submit" class="btn primary" id="btnSyncChangePwSubmit">確認變更密碼</button>
-            </form>
-          </details>
+          <div class="sync-menu-group">
+            <details class="sync-disclosure" id="syncChangePwDetails">
+              <summary>
+                <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+                <span>變更密碼</span>
+              </summary>
+              <form id="syncChangePwForm" class="sync-form sync-disclosure-body">
+                <div class="field">
+                  <label>目前密碼</label>
+                  <input type="password" id="syncCurrentPw" required autocomplete="current-password" placeholder="請輸入目前密碼">
+                </div>
+                <div class="field">
+                  <label>新密碼（至少 8 碼）</label>
+                  <input type="password" id="syncNewPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請輸入新密碼">
+                </div>
+                <div class="field">
+                  <label>確認新密碼</label>
+                  <input type="password" id="syncConfirmPw" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="請再次輸入新密碼">
+                </div>
+                <div class="sync-error-box hidden" id="syncChangePwError"></div>
+                <button type="submit" class="btn primary sync-primary-btn" id="btnSyncChangePwSubmit">確認變更密碼</button>
+              </form>
+            </details>
 
-          <details class="shortcut-guide hidden" id="syncAdminResetDetails" style="margin-top:2px;">
-            <summary>🛠 管理員重設朋友密碼</summary>
-            <form id="syncAdminResetForm" class="sync-form" style="margin-top:8px;">
-              <div class="field">
-                <label>朋友帳號 Email</label>
-                <input type="email" id="syncAdminTargetEmail" required autocomplete="off" placeholder="friend@example.com">
-              </div>
-              <div class="field">
-                <label>設定臨時密碼（至少 8 碼）</label>
-                <input type="text" id="syncAdminTempPw" required minlength="8" maxlength="128" autocomplete="off" placeholder="例如 TempPass2026">
-              </div>
-              <div class="sync-error-box hidden" id="syncAdminResetError"></div>
-              <button type="submit" class="btn primary" id="btnSyncAdminResetSubmit">重設該帳號密碼</button>
-            </form>
-          </details>
+            <details class="sync-disclosure hidden" id="syncAdminResetDetails">
+              <summary>
+                <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>管理員重設朋友密碼</span>
+              </summary>
+              <form id="syncAdminResetForm" class="sync-form sync-disclosure-body">
+                <div class="field">
+                  <label>朋友帳號 Email</label>
+                  <input type="email" id="syncAdminTargetEmail" required autocomplete="off" placeholder="friend@example.com">
+                </div>
+                <div class="field">
+                  <label>設定臨時密碼（至少 8 碼）</label>
+                  <input type="text" id="syncAdminTempPw" required minlength="8" maxlength="128" autocomplete="off" placeholder="例如 TempPass2026">
+                </div>
+                <div class="sync-error-box hidden" id="syncAdminResetError"></div>
+                <button type="submit" class="btn primary sync-primary-btn" id="btnSyncAdminResetSubmit">重設該帳號密碼</button>
+              </form>
+            </details>
+          </div>
 
-          <button type="button" class="btn danger" id="btnSyncLogout" style="width:100%;">登出（保留本機離線資料）</button>
+          <button type="button" class="sync-logout-btn" id="btnSyncLogout">
+            <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            登出（保留本機離線資料）
+          </button>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn" data-close-modal="syncModal">關閉</button>
       </div>
     </div>
   </div>
@@ -683,6 +711,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=17"></script>
+  <script type="module" src="./js/app.js?v=18"></script>
 </body>
 </html>

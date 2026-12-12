@@ -670,7 +670,20 @@ input:focus, select:focus, textarea:focus {
 }
 
 .task-item.dragging {
-  opacity: 0.45;
+  opacity: 0.92;
+  background: #f5f8ff;
+  border-color: var(--primary);
+  box-shadow: 0 8px 22px rgba(45, 91, 227, 0.18);
+  transform: scale(1.015);
+  position: relative;
+  z-index: 5;
+}
+
+body.is-dragging-task,
+body.is-dragging-task * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
 }
 
 .task-item.drag-over-top {
@@ -887,7 +900,10 @@ input:focus, select:focus, textarea:focus {
   padding: 8px 10px;
   margin-bottom: 6px;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s, transform 0.15s;
 }
 
 .task-item:hover {
@@ -1259,13 +1275,45 @@ input:focus, select:focus, textarea:focus {
 }
 
 .detail-drawer {
-  width: 330px;
+  width: clamp(360px, 34vw, 500px);
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   box-shadow: -4px 0 14px rgba(0, 0, 0, 0.05);
+}
+
+.icon-close-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(100, 110, 130, 0.08);
+  color: #4b5563;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s, transform 0.12s;
+}
+
+.icon-close-btn svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.icon-close-btn:hover {
+  background: rgba(100, 110, 130, 0.16);
+  color: #111827;
+}
+
+.icon-close-btn:active {
+  transform: scale(0.94);
+  background: rgba(100, 110, 130, 0.22);
 }
 
 .drawer-header {
@@ -1750,27 +1798,72 @@ input:focus, select:focus, textarea:focus {
 .sync-dot.syncing { background: var(--primary); }
 .sync-dot.error { background: var(--danger); }
 
+.sync-modal .modal-header {
+  border-bottom: none;
+  padding: 16px 18px 8px;
+}
+
+.sync-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sync-modal-body {
+  padding: 8px 18px 20px;
+}
+
+.sync-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sync-flat-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
 .sync-hint {
-  margin: 0 0 10px;
-  font-size: 12px;
+  margin: 0;
+  font-size: 12.5px;
   color: var(--text-muted);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .sync-mode-tabs {
   width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 
 .sync-mode-tabs .phase-btn {
   flex: 1;
-  padding: 6px 10px;
+  padding: 7px 10px;
 }
 
 .sync-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+
+.sync-account-card {
+  background: #f6f8fb;
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sync-account-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
 }
 
 .sync-account-row {
@@ -1779,6 +1872,7 @@ input:focus, select:focus, textarea:focus {
   justify-content: space-between;
   gap: 8px;
   word-break: break-all;
+  font-size: 14px;
 }
 
 .sync-meta-line {
@@ -1786,12 +1880,127 @@ input:focus, select:focus, textarea:focus {
   color: var(--text-muted);
 }
 
+.sync-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sync-primary-btn {
+  flex: 1;
+  height: 38px;
+  border: none !important;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.sync-ghost-btn {
+  height: 38px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: #f1f4f9;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.sync-ghost-btn:hover {
+  background: #e5eaf2;
+}
+
+.sync-menu-group {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.sync-disclosure {
+  padding: 0;
+}
+
+.sync-disclosure + .sync-disclosure {
+  border-top: 1px solid var(--border);
+}
+
+.sync-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 4px;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s;
+}
+
+.sync-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sync-disclosure > summary::after {
+  content: '›';
+  margin-left: auto;
+  font-size: 16px;
+  color: #9aa4b5;
+  transition: transform 0.18s ease;
+}
+
+.sync-disclosure[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.sync-disclosure > summary:hover {
+  color: var(--primary);
+}
+
+.sync-disclosure-body {
+  padding: 4px 2px 14px;
+}
+
+.sync-logout-btn {
+  width: 100%;
+  height: 38px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #c93b3b;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.sync-logout-btn:hover {
+  background: #fff1f1;
+}
+
 .sync-error-box {
   background: #fff2f2;
-  border: 1px solid #f4c6c6;
+  border: none;
   color: #b42323;
-  border-radius: 6px;
-  padding: 7px 9px;
+  border-radius: 8px;
+  padding: 9px 11px;
   font-size: 12px;
   line-height: 1.45;
 }
@@ -2515,6 +2724,39 @@ input:focus, select:focus, textarea:focus {
     z-index: 120;
     box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.22);
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .detail-drawer.sheet-dragging {
+    transition: none;
+  }
+
+  .drawer-handle-bar,
+  .drawer-header {
+    touch-action: none;
+  }
+
+  .icon-close-btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .icon-close-btn svg {
+    width: 21px;
+    height: 21px;
+  }
+
+  .sync-primary-btn,
+  .sync-ghost-btn,
+  .sync-logout-btn {
+    height: 44px;
+    font-size: 15px;
+  }
+
+  .sync-disclosure > summary {
+    padding: 14px 4px;
+    font-size: 15px;
   }
 
   .drawer-header h3 {
