@@ -1076,11 +1076,12 @@ function renderTaskList() {
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br>可在上方直接新增任務，或切換其他日期／分類查看。</div>`;
   } else if (currentRange === 'weekly') {
-    const weekUnassigned = tasks.filter((t) => t.scheduleType === 'week');
+    const weekUnassignedActive = tasks.filter((t) => t.scheduleType === 'week' && !t.isCompleted);
+    const weekUnassignedDone = tasks.filter((t) => t.scheduleType === 'week' && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
-    if (weekUnassigned.length > 0) {
-      html += `<div class="group-header"><span>📌 本週待安排（尚未指定日期）</span><span>${weekUnassigned.length} 項</span></div>`;
-      for (const t of weekUnassigned) html += renderTaskRowHtml(t, false);
+    if (weekUnassignedActive.length > 0) {
+      html += `<div class="group-header"><span>📌 本週待安排（尚未指定日期）</span><span>${weekUnassignedActive.length} 項</span></div>`;
+      for (const t of weekUnassignedActive) html += renderTaskRowHtml(t, false);
     }
     const groups = new Map();
     for (const t of dayTasks) {
@@ -1092,13 +1093,18 @@ function renderTaskList() {
       const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
       html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
       for (const t of list) html += renderTaskRowHtml(t, false);
+    }
+    if (weekUnassignedDone.length > 0) {
+      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${weekUnassignedDone.length} 項</span></div>`;
+      for (const t of weekUnassignedDone) html += renderTaskRowHtml(t, false);
     }
   } else if (currentRange === 'monthly') {
-    const monthUnassigned = tasks.filter((t) => t.scheduleType === 'month' || t.scheduleType === 'week');
+    const monthUnassignedActive = tasks.filter((t) => (t.scheduleType === 'month' || t.scheduleType === 'week') && !t.isCompleted);
+    const monthUnassignedDone = tasks.filter((t) => (t.scheduleType === 'month' || t.scheduleType === 'week') && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
-    if (monthUnassigned.length > 0) {
-      html += `<div class="group-header"><span>📌 本月待安排（尚未指定日期）</span><span>${monthUnassigned.length} 項</span></div>`;
-      for (const t of monthUnassigned) html += renderTaskRowHtml(t, t.scheduleType === 'week');
+    if (monthUnassignedActive.length > 0) {
+      html += `<div class="group-header"><span>📌 本月待安排（尚未指定日期）</span><span>${monthUnassignedActive.length} 項</span></div>`;
+      for (const t of monthUnassignedActive) html += renderTaskRowHtml(t, t.scheduleType === 'week');
     }
     const groups = new Map();
     for (const t of dayTasks) {
@@ -1111,16 +1117,25 @@ function renderTaskList() {
       html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
       for (const t of list) html += renderTaskRowHtml(t, false);
     }
+    if (monthUnassignedDone.length > 0) {
+      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${monthUnassignedDone.length} 項</span></div>`;
+      for (const t of monthUnassignedDone) html += renderTaskRowHtml(t, t.scheduleType === 'week');
+    }
   } else if (currentRange === 'yearly') {
-    const yearUnassigned = tasks.filter((t) => t.scheduleType === 'year');
+    const yearUnassignedActive = tasks.filter((t) => t.scheduleType === 'year' && !t.isCompleted);
+    const yearUnassignedDone = tasks.filter((t) => t.scheduleType === 'year' && t.isCompleted);
     const otherYearTasks = tasks.filter((t) => t.scheduleType !== 'year');
-    if (yearUnassigned.length > 0) {
-      html += `<div class="group-header"><span>📌 本年待安排</span><span>${yearUnassigned.length} 項</span></div>`;
-      for (const t of yearUnassigned) html += renderTaskRowHtml(t, false);
+    if (yearUnassignedActive.length > 0) {
+      html += `<div class="group-header"><span>📌 本年待安排</span><span>${yearUnassignedActive.length} 項</span></div>`;
+      for (const t of yearUnassignedActive) html += renderTaskRowHtml(t, false);
     }
     if (otherYearTasks.length > 0) {
       html += `<div class="group-header"><span>年度已排期任務</span><span>${otherYearTasks.length} 項</span></div>`;
       for (const t of otherYearTasks) html += renderTaskRowHtml(t, true);
+    }
+    if (yearUnassignedDone.length > 0) {
+      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${yearUnassignedDone.length} 項</span></div>`;
+      for (const t of yearUnassignedDone) html += renderTaskRowHtml(t, false);
     }
   } else {
     for (const t of tasks) {
