@@ -1142,9 +1142,34 @@ function renderTaskList() {
     cb.addEventListener('click', (e) => e.stopPropagation());
     cb.addEventListener('change', async () => {
       const id = Number(cb.dataset.toggleId);
+      const task = findLoadedTask(id);
+      if (!cb.checked && task && task.isCompleted) {
+        cb.checked = true;
+        openClearCompletedModal(async () => {
+          try {
+            await db.toggleTaskCompleted(id);
+            await refreshTasks();
+            if (selectedTaskId === id && drawerMode === 'edit') {
+              document.getElementById('detailCompleted').checked = false;
+              renderDetailCompletedAt(null);
+            }
+            showToast('已清除完成紀錄', { duration: 2000 });
+          } catch (err) {
+            showToast(String(err.message || err));
+          }
+        });
+        return;
+      }
       try {
         await db.toggleTaskCompleted(id);
         await refreshTasks();
+        if (selectedTaskId === id && drawerMode === 'edit') {
+          const updated = findLoadedTask(id);
+          if (updated) {
+            document.getElementById('detailCompleted').checked = updated.isCompleted;
+            renderDetailCompletedAt(updated);
+          }
+        }
       } catch (err) {
         showToast(String(err.message || err));
       }
@@ -1513,6 +1538,18 @@ function renderDetailCompletedAt(task) {
   const text = (task && task.isCompleted && task.completedAt) ? formatCompletedAt(task.completedAt) : '';
   el.textContent = text;
   el.classList.toggle('hidden', !text);
+}
+
+let pendingClearCompletedAction = null;
+
+function openClearCompletedModal(onConfirm) {
+  pendingClearCompletedAction = onConfirm;
+  document.getElementById('confirmClearCompletedModal')?.classList.remove('hidden');
+}
+
+function closeClearCompletedModal() {
+  pendingClearCompletedAction = null;
+  document.getElementById('confirmClearCompletedModal')?.classList.add('hidden');
 }
 
 function openNewTaskDrawer() {
@@ -2232,6 +2269,42 @@ function wireEvents() {
     showToast('已清空備註', { duration: 2000 });
   });
 
+  const clearCompletedModal = document.getElementById('confirmClearCompletedModal');
+  document.getElementById('btnCancelClearCompleted')?.addEventListener('click', () => {
+    closeClearCompletedModal();
+  });
+  clearCompletedModal?.addEventListener('click', (e) => {
+    if (e.target === clearCompletedModal) closeClearCompletedModal();
+  });
+  document.getElementById('btnConfirmClearCompleted')?.addEventListener('click', async () => {
+    const action = pendingClearCompletedAction;
+    closeClearCompletedModal();
+    if (typeof action === 'function') await action();
+  });
+
+  document.getElementById('detailCompleted')?.addEventListener('change', (e) => {
+    const cb = e.target;
+    if (drawerMode !== 'edit' || selectedTaskId === null) return;
+    const task = findLoadedTask(selectedTaskId);
+    if (!cb.checked && task && task.isCompleted) {
+      cb.checked = true;
+      const targetId = selectedTaskId;
+      openClearCompletedModal(async () => {
+        try {
+          await db.toggleTaskCompleted(targetId);
+          await refreshTasks();
+          if (selectedTaskId === targetId && drawerMode === 'edit') {
+            document.getElementById('detailCompleted').checked = false;
+            renderDetailCompletedAt(null);
+          }
+          showToast('已清除完成紀錄', { duration: 2000 });
+        } catch (err) {
+          showToast(String(err.message || err));
+        }
+      });
+    }
+  });
+
   document.getElementById('btnDetailStartPomo').addEventListener('click', async () => {
     if (selectedTaskId === null) return;
     try {
@@ -2840,6 +2913,7 @@ function wireEvents() {
     if (e.key === 'Escape') {
       closeSchedulePopover();
       closeAllCustomDropdowns();
+      pendingClearCompletedAction = null;
       document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
       closeDetailDrawer();
     }

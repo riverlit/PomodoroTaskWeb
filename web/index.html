@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=19">
+  <link rel="stylesheet" href="./css/app.css?v=20">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -723,10 +723,23 @@
     </div>
   </div>
 
+  <!-- Confirm Clear Completed Modal -->
+  <div class="modal-backdrop hidden" id="confirmClearCompletedModal">
+    <div class="modal confirm-modal-card">
+      <div class="confirm-modal-body">
+        <p class="confirm-modal-message">是否清除完成紀錄？</p>
+        <div class="confirm-modal-actions">
+          <button type="button" class="btn" id="btnCancelClearCompleted">取消</button>
+          <button type="button" class="btn primary" id="btnConfirmClearCompleted">確認</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="popover-backdrop hidden" id="popoverBackdrop"></div>
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=19"></script>
+  <script type="module" src="./js/app.js?v=20"></script>
 </body>
 </html>
