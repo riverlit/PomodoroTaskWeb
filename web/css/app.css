@@ -384,6 +384,31 @@ button.btn.sm {
   color: #8a94a6;
 }
 
+.notes-label-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.notes-label-row label {
+  margin: 0;
+}
+
+.copy-notes-link {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: #8a94a6;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.copy-notes-link:hover {
+  color: var(--primary);
+}
+
 input[type="text"],
 input[type="email"],
 input[type="password"],

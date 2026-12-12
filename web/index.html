@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=16">
+  <link rel="stylesheet" href="./css/app.css?v=17">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -247,7 +247,10 @@
           </div>
 
           <div class="field">
-            <label>備註</label>
+            <div class="notes-label-row">
+              <label for="detailNotes">備註</label>
+              <button type="button" class="copy-notes-link" id="btnCopyDetailNotes" title="複製備註內容">[複製]</button>
+            </div>
             <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結...勿輸入敏感資安訊息"></textarea>
           </div>
 
@@ -680,6 +683,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=16"></script>
+  <script type="module" src="./js/app.js?v=17"></script>
 </body>
 </html>

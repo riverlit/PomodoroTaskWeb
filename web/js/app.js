@@ -1466,28 +1466,36 @@ function openNewTaskDrawer() {
   setTimeout(() => document.getElementById('detailTitle')?.focus(), 60);
 }
 
-function openCopyDraftDrawer(sourceTask) {
+function openCopyDraftDrawer(sourceTask, opts = {}) {
   if (!sourceTask) return;
+  const keepAll = Boolean(opts.keepAll);
   selectedTaskId = null;
   applyDrawerModeUI('copy', null);
 
   document.getElementById('detailTitle').value = sourceTask.title;
   document.getElementById('detailCompleted').checked = false;
   renderDetailCompletedAt(null);
-  detailSchedule = { type: 'none', date: null };
+  detailSchedule = keepAll
+    ? {
+        type: sourceTask.scheduleType || (sourceTask.scheduledDate ? 'day' : 'none'),
+        date: sourceTask.scheduledDate || null
+      }
+    : { type: 'none', date: null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   detailCatId = sourceTask.categoryId || null;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = sourceTask.refCode || '';
-  document.getElementById('detailRepeatRule').value = 'none';
-  document.getElementById('detailRepeatInterval').value = '2';
+  document.getElementById('detailRepeatRule').value = keepAll ? (sourceTask.repeatRule || 'none') : 'none';
+  document.getElementById('detailRepeatInterval').value = keepAll
+    ? String(Math.max(1, Number(sourceTask.repeatInterval) || 2))
+    : '2';
   syncRepeatIntervalVisibility();
   document.getElementById('detailEst').value = (sourceTask.estimatedPomodoros != null) ? String(sourceTask.estimatedPomodoros) : '';
   syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = sourceTask.workMinutes ? String(sourceTask.workMinutes) : '';
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
-  document.getElementById('detailNotes').value = '';
+  document.getElementById('detailNotes').value = keepAll ? (sourceTask.notes || '') : '';
 
   showDrawerOverlay();
   renderTaskList();
@@ -2073,34 +2081,51 @@ function wireEvents() {
 
       if (prevSnapshot) {
         showToast('已儲存任務變更', {
-          duration: 8000,
+          duration: 5000,
           actions: [
             {
-              label: '↩ 復原',
+              label: '復原另存',
               onClick: async () => {
                 const restored = await db.updateTask(prevSnapshot);
                 await timer.syncActiveTaskAfterEdit(restored);
                 await refreshTasks();
-                showToast(`已復原「${prevSnapshot.title}」`);
-              }
-            },
-            {
-              label: '復原並另存',
-              onClick: async () => {
-                const restored = await db.updateTask(prevSnapshot);
-                await timer.syncActiveTaskAfterEdit(restored);
-                const created = await db.createTask(formInput);
-                await refreshTasks();
-                showToast(`已復原原任務，並另存新任務「${created.title}」`);
+                openCopyDraftDrawer(formInput, { keepAll: true });
+                showToast('已復原原任務，請確認複製內容後按儲存', { duration: 3000 });
               }
             }
           ]
         });
       } else {
-        showToast('已儲存任務變更');
+        showToast('已儲存任務變更', { duration: 5000 });
       }
     } catch (err) {
       showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnCopyDetailNotes')?.addEventListener('click', async () => {
+    const notesEl = document.getElementById('detailNotes');
+    const text = notesEl ? notesEl.value : '';
+    if (!text) {
+      showToast('備註目前為空', { duration: 2000 });
+      return;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        tmp.remove();
+      }
+      showToast('已複製備註', { duration: 2000 });
+    } catch (err) {
+      showToast('複製失敗：' + String(err.message || err), { duration: 2000 });
     }
   });
 

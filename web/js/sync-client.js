@@ -208,21 +208,72 @@ export class SyncClient {
     try {
       await db.saveSafetySnapshot('daily');
       const syncStartLocal = db.formatDateTime();
-      const localChanges = await db.collectLocalChangesSince(this.meta.lastLocalSyncAt);
+      const isFirstSync = !this.meta.lastSyncAt;
 
-      const res = await this._apiRequest('/api/sync', {
-        method: 'POST',
-        auth: true,
-        body: {
-          lastSyncAt: this.meta.lastSyncAt,
-          changes: localChanges
+      let totalPushed = 0;
+      let totalAppliedObj = { categoriesApplied: 0, tasksApplied: 0, sessionsApplied: 0 };
+      let finalServerTime = this.meta.lastSyncAt;
+
+      if (isFirstSync) {
+        // First sync: pull remote state first so we adopt remote syncIds and prune unused default categories
+        // on existing accounts without pushing duplicate defaults back to cloud.
+        const pullRes = await this._apiRequest('/api/sync', {
+          method: 'POST',
+          auth: true,
+          body: {
+            lastSyncAt: null,
+            changes: { categories: [], tasks: [], sessions: [] }
+          }
+        });
+        if (pullRes?.changes?.categories?.length > 0) {
+          await db.pruneUnusedDefaultCategories(pullRes.changes.categories);
         }
-      });
+        const pullApplied = await db.applyRemoteChanges(pullRes.changes);
+        totalAppliedObj.categoriesApplied += pullApplied.categoriesApplied;
+        totalAppliedObj.tasksApplied += pullApplied.tasksApplied;
+        totalAppliedObj.sessionsApplied += pullApplied.sessionsApplied;
+        finalServerTime = pullRes.serverTime || new Date().toISOString();
 
-      const applied = await db.applyRemoteChanges(res.changes);
+        const localChanges = await db.collectLocalChangesSince(null);
+        const hasLocal =
+          localChanges.categories.length > 0 ||
+          localChanges.tasks.length > 0 ||
+          localChanges.sessions.length > 0;
+        if (hasLocal) {
+          const pushRes = await this._apiRequest('/api/sync', {
+            method: 'POST',
+            auth: true,
+            body: {
+              lastSyncAt: finalServerTime,
+              changes: localChanges
+            }
+          });
+          totalPushed += pushRes.pushedCount || 0;
+          const pushApplied = await db.applyRemoteChanges(pushRes.changes);
+          totalAppliedObj.categoriesApplied += pushApplied.categoriesApplied;
+          totalAppliedObj.tasksApplied += pushApplied.tasksApplied;
+          totalAppliedObj.sessionsApplied += pushApplied.sessionsApplied;
+          if (pushRes.serverTime) finalServerTime = pushRes.serverTime;
+        }
+      } else {
+        const localChanges = await db.collectLocalChangesSince(this.meta.lastLocalSyncAt);
+        const res = await this._apiRequest('/api/sync', {
+          method: 'POST',
+          auth: true,
+          body: {
+            lastSyncAt: this.meta.lastSyncAt,
+            changes: localChanges
+          }
+        });
+        totalPushed += res.pushedCount || 0;
+        const applied = await db.applyRemoteChanges(res.changes);
+        totalAppliedObj = applied;
+        finalServerTime = res.serverTime || new Date().toISOString();
+      }
+
       this.meta = {
         ...this.meta,
-        lastSyncAt: res.serverTime || new Date().toISOString(),
+        lastSyncAt: finalServerTime || new Date().toISOString(),
         lastLocalSyncAt: syncStartLocal
       };
       await db.saveSyncMeta(this.meta);
@@ -231,15 +282,18 @@ export class SyncClient {
       this.lastError = null;
       this._emitStatus();
 
-      const totalApplied = applied.categoriesApplied + applied.tasksApplied + applied.sessionsApplied;
+      const totalApplied =
+        totalAppliedObj.categoriesApplied +
+        totalAppliedObj.tasksApplied +
+        totalAppliedObj.sessionsApplied;
       if (totalApplied > 0) {
-        await this.onRemoteApplied(applied);
+        await this.onRemoteApplied(totalAppliedObj);
       }
 
       if (manual) {
-        this.onToast(`雲端同步完成 ✓（上傳 ${res.pushedCount || 0} 筆、下載 ${totalApplied} 筆）`);
+        this.onToast(`雲端同步完成 ✓（上傳 ${totalPushed} 筆、下載 ${totalApplied} 筆）`);
       }
-      return { pushed: res.pushedCount || 0, applied };
+      return { pushed: totalPushed, applied: totalAppliedObj };
     } catch (err) {
       if (err && err.status === 401) {
         await this.logout();

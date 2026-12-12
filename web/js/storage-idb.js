@@ -1534,6 +1534,40 @@ export async function collectLocalChangesSince(lastLocalSyncAt) {
   };
 }
 
+export async function pruneUnusedDefaultCategories(remoteCategories = []) {
+  if (!Array.isArray(remoteCategories) || remoteCategories.length === 0) return 0;
+  const DEFAULT_NAMES = new Set(['工作', '學習', '生活']);
+  const remoteSyncIds = new Set(remoteCategories.map((c) => c && c.syncId).filter(Boolean));
+
+  const db = await openDb();
+  const tx = db.transaction(['categories', 'tasks'], 'readwrite');
+  const catStore = tx.objectStore('categories');
+  const taskStore = tx.objectStore('tasks');
+  const [cats, tasks] = await Promise.all([
+    reqToPromise(catStore.getAll()),
+    reqToPromise(taskStore.getAll())
+  ]);
+
+  const usedCatIds = new Set(
+    tasks.filter((t) => !t.deletedAt && t.categoryId != null).map((t) => t.categoryId)
+  );
+
+  let pruned = 0;
+  for (const c of cats) {
+    if (
+      !c.deletedAt &&
+      DEFAULT_NAMES.has(String(c.name || '').trim()) &&
+      !remoteSyncIds.has(c.syncId) &&
+      !usedCatIds.has(c.id)
+    ) {
+      catStore.delete(c.id);
+      pruned += 1;
+    }
+  }
+  await txDone(tx);
+  return pruned;
+}
+
 export async function applyRemoteChanges(remote) {
   const inCats = Array.isArray(remote?.categories) ? remote.categories : [];
   const inTasks = Array.isArray(remote?.tasks) ? remote.tasks : [];
@@ -1562,9 +1596,11 @@ export async function applyRemoteChanges(remote) {
 
   for (const rc of inCats) {
     if (!rc || !rc.syncId) continue;
+    const nameKey = String(rc.name || '').trim();
     const existing = catBySyncId.get(rc.syncId);
     if (existing) {
       if (!existing.updatedAt || (rc.updatedAt && rc.updatedAt >= existing.updatedAt)) {
+        const prevNameKey = String(existing.name || '').trim();
         const merged = {
           ...existing,
           name: rc.name,
@@ -1576,11 +1612,17 @@ export async function applyRemoteChanges(remote) {
         };
         catStore.put(merged);
         catBySyncId.set(rc.syncId, merged);
+        if (prevNameKey && activeCatByName.get(prevNameKey)?.id === existing.id) {
+          activeCatByName.delete(prevNameKey);
+        }
+        if (!merged.deletedAt && nameKey) {
+          activeCatByName.set(nameKey, merged);
+        }
         categoriesApplied += 1;
       }
-    } else if (!rc.deletedAt && activeCatByName.has(String(rc.name || '').trim())) {
-      // Adopt remote syncId on matching default category to avoid duplicates across devices
-      const sameNameCat = activeCatByName.get(String(rc.name || '').trim());
+    } else if (!rc.deletedAt && nameKey && activeCatByName.has(nameKey)) {
+      // Adopt remote syncId on matching active category to avoid duplicates across devices
+      const sameNameCat = activeCatByName.get(nameKey);
       const oldSyncId = sameNameCat.syncId;
       const merged = {
         ...sameNameCat,
@@ -1592,8 +1634,10 @@ export async function applyRemoteChanges(remote) {
         deletedAt: null
       };
       catStore.put(merged);
-      catBySyncId.delete(oldSyncId);
+      // Keep both old and new syncIds mapped in-memory during this batch so tasks don't lose category
+      if (oldSyncId) catBySyncId.set(oldSyncId, merged);
       catBySyncId.set(rc.syncId, merged);
+      activeCatByName.set(nameKey, merged);
       categoriesApplied += 1;
     } else {
       const rec = {
@@ -1606,7 +1650,11 @@ export async function applyRemoteChanges(remote) {
         deletedAt: rc.deletedAt || null
       };
       const newId = await reqToPromise(catStore.add(rec));
-      catBySyncId.set(rc.syncId, { ...rec, id: newId });
+      const stored = { ...rec, id: newId };
+      catBySyncId.set(rc.syncId, stored);
+      if (!stored.deletedAt && nameKey) {
+        activeCatByName.set(nameKey, stored);
+      }
       categoriesApplied += 1;
     }
   }
