@@ -8,6 +8,7 @@ import { TimerEngine } from './timer-engine.js';
 import { SyncClient } from './sync-client.js';
 import { playSoundSlot, stopSound, unlockAudio } from './sound.js';
 import { requestNotificationPermission } from './mobile-bridge.js';
+import * as statsCharts from './stats-charts.js';
 
 // ---------- Unified 2D Flat Minimalist SVG Icons ----------
 const UI_ICONS = {
@@ -747,6 +748,33 @@ function getCategoryById(id) {
   return categories.find((c) => c.id === id) || null;
 }
 
+function getOrderedCategoriesHierarchy(list = categories) {
+  const active = list || [];
+  const bySyncId = new Map(active.filter((c) => c.syncId).map((c) => [c.syncId, c]));
+  const childrenByParent = new Map();
+  const roots = [];
+
+  for (const c of active) {
+    const parent = c.parentSyncId ? bySyncId.get(c.parentSyncId) : null;
+    if (parent && parent.syncId !== c.syncId && !parent.parentSyncId) {
+      if (!childrenByParent.has(parent.syncId)) childrenByParent.set(parent.syncId, []);
+      childrenByParent.get(parent.syncId).push(c);
+    } else {
+      roots.push(c);
+    }
+  }
+
+  const ordered = [];
+  for (const root of roots) {
+    const kids = childrenByParent.get(root.syncId) || [];
+    ordered.push({ cat: root, isChild: false, parent: null, hasChildren: kids.length > 0 });
+    for (const child of kids) {
+      ordered.push({ cat: child, isChild: true, parent: root, hasChildren: false });
+    }
+  }
+  return ordered;
+}
+
 function closeAllCustomDropdowns() {
   document.querySelectorAll('.custom-select-menu').forEach((m) => m.classList.add('hidden'));
 }
@@ -754,19 +782,28 @@ function closeAllCustomDropdowns() {
 function renderCustomCategoryDropdown(containerEl, selectedId, includeManage, onSelect) {
   if (!containerEl) return;
   const selectedCat = selectedId ? getCategoryById(selectedId) : null;
+  const parentOfSelected = selectedCat && selectedCat.parentSyncId
+    ? categories.find((c) => c.syncId === selectedCat.parentSyncId)
+    : null;
   const triggerDot = selectedCat
     ? `<span class="color-dot" style="background:${escapeHtml(selectedCat.color)}"></span>`
     : '';
-  const triggerLabel = selectedCat ? escapeHtml(selectedCat.name) : '無分類';
+  const triggerLabel = selectedCat
+    ? escapeHtml(parentOfSelected ? `${parentOfSelected.name} › ${selectedCat.name}` : selectedCat.name)
+    : '無分類';
 
   let optionsHtml = `
     <div class="custom-select-option ${selectedId === null ? 'selected' : ''}" data-val="">
       <span>無分類</span>
     </div>
   `;
-  for (const c of categories) {
+  const ordered = getOrderedCategoriesHierarchy(categories);
+  for (const item of ordered) {
+    const c = item.cat;
+    const prefix = item.isChild ? '<span class="cs-child-prefix">↳</span>' : '';
     optionsHtml += `
-      <div class="custom-select-option ${selectedId === c.id ? 'selected' : ''}" data-val="${c.id}">
+      <div class="custom-select-option ${item.isChild ? 'is-child-opt' : 'is-root-opt'} ${selectedId === c.id ? 'selected' : ''}" data-val="${c.id}">
+        ${prefix}
         <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
         <span>${escapeHtml(c.name)}</span>
       </div>
@@ -812,16 +849,22 @@ function renderCustomCategoryDropdown(containerEl, selectedId, includeManage, on
 
 function renderCategoryUI() {
   const chipsEl = document.getElementById('categoryChips');
+  const ordered = getOrderedCategoriesHierarchy(categories);
+  const visibleOrdered = ordered.filter((item) => !item.cat.isHidden && !(item.parent && item.parent.isHidden));
+
   let html = `
     <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
     <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
   `;
-  for (const c of categories) {
-    if (c.isHidden) continue;
+  for (const item of visibleOrdered) {
+    const c = item.cat;
     const isAct = selectedCategoryFilter === c.id;
+    const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
+    const titleAttr = item.parent ? ` title="${escapeHtml(item.parent.name)} › ${escapeHtml(c.name)}"` : '';
+    const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
     html += `
-      <button type="button" class="chip ${isAct ? 'active' : ''}" data-cat="${c.id}">
-        <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+      <button type="button" class="chip${childClass} ${isAct ? 'active' : ''}" data-cat="${c.id}"${titleAttr}>
+        ${prefix}<span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
         ${escapeHtml(c.name)}
       </button>
     `;
@@ -850,12 +893,14 @@ function renderCategoryUI() {
       <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
       <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
     `;
-    for (const c of categories) {
-      if (c.isHidden) continue;
+    for (const item of visibleOrdered) {
+      const c = item.cat;
       const isAct = selectedCategoryFilter === c.id;
+      const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
+      const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
       mHtml += `
-        <button type="button" class="chip ${isAct ? 'active' : ''}" data-cat="${c.id}">
-          <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+        <button type="button" class="chip${childClass} ${isAct ? 'active' : ''}" data-cat="${c.id}">
+          ${prefix}<span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
           ${escapeHtml(c.name)}
         </button>
       `;
@@ -1622,6 +1667,7 @@ function openNewTaskDrawer() {
 
   showDrawerOverlay();
   renderTaskList();
+  renderDetailHashTagSuggestions();
   setTimeout(() => document.getElementById('detailTitle')?.focus(), 60);
 }
 
@@ -1658,6 +1704,7 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
 
   showDrawerOverlay();
   renderTaskList();
+  renderDetailHashTagSuggestions();
   document.getElementById('detailTitle').focus();
 }
 
@@ -1690,6 +1737,7 @@ async function openDetailDrawer(taskId) {
 
   showDrawerOverlay();
   renderTaskList();
+  renderDetailHashTagSuggestions();
   await loadDetailSessions(taskId);
 }
 
@@ -1813,23 +1861,78 @@ function collectSettingsFromModal() {
 // ---------- Category Manager Modal ----------
 function renderCategoryManageList() {
   const listEl = document.getElementById('categoryManageList');
-  if (!categories.length) {
+  const ordered = getOrderedCategoriesHierarchy(categories);
+  const topRoots = ordered.filter((x) => !x.isChild).map((x) => x.cat);
+
+  // Sync "Add new category" parent selector
+  const newParentEl = document.getElementById('newCatParent');
+  if (newParentEl) {
+    const prevVal = newParentEl.value;
+    newParentEl.innerHTML = `<option value="">設為大類</option>` + topRoots
+      .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name)}</option>`)
+      .join('');
+    if (prevVal && topRoots.some((r) => r.syncId === prevVal)) {
+      newParentEl.value = prevVal;
+    }
+  }
+
+  if (!ordered.length) {
     listEl.innerHTML = `<div style="color:#646e82;font-size:12px;">尚無自訂分類</div>`;
     return;
   }
-  listEl.innerHTML = categories.map((c) => `
-    <div class="cat-manage-row" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color)}" data-orig-hidden="${c.isHidden ? '1' : '0'}">
-      <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
-        <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
-      </label>
-      <input type="color" class="edit-cat-color" value="${escapeHtml(c.color)}">
-      <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
-      <button type="button" class="btn danger sm del-cat-btn">刪除</button>
-    </div>
-  `).join('');
+
+  listEl.innerHTML = ordered.map(({ cat: c, isChild, hasChildren }) => {
+    const origParent = c.parentSyncId || '';
+    let parentSelectHtml = '';
+    if (hasChildren) {
+      parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類（含子類）</option></select>`;
+    } else {
+      const opts = `<option value="">大類</option>` + topRoots
+        .filter((r) => r.id !== c.id)
+        .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name)}</option>`)
+        .join('');
+      parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
+    }
+
+    return `
+      <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color)}" data-orig-hidden="${c.isHidden ? '1' : '0'}" data-orig-parent="${escapeHtml(origParent)}">
+        <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
+          <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
+        </label>
+        <input type="color" class="edit-cat-color" value="${escapeHtml(c.color)}">
+        <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
+        ${parentSelectHtml}
+        <button type="button" class="btn danger sm del-cat-btn">刪除</button>
+      </div>
+    `;
+  }).join('');
 
   listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
     const id = Number(row.dataset.catId);
+    const parentSel = row.querySelector('.edit-cat-parent');
+    if (parentSel && !parentSel.disabled) {
+      parentSel.addEventListener('change', async () => {
+        const name = row.querySelector('.edit-cat-name').value.trim();
+        const color = row.querySelector('.edit-cat-color').value;
+        const isHidden = row.querySelector('.edit-cat-hidden').checked;
+        const nextParent = parentSel.value || null;
+        if (!name) {
+          showToast('分類名稱不可空白');
+          renderCategoryManageList();
+          return;
+        }
+        try {
+          await db.updateCategory(id, name, color, isHidden, nextParent);
+          await refreshCategories();
+          await refreshTasks();
+          renderCategoryManageList();
+        } catch (err) {
+          showToast(String(err.message || err));
+          renderCategoryManageList();
+        }
+      });
+    }
+
     row.querySelector('.del-cat-btn').addEventListener('click', async () => {
       try {
         await db.deleteCategory(id);
@@ -1837,7 +1940,7 @@ function renderCategoryManageList() {
         await refreshCategories();
         await refreshTasks();
         renderCategoryManageList();
-        showToast('已刪除分類（原屬任務已歸回未分類）');
+        showToast('已刪除分類（子分類已升格、原屬任務已歸回未分類）');
       } catch (err) {
         showToast(String(err.message || err));
       }
@@ -1881,6 +1984,7 @@ async function refreshTasks() {
         }
       }
     }
+    refreshStatsViews();
   } catch (err) {
     console.error(err);
   }
@@ -2793,10 +2897,11 @@ function wireEvents() {
   document.getElementById('btnAddCategory').addEventListener('click', async () => {
     const nameEl = document.getElementById('newCatName');
     const color = document.getElementById('newCatColor').value;
+    const parentSyncId = document.getElementById('newCatParent')?.value || null;
     const name = nameEl.value.trim();
     if (!name) return;
     try {
-      await db.createCategory(name, color);
+      await db.createCategory(name, color, parentSyncId);
       nameEl.value = '';
       await refreshCategories();
       renderCategoryManageList();
@@ -2814,16 +2919,19 @@ function wireEvents() {
       const origName = row.dataset.origName || '';
       const origColor = (row.dataset.origColor || '').toLowerCase();
       const origHidden = row.dataset.origHidden === '1';
+      const origParent = row.dataset.origParent || '';
       const name = row.querySelector('.edit-cat-name').value.trim();
       const color = row.querySelector('.edit-cat-color').value.toLowerCase();
       const isHidden = row.querySelector('.edit-cat-hidden').checked;
+      const parentSelect = row.querySelector('.edit-cat-parent');
+      const parentSyncId = parentSelect && !parentSelect.disabled ? (parentSelect.value || '') : origParent;
       if (!name) {
         showToast('分類名稱不可空白');
         return;
       }
-      if (name !== origName || color !== origColor || isHidden !== origHidden) {
+      if (name !== origName || color !== origColor || isHidden !== origHidden || parentSyncId !== origParent) {
         try {
-          await db.updateCategory(id, name, color, isHidden);
+          await db.updateCategory(id, name, color, isHidden, parentSyncId || null);
           updatedCount += 1;
           if (isHidden && selectedCategoryFilter === id) selectedCategoryFilter = null;
         } catch (err) {
@@ -2996,6 +3104,7 @@ function wireEvents() {
 
   document.getElementById('btnOpenSync').addEventListener('click', () => {
     if (syncClient) renderSyncUI(syncClient.getState());
+    renderSafetySnapshotsList();
     document.getElementById('syncAuthError').classList.add('hidden');
     document.getElementById('syncModal').classList.remove('hidden');
   });
@@ -3030,20 +3139,94 @@ function wireEvents() {
     }
   });
 
+  async function renderSafetySnapshotsList() {
+    const listEl = document.getElementById('syncSnapshotsList');
+    if (!listEl) return;
+    const snaps = await db.listSafetySnapshots();
+    if (!snaps.length) {
+      listEl.innerHTML = '<div class="snapshot-empty">尚無同步前自動快照（首次或每日同步前會自動建立，最多保留最近 3 份）</div>';
+      return;
+    }
+
+    const reasonLabel = (r) => (r === 'first-sync' ? '首次同步前' : '每日同步前');
+    listEl.innerHTML = snaps.map((s, idx) => {
+      const taskCount = Array.isArray(s?.bundle?.tasks) ? s.bundle.tasks.length : 0;
+      const sessCount = Array.isArray(s?.bundle?.sessions) ? s.bundle.sessions.length : 0;
+      return `
+        <div class="snapshot-row" data-snap-idx="${idx}">
+          <div class="snapshot-meta">
+            <div class="snapshot-title">
+              <strong>${escapeHtml(s.createdAt || s.date || '')}</strong>
+              <span class="snapshot-badge">${escapeHtml(reasonLabel(s.reason))}</span>
+            </div>
+            <div class="snapshot-sub">任務 ${taskCount} 筆 · 專注紀錄 ${sessCount} 筆</div>
+          </div>
+          <div class="snapshot-actions">
+            <button type="button" class="btn sm snap-download-btn" data-snap-idx="${idx}" title="下載此份 JSON 快照">下載</button>
+            <button type="button" class="btn sm danger snap-restore-btn" data-snap-idx="${idx}" title="以此快照覆蓋還原本機並同步回雲端">還原</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  document.getElementById('syncSnapshotsDetails')?.addEventListener('toggle', (e) => {
+    if (e.target.open) renderSafetySnapshotsList();
+  });
+
+  document.getElementById('syncSnapshotsList')?.addEventListener('click', async (e) => {
+    const dlBtn = e.target.closest('.snap-download-btn');
+    const restoreBtn = e.target.closest('.snap-restore-btn');
+    if (!dlBtn && !restoreBtn) return;
+
+    const idx = Number((dlBtn || restoreBtn).dataset.snapIdx);
+    const snaps = await db.listSafetySnapshots();
+    const snap = snaps[idx];
+    if (!snap || !snap.bundle) {
+      showToast('找不到指定的安全快照');
+      return;
+    }
+
+    if (dlBtn) {
+      const fname = `pomodoro-safety-snapshot_${String(snap.date || '').replace(/-/g, '') || 'backup'}.json`;
+      downloadBlob(JSON.stringify(snap.bundle, null, 2), fname, 'application/json;charset=utf-8');
+      showToast(`已下載安全快照（${snap.createdAt || snap.date}）`);
+      return;
+    }
+
+    if (restoreBtn) {
+      const ok = window.confirm(
+        `確定要還原至「${snap.createdAt || snap.date}」的安全快照嗎？\n\n此操作會以該份快照覆蓋目前本機資料，並更新時間戳以同步回雲端（避免被誤刪紀錄覆蓋）。`
+      );
+      if (!ok) return;
+      try {
+        await db.importBundle(snap.bundle, 'overwrite', { refreshTimestamps: true });
+        await refreshCategories();
+        await refreshTasks();
+        if (syncClient && syncClient.getState().loggedIn) {
+          await syncClient.syncNow(true);
+        }
+        showToast(`已還原安全快照（${snap.createdAt || snap.date}）並同步完成`);
+      } catch (err) {
+        showToast(`還原失敗：${String(err.message || err)}`);
+      }
+    }
+  });
+
   document.getElementById('btnSyncNow').addEventListener('click', async () => {
-    if (syncClient) await syncClient.syncNow(true);
+    if (syncClient) {
+      await syncClient.syncNow(true);
+      renderSafetySnapshotsList();
+    }
   });
 
   document.getElementById('btnDownloadSafetySnapshot').addEventListener('click', async () => {
-    const snaps = await db.listSafetySnapshots();
-    if (!snaps.length) {
-      showToast('目前尚無同步前自動快照');
-      return;
+    const details = document.getElementById('syncSnapshotsDetails');
+    await renderSafetySnapshotsList();
+    if (details) {
+      details.open = true;
+      details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-    const latest = snaps[0];
-    const fname = `pomodoro-safety-snapshot_${latest.date.replace(/-/g, '')}.json`;
-    downloadBlob(JSON.stringify(latest.bundle, null, 2), fname, 'application/json;charset=utf-8');
-    showToast(`已下載安全快照（${latest.createdAt}）`);
   });
 
   document.getElementById('btnSyncLogout').addEventListener('click', async () => {
@@ -3244,6 +3427,9 @@ function wireEvents() {
     detailDrawerEl.addEventListener('touchcancel', finishSheetDrag, { passive: true });
   }
 
+  // Phase 5.1: Stats Charts & `#Tag` Suggestions events
+  wireStatsEvents();
+
   // Escape closes modals / popover / drawer
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -3255,6 +3441,634 @@ function wireEvents() {
       closeDetailDrawer();
     }
   });
+}
+
+// ---------- Phase 5.1 & 5.2: Pure Native SVG Statistics Charts & `#Tag` Suggestions ----------
+const statsState = {
+  range: 'weekly', // daily | weekly | monthly | yearly | all
+  anchorDate: null,
+  donutMetric: 'focus', // focus | completed | total
+  trendMetric: 'focus', // focus | completed
+  catViewMode: 'group', // group (top-level parent) | flat (all hierarchy items)
+  drillParentSyncId: null, // when set in 'group' mode, drill down into this parent's children
+  mobileTab: 'category', // category | tag | trend
+  activeCatSlice: -1,
+  activeTagSlice: -1,
+  activeTrendIdx: -1,
+  snapshot: null,
+  computed: null
+};
+
+async function ensureStatsSnapshot(forceReload = false) {
+  if (!statsState.snapshot || forceReload) {
+    statsState.snapshot = await db.getStatsSnapshot();
+  }
+  return statsState.snapshot;
+}
+
+async function renderDetailHashTagSuggestions() {
+  const container = document.getElementById('detailHashTagSuggestions');
+  const input = document.getElementById('detailRefCode');
+  if (!container || !input) return;
+
+  try {
+    const snap = await ensureStatsSnapshot(false);
+    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 12);
+    if (!recentTags.length) {
+      container.classList.add('hidden');
+      container.innerHTML = '';
+      return;
+    }
+
+    const currentTagsLower = new Set(
+      statsCharts.extractHashTags(input.value).map((t) => t.toLowerCase())
+    );
+    container.innerHTML = recentTags
+      .map((tag) => {
+        const isActive = currentTagsLower.has(tag.toLowerCase());
+        return `<button type="button" class="ref-tag-chip${isActive ? ' active' : ''}" data-suggest-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>`;
+      })
+      .join('');
+    container.classList.remove('hidden');
+  } catch (_) {
+    container.classList.add('hidden');
+  }
+}
+
+function toggleHashTagInRefInput(tag) {
+  const input = document.getElementById('detailRefCode');
+  if (!input || !tag) return;
+  const currentVal = input.value || '';
+  const existing = statsCharts.extractHashTags(currentVal);
+  const lowerTarget = tag.toLowerCase();
+  const hasTag = existing.some((t) => t.toLowerCase() === lowerTarget);
+
+  if (hasTag) {
+    // Remove matching `#tag` token cleanly
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[\\s,，、;；])#${escaped}(?=$|[\\s,，、;；#])`, 'gi');
+    const next = currentVal.replace(re, '$1').replace(/\s{2,}/g, ' ').trim();
+    input.value = next;
+  } else {
+    const trimmed = currentVal.trim();
+    const candidate = trimmed ? `${trimmed} #${tag}` : `#${tag}`;
+    if (candidate.length <= 64) {
+      input.value = candidate;
+    } else {
+      showToast('編號／標籤欄位最多 64 字元');
+      return;
+    }
+  }
+  renderDetailHashTagSuggestions();
+}
+
+async function refreshStatsViews() {
+  try {
+    const snap = await ensureStatsSnapshot(true);
+    renderMobileStatsOverview(snap);
+    const modal = document.getElementById('statsModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      renderStatsModalContent();
+    }
+  } catch (err) {
+    console.error('Stats refresh failed:', err);
+  }
+}
+
+function renderMobileStatsOverview(snap) {
+  const card = document.getElementById('mobileStatsOverviewCard');
+  if (!card || !snap) return;
+
+  const dayStartHour = pomoSettings ? pomoSettings.dayStartHour : 0;
+  const data = statsCharts.computeStatsData({
+    categories: snap.categories,
+    tasks: snap.tasks,
+    sessions: snap.sessions,
+    range: currentRange,
+    anchorDate: anchorDate || todayStr(),
+    dayStartHour
+  });
+
+  const rangeTitles = {
+    daily: '當日概覽',
+    weekly: '本週概覽',
+    monthly: '本月概覽',
+    yearly: '年度概覽',
+    all: '全部概覽'
+  };
+  const title = rangeTitles[currentRange] || '統計概覽';
+  const catFocus = data.categoryCharts.focus;
+  const barHtml = statsCharts.renderMiniStackedBarHTML(catFocus.items, catFocus.total);
+
+  card.innerHTML = `
+    <div class="mobile-stats-head">
+      <span>${escapeHtml(title)}</span>
+      <span class="mobile-stats-period">${escapeHtml(data.window.shortLabel)}</span>
+    </div>
+    <div class="mobile-stats-nums">
+      <div class="mobile-stats-num-item">
+        <span class="mobile-stats-num-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+        <span class="mobile-stats-num-lbl">投入時間</span>
+      </div>
+      <div class="mobile-stats-num-item">
+        <span class="mobile-stats-num-val">${data.kpi.totalPomodoros} 顆</span>
+        <span class="mobile-stats-num-lbl">完成番茄</span>
+      </div>
+      <div class="mobile-stats-num-item">
+        <span class="mobile-stats-num-val">${data.kpi.completedTasks} / ${data.kpi.totalTasks}</span>
+        <span class="mobile-stats-num-lbl">任務完成</span>
+      </div>
+    </div>
+    ${barHtml}
+    <div class="mobile-stats-actions">
+      <button type="button" class="btn mobile-stats-detail-btn" id="btnMobileOpenStats">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>詳細圖表</span>
+      </button>
+    </div>
+  `;
+}
+
+async function openStatsModal() {
+  statsState.range = currentRange || 'weekly';
+  statsState.anchorDate = anchorDate || todayStr();
+  statsState.drillParentSyncId = null;
+  statsState.activeCatSlice = -1;
+  statsState.activeTagSlice = -1;
+  statsState.activeTrendIdx = -1;
+
+  await ensureStatsSnapshot(true);
+  renderStatsModalContent();
+
+  const modal = document.getElementById('statsModal');
+  const card = document.getElementById('statsModalCard');
+  if (card) {
+    card.style.transform = '';
+    card.classList.remove('sheet-dragging');
+  }
+  if (modal) {
+    modal.style.opacity = '';
+    modal.classList.remove('hidden');
+  }
+}
+
+function closeStatsModal() {
+  const modal = document.getElementById('statsModal');
+  const card = document.getElementById('statsModalCard');
+  if (card) {
+    card.style.transform = '';
+    card.classList.remove('sheet-dragging');
+  }
+  if (modal) {
+    modal.style.opacity = '';
+    modal.classList.add('hidden');
+  }
+}
+
+function renderStatsModalContent() {
+  const snap = statsState.snapshot;
+  if (!snap) return;
+
+  const dayStartHour = pomoSettings ? pomoSettings.dayStartHour : 0;
+  const data = statsCharts.computeStatsData({
+    categories: snap.categories,
+    tasks: snap.tasks,
+    sessions: snap.sessions,
+    range: statsState.range,
+    anchorDate: statsState.anchorDate || todayStr(),
+    dayStartHour
+  });
+  statsState.computed = data;
+
+  // Sync mobile active tab attribute
+  const bodyEl = document.getElementById('statsModalBody');
+  if (bodyEl) {
+    bodyEl.dataset.activeTab = statsState.mobileTab;
+  }
+
+  // Sync range buttons
+  document.querySelectorAll('#statsRangeTabs [data-stats-range]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.statsRange === statsState.range);
+  });
+
+  // Sync date nav
+  const dateNav = document.getElementById('statsDateNav');
+  const dateLabel = document.getElementById('statsDateLabel');
+  if (dateNav && dateLabel) {
+    dateNav.classList.toggle('hidden', statsState.range === 'all');
+    dateLabel.textContent = data.window.label;
+  }
+
+  // Sync mobile 3-tab buttons
+  document.querySelectorAll('#statsMobileTabs [data-stats-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.statsTab === statsState.mobileTab);
+  });
+
+  // Sync donut metric pills
+  document.querySelectorAll('#statsDonutMetricPills [data-donut-metric]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.donutMetric === statsState.donutMetric);
+  });
+
+  // Sync trend metric pills
+  document.querySelectorAll('#statsTrendMetricPills [data-trend-metric]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.trendMetric === statsState.trendMetric);
+  });
+
+  // Render KPI Strip
+  const kpiGrid = document.getElementById('statsKpiGrid');
+  if (kpiGrid) {
+    const manualHint = data.kpi.manualMinutes > 0
+      ? `含補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`
+      : '專注計時累計';
+    kpiGrid.innerHTML = `
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">總投入時間</span>
+        <span class="stats-kpi-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+        <span class="stats-kpi-sub">${escapeHtml(manualHint)}</span>
+      </div>
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">完成番茄數</span>
+        <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span style="font-size:13px;font-weight:500;">顆</span></span>
+        <span class="stats-kpi-sub">完整專注階段</span>
+      </div>
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">任務完成率</span>
+        <span class="stats-kpi-val">${data.kpi.completionRate}%</span>
+        <span class="stats-kpi-sub">已完成 ${data.kpi.completedTasks} / 全部 ${data.kpi.totalTasks}</span>
+      </div>
+    `;
+  }
+
+  renderStatsDonuts();
+  renderStatsTrend();
+}
+
+function renderStatsDonuts() {
+  const data = statsState.computed;
+  if (!data) return;
+
+  const metric = statsState.donutMetric;
+
+  // Toggle "大分類 | 全部細項" switcher only when user has 2-level categories
+  const modePillsEl = document.getElementById('statsCatViewModePills');
+  if (modePillsEl) {
+    modePillsEl.classList.toggle('hidden', !data.hasHierarchy);
+    modePillsEl.querySelectorAll('[data-cat-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.catMode === statsState.catViewMode);
+    });
+  }
+
+  // Validate drill-down target
+  if (
+    !data.hasHierarchy ||
+    statsState.catViewMode !== 'group' ||
+    (statsState.drillParentSyncId && !data.categoryDrillCharts[statsState.drillParentSyncId])
+  ) {
+    statsState.drillParentSyncId = null;
+  }
+
+  const drillBarEl = document.getElementById('statsCatDrillBar');
+  let catData = { items: [], total: 0 };
+  let catEmptyText = metric === 'focus' ? '此區間尚無專注時長' : '此區間尚無任務紀錄';
+
+  if (statsState.drillParentSyncId) {
+    const drillInfo = data.categoryDrillCharts[statsState.drillParentSyncId];
+    catData = drillInfo[metric] || { items: [], total: 0 };
+    catEmptyText = `「${drillInfo.parentName}」於此區間尚無紀錄`;
+    if (drillBarEl) {
+      drillBarEl.innerHTML = `
+        <button type="button" class="stats-drill-back" id="btnStatsDrillBack">← 全部大類</button>
+        <span class="stats-drill-sep">/</span>
+        <span class="stats-drill-current">
+          <span class="color-dot" style="background:${escapeHtml(drillInfo.parentColor)}"></span>
+          ${escapeHtml(drillInfo.parentName)} 細項
+        </span>
+      `;
+      drillBarEl.classList.remove('hidden');
+    }
+  } else {
+    if (drillBarEl) {
+      drillBarEl.classList.add('hidden');
+      drillBarEl.innerHTML = '';
+    }
+    const source = (data.hasHierarchy && statsState.catViewMode === 'flat')
+      ? data.categoryFlatCharts
+      : data.categoryCharts;
+    catData = source[metric] || { items: [], total: 0 };
+  }
+
+  const tagData = data.tagCharts[metric] || { items: [], total: 0 };
+
+  const catMount = document.getElementById('statsCatChartMount');
+  if (catMount) {
+    catMount.innerHTML = statsCharts.renderDonutChartHTML({
+      chartKey: 'category',
+      items: catData.items,
+      total: catData.total,
+      metric,
+      activeIndex: statsState.activeCatSlice,
+      emptyText: catEmptyText
+    });
+  }
+
+  const tagMount = document.getElementById('statsTagChartMount');
+  if (tagMount) {
+    tagMount.innerHTML = statsCharts.renderDonutChartHTML({
+      chartKey: 'tag',
+      items: tagData.items,
+      total: tagData.total,
+      metric,
+      activeIndex: statsState.activeTagSlice,
+      emptyText: '此區間尚無 #標籤 資料',
+      emptyHint: '在任務詳情「編號 / 標籤」欄位輸入 #開頭標籤（如 #緊急 #專案A）即可自動統計',
+      footnote: data.tagCharts.hasMultiTag ? '註：單一任務含多個 #標籤 時，各標籤皆各別計入完整數值' : ''
+    });
+  }
+}
+
+function renderStatsTrend() {
+  const data = statsState.computed;
+  if (!data) return;
+
+  const subEl = document.getElementById('statsTrendSubtitle');
+  if (subEl) {
+    subEl.textContent = data.trend.subtitle || '';
+  }
+
+  const mount = document.getElementById('statsTrendChartMount');
+  if (mount) {
+    mount.innerHTML = statsCharts.renderTrendLineHTML({
+      points: data.trend.points,
+      metric: statsState.trendMetric,
+      activeIndex: statsState.activeTrendIdx
+    });
+  }
+}
+
+function wireStatsEvents() {
+  // Desktop top-right Stats button
+  document.getElementById('btnOpenStats')?.addEventListener('click', () => {
+    openStatsModal();
+  });
+
+  // Mobile timer-tab overview card "詳細圖表" button (delegated)
+  document.getElementById('mobileStatsOverviewCard')?.addEventListener('click', (e) => {
+    if (e.target.closest('#btnMobileOpenStats')) {
+      openStatsModal();
+    }
+  });
+
+  // Close Stats modal
+  document.getElementById('btnCloseStats')?.addEventListener('click', closeStatsModal);
+  document.getElementById('statsModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'statsModal') closeStatsModal();
+  });
+
+  // Range tabs
+  document.getElementById('statsRangeTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stats-range]');
+    if (!btn) return;
+    statsState.range = btn.dataset.statsRange;
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
+  });
+
+  // Date navigation
+  document.getElementById('btnStatsPrev')?.addEventListener('click', () => {
+    statsState.anchorDate = statsCharts.shiftAnchorDate(statsState.range, statsState.anchorDate || todayStr(), -1);
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
+  });
+
+  document.getElementById('btnStatsNext')?.addEventListener('click', () => {
+    statsState.anchorDate = statsCharts.shiftAnchorDate(statsState.range, statsState.anchorDate || todayStr(), 1);
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
+  });
+
+  document.getElementById('btnStatsToday')?.addEventListener('click', () => {
+    statsState.anchorDate = todayStr();
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
+  });
+
+  // Mobile 3-tab view switcher
+  document.getElementById('statsMobileTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stats-tab]');
+    if (!btn) return;
+    statsState.mobileTab = btn.dataset.statsTab;
+    renderStatsModalContent();
+  });
+
+  // Shared Donut Metric switcher (focus / completed / total)
+  document.getElementById('statsDonutMetricPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-donut-metric]');
+    if (!btn) return;
+    statsState.donutMetric = btn.dataset.donutMetric;
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    renderStatsModalContent();
+  });
+
+  // Trend Metric switcher (focus / completed)
+  document.getElementById('statsTrendMetricPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-trend-metric]');
+    if (!btn) return;
+    statsState.trendMetric = btn.dataset.trendMetric;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
+  });
+
+  // Category view mode switcher ("大分類 | 全部細項")
+  document.getElementById('statsCatViewModePills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cat-mode]');
+    if (!btn) return;
+    statsState.catViewMode = btn.dataset.catMode;
+    statsState.drillParentSyncId = null;
+    statsState.activeCatSlice = -1;
+    renderStatsDonuts();
+  });
+
+  // Drill-down breadcrumb back button
+  document.getElementById('statsCatDrillBar')?.addEventListener('click', (e) => {
+    if (e.target.closest('#btnStatsDrillBack')) {
+      statsState.drillParentSyncId = null;
+      statsState.activeCatSlice = -1;
+      renderStatsDonuts();
+    }
+  });
+
+  // Donut slice, drill trigger & legend click / hover highlight (delegated)
+  const donutsGrid = document.getElementById('statsDonutsGrid');
+  if (donutsGrid) {
+    donutsGrid.addEventListener('click', (e) => {
+      const drillBtn = e.target.closest('[data-drill-parent]');
+      if (drillBtn) {
+        e.stopPropagation();
+        statsState.catViewMode = 'group';
+        statsState.drillParentSyncId = drillBtn.dataset.drillParent;
+        statsState.activeCatSlice = -1;
+        renderStatsDonuts();
+        return;
+      }
+      const target = e.target.closest('[data-slice-idx]');
+      if (!target) return;
+      const chart = target.dataset.chart;
+      const idx = Number(target.dataset.sliceIdx);
+      if (chart === 'category') {
+        statsState.activeCatSlice = statsState.activeCatSlice === idx ? -1 : idx;
+      } else if (chart === 'tag') {
+        statsState.activeTagSlice = statsState.activeTagSlice === idx ? -1 : idx;
+      }
+      renderStatsDonuts();
+    });
+
+    donutsGrid.addEventListener('mouseover', (e) => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      const target = e.target.closest('[data-slice-idx]');
+      if (!target) return;
+      const chart = target.dataset.chart;
+      const idx = Number(target.dataset.sliceIdx);
+      if (chart === 'category' && statsState.activeCatSlice !== idx) {
+        statsState.activeCatSlice = idx;
+        renderStatsDonuts();
+      } else if (chart === 'tag' && statsState.activeTagSlice !== idx) {
+        statsState.activeTagSlice = idx;
+        renderStatsDonuts();
+      }
+    });
+
+    donutsGrid.addEventListener('mouseleave', () => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      if (statsState.activeCatSlice !== -1 || statsState.activeTagSlice !== -1) {
+        statsState.activeCatSlice = -1;
+        statsState.activeTagSlice = -1;
+        renderStatsDonuts();
+      }
+    });
+  }
+
+  // Trend chart hover / click tooltip (delegated)
+  const trendMount = document.getElementById('statsTrendChartMount');
+  if (trendMount) {
+    const selectTrendPoint = (e) => {
+      const hit = e.target.closest('[data-trend-idx]');
+      if (!hit) return;
+      const idx = Number(hit.dataset.trendIdx);
+      if (statsState.activeTrendIdx !== idx) {
+        statsState.activeTrendIdx = idx;
+        renderStatsTrend();
+      }
+    };
+    trendMount.addEventListener('click', selectTrendPoint);
+    trendMount.addEventListener('mouseover', (e) => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      selectTrendPoint(e);
+    });
+    trendMount.addEventListener('mouseleave', () => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      if (statsState.activeTrendIdx !== -1) {
+        statsState.activeTrendIdx = -1;
+        renderStatsTrend();
+      }
+    });
+  }
+
+  // Task detail `#tag` suggestion chips click & live sync on input
+  document.getElementById('detailHashTagSuggestions')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-suggest-tag]');
+    if (!chip) return;
+    toggleHashTagInRefInput(chip.dataset.suggestTag);
+  });
+
+  document.getElementById('detailRefCode')?.addEventListener('input', () => {
+    renderDetailHashTagSuggestions();
+  });
+
+  // Mobile Bottom Sheet swipe-down to close for Stats Modal
+  const statsCardEl = document.getElementById('statsModalCard');
+  const statsBodyEl = document.getElementById('statsModalBody');
+  const statsBackdropEl = document.getElementById('statsModal');
+  if (statsCardEl && statsBackdropEl) {
+    let sStartY = 0;
+    let sStartX = 0;
+    let sLastY = 0;
+    let sStartTime = 0;
+    let sCand = false;
+    let sDrag = false;
+    let sFromHead = false;
+
+    statsCardEl.addEventListener('touchstart', (e) => {
+      if (!window.matchMedia('(max-width: 900px)').matches) return;
+      if (statsBackdropEl.classList.contains('hidden') || e.touches.length !== 1) return;
+      const fromHeader = Boolean(e.target.closest('.stats-sheet-handle, .stats-modal-header'));
+      const atTop = !statsBodyEl || statsBodyEl.scrollTop <= 0;
+      if (!fromHeader && !atTop) return;
+      sStartY = sLastY = e.touches[0].clientY;
+      sStartX = e.touches[0].clientX;
+      sStartTime = Date.now();
+      sFromHead = fromHeader;
+      sCand = true;
+      sDrag = false;
+    }, { passive: true });
+
+    statsCardEl.addEventListener('touchmove', (e) => {
+      if (!sCand || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - sStartY;
+      const dx = t.clientX - sStartX;
+      if (!sDrag) {
+        if (dy < 0 || (!sFromHead && statsBodyEl && statsBodyEl.scrollTop > 0)) {
+          sCand = false;
+          return;
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > dy) {
+          sCand = false;
+          return;
+        }
+        if (dy > 8) {
+          sDrag = true;
+          statsCardEl.classList.add('sheet-dragging');
+        }
+      }
+      if (sDrag) {
+        if (e.cancelable) e.preventDefault();
+        sLastY = t.clientY;
+        const offset = Math.max(0, dy);
+        statsCardEl.style.transform = `translateY(${offset}px)`;
+      }
+    }, { passive: false });
+
+    const finishStatsDrag = () => {
+      if (!sDrag) {
+        sCand = false;
+        return;
+      }
+      const dy = Math.max(0, sLastY - sStartY);
+      const dt = Math.max(1, Date.now() - sStartTime);
+      const vel = dy / dt;
+      sCand = false;
+      sDrag = false;
+      statsCardEl.classList.remove('sheet-dragging');
+      if (dy > 90 || (dy > 40 && vel > 0.55)) {
+        statsCardEl.style.transform = 'translateY(100%)';
+        setTimeout(() => closeStatsModal(), 180);
+      } else {
+        statsCardEl.style.transform = '';
+      }
+    };
+
+    statsCardEl.addEventListener('touchend', finishStatsDrag, { passive: true });
+    statsCardEl.addEventListener('touchcancel', finishStatsDrag, { passive: true });
+  }
 }
 
 // ---------- Service Worker & App Init ----------
