@@ -6,6 +6,13 @@
 
 ## 1. 手動部署（已斷開 Git 自動建置）
 
+> ⚠️ **`v2.1.0`（Phase 5.2 兩層分類階層）首次上線前必做**：
+> 請先於 Cloudflare D1 Console（或 CLI）為既有的 `categories` 資料表補上 `parent_sync_id` 欄位：
+> ```bash
+> npx wrangler d1 execute pomodoro-task-web-db --remote --command="ALTER TABLE categories ADD COLUMN parent_sync_id TEXT NULL;"
+> ```
+> *(新建資料庫執行 `schema.sql` 已內含此欄位，無須重複執行。)*
+
 改完程式碼並測試確認後，在 `D:\seika\AI\Projects\PomodoroTaskWeb` 執行：
 
 * **Git Bash**：
@@ -50,4 +57,4 @@
    ```bash
    npx wrangler d1 export pomodoro-task-web-db --remote --output=backup.sql
    ```
-3. **個人 JSON 備份**：網頁版「📤 匯出入 → 匯出 JSON 備份」（`pomodoro-backup-web_YYYYMMDD.json`，與桌面版 `.exe` 雙向相容），且每次同步前本機自動保留最近 7 份安全快照。
+3. **個人 JSON 備份**：網頁版「📤 匯出入 → 匯出 JSON 備份」（`pomodoro-backup-web_YYYYMMDD.json`，與桌面版 `.exe` 雙向相容），且每次同步前本機自動保留最近 **3 份**安全快照（超出自動清除，可於同步視窗下載或一鍵還原）。
