@@ -943,7 +943,7 @@ export function renderDonutChartHTML({
     : formatMetricCenterValue(total, metric);
   const centerSub = activeItem
     ? `${activeItem.name} · ${activeItem.percent}%`
-    : (metric === 'focus' ? '總計時間' : metric === 'completed' ? '已完成筆數' : '全部筆數');
+    : (metric === 'focus' ? '總投入時間' : metric === 'completed' ? '已完成筆數' : '全部筆數');
 
   const legendItems = items.map((item, idx) => {
     const isActive = activeIndex === idx;
@@ -1149,7 +1149,7 @@ function computeNiceYMax(rawMax, metric) {
  */
 export function renderMiniStackedBarHTML(items = [], total = 0) {
   if (!items.length || total <= 0) {
-    return `<div class="mini-stacked-bar empty" title="尚無專注紀錄"></div>`;
+    return `<div class="mini-stacked-bar empty" title="尚無時間紀錄"></div>`;
   }
   const segs = items.map((it) => {
     const pct = Math.max(2, (it.value / total) * 100);

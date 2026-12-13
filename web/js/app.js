@@ -3747,7 +3747,7 @@ function renderStatsDonuts() {
 
   const drillBarEl = document.getElementById('statsCatDrillBar');
   let catData = { items: [], total: 0 };
-  let catEmptyText = metric === 'focus' ? '此區間尚無專注時長' : '此區間尚無任務紀錄';
+  let catEmptyText = metric === 'focus' ? '此區間尚無時間紀錄' : '此區間尚無任務紀錄';
 
   if (statsState.drillParentSyncId) {
     const drillInfo = data.categoryDrillCharts[statsState.drillParentSyncId];
