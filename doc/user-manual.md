@@ -1,6 +1,6 @@
 # 番茄任務鐘（PomodoroTaskWeb）使用手冊
 
-> **適用版本**：Web PWA `v2.1.0`（SW `v27`）｜相容桌面版 `PomodoroTaskClock`  
+> **適用版本**：Web PWA `v2.1.0`（SW `v27`）｜相容桌面版 `PomodoroTaskClock`（完整兩層分類需 `v2.1.0+`）  
 > **核心特色**：離線優先（斷網可用）、免安裝 App（支援 iOS / Android 加入主畫面）、兩層任務分類、自定義 `#標籤` 與純原生統計圖表、跨裝置雲端增量同步。
 
 ---
