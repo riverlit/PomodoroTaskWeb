@@ -1,6 +1,6 @@
-# PomodoroTaskWeb — 技術與功能規格書（v2.0 實作版）
+# PomodoroTaskWeb — 技術與功能規格書（v2.1 實作版）
 
-本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.0.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–4.5**（截至 2026-12-13，SW `ptw-app-shell-v23`）實際落地之系統架構、API 協議、行動端 UX 與資安設計。
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.1.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–5.2**（截至 2026-12-13，SW `ptw-app-shell-v27`）實際落地之系統架構、統計圖表、兩層分類階層、API 協議、行動端 UX 與資安設計。
 
 ---
 
@@ -31,7 +31,9 @@ PomodoroTaskWeb/
 ├── doc/
 │   ├── spec.md                 # 本技術與功能規格書
 │   ├── dev-plan.md             # 分階段開發與驗證進度
-│   └── deploy.md               # Cloudflare Workers + D1 部署與維運指南
+│   ├── deploy.md               # Cloudflare Workers + D1 部署與維運指南
+│   ├── user-manual.md          # 使用者操作手冊（圖文完整版）
+│   └── user-manual.pdf         # 使用者操作手冊 PDF 版
 ├── src/
 │   └── worker.js               # Cloudflare Worker 統一入口（/api/* 路由，其餘交由 ASSETS）
 ├── functions/
@@ -56,7 +58,8 @@ PomodoroTaskWeb/
     │   └── app.css             # 核心樣式 + <= 900px 手機 RWD 斷點
     └── js/
         ├── app.js              # UI 互動與畫面渲染（零 Tauri IPC）
-        ├── storage-idb.js      # IndexedDB 資料層、桌面相容匯出入、增量同步與安全快照
+        ├── storage-idb.js      # IndexedDB 資料層、兩層分類、桌面相容匯出入、增量同步與安全快照
+        ├── stats-charts.js     # 純原生 SVG 統計圖表引擎（分類圓餅／#標籤圓餅／趨勢折線與下鑽）
         ├── timer-engine.js     # endAtMs 時間戳防漂移番茄鐘狀態機與離線結算
         ├── sound.js            # Web Audio 柔和合成音 + 本機自訂音檔（IndexedDB）
         ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、通知／震動、Android Deep Link
@@ -71,13 +74,14 @@ PomodoroTaskWeb/
 
 所有記錄均採用與桌面版 `models.rs` 一致的 **camelCase** 欄位命名，並預先內建同步所需欄位（`syncId`、`updatedAt`、`deletedAt`），避免日後重構：
 
-1. **`categories`（任務分類）**
+1. **`categories`（任務分類，支援最多 2 層階層）**
    * `id`: 本機自增整數（相容既有 UI 邏輯）
    * `syncId`: `string`（UUID v4，全域唯一鍵，供跨裝置同步去重）
    * `name`: `string`
    * `color`: `string`（預設 `#4a89dc`）
    * `sortOrder`: `number`（預設 `0`）
-   * `isHidden`: `boolean`（預設 `false`）
+   * `isHidden`: `boolean`（預設 `false`；隱藏父分類時子分類一併隱藏）
+   * `parentSyncId`: `string | null`（上層大類之 `syncId`，`null` 表示頂層大類；嚴格限制最多 2 層，刪除父分類時子分類自動升格為頂層）
    * `updatedAt`: `string`（ISO-8601 UTC 或 `YYYY-MM-DD HH:mm:ss`）
    * `deletedAt`: `string | null`（軟刪除 Tombstone，預設 `null`）
 
@@ -98,6 +102,7 @@ PomodoroTaskWeb/
    * `repeatInterval`: `number`（`1–365`，預設 `1`）
    * `repeatGenerated`: `boolean`（防重複產生下一期旗標）
    * `workMinutes`: `number | null`（專注任務 `1–180` 分；純待辦 `1–1440` 分；`null` 跟隨全域）
+   * `refCode`: `string | null`（編號／標籤欄位，最多 64 字元；所有 `#` 開頭詞彙自動解析為統計標籤，不含 `#` 之純單號不混入標籤統計）
    * `createdAt`: `string`
    * `updatedAt`: `string`
    * `deletedAt`: `string | null`
@@ -231,6 +236,18 @@ PomodoroTaskWeb/
       * `每週 / 每月 / 每年` 頁籤中，已完成之待安排任務不釘選，自動歸入清單底部「已完成（未指定日期）」分組。
       * 首次雲端同步採 Pull-only 優先認領遠端 `syncId` 並清理新裝置重複預設分類，避免跨裝置重複分類或遺失任務分類。
 
+### 4.5 統計圖表與兩層分類階層（Phase 5.1 & 5.2 實作版）
+* **純原生 SVG 輕量圖表（`stats-charts.js`，零外部套件、即時聚合、離線可用）**：
+  * **頂部統一控制列**：提供 `每日 / 每週 / 每月 / 每年 / 全部` 5 段區間切換（手機精簡為 `日 / 週 / 月 / 年 / 全部`）與 `◀ 日期 現在 ▶` 導覽，並顯示 3 格 KPI 摘要（總投入時間、完成番茄數、任務完成率）。
+  * **任務分類甜甜圈圖**：支援 `專注時間 / 已完成 / 全部任務` 3 段切換；建立子分類後自動顯示 **`大分類 | 全部細項`** 切換與 **`細項 ›`** 下鑽麵包屑（直接掛於大類的任務顯示為 `<大類>（未細分）`）。
+  * **`#標籤` 甜甜圈圖**：解析 `refCode` 中所有 `#` 開頭詞彙（含純數字如 `#12345`，支援複數並自動去重，多標籤任務各別計入完整數值並附註明），顯示 **Top 6＋其他（最多 7 組）**；任務詳情頁同步提供歷史常用 `#標籤` 快速點選建議晶片。
+  * **趨勢折線圖**：切換 `專注時間 / 完成任務數`；`每日` 顯示近 7 日趨勢（截至當日並高亮當日），其餘區間對應顯示該週 7 天／該月每日／該年 12 月／全部歷月趨勢。
+* **跨裝置入口配置**：
+  * 任務頁不設報表入口，維持專注執行。
+  * 桌機（`> 900px`）：右上角工具列 `統計` 按鈕開啟寬版雙欄儀表板 Modal。
+  * 手機（`<= 900px`）：番茄鐘頁籤內嵌精簡統計概覽卡（3 格數字＋橫向彩色分類條＋底部置中 `詳細圖表` 按鈕）；點擊展開滿版 Bottom Sheet（`分類 / #標籤 / 趨勢` 3 分頁，支援下滑關閉）。
+* **兩層分類管理**：分類管理視窗支援「上層大類」下拉選單、即時重排（大類 → 縮排子分類）、2 層防呆鎖定與刪除父分類時子分類自動升格；主畫面點擊大類篩選自動包含旗下所有子分類。
+
 ---
 
 ## 5. Phase 3 雲端同步與 50 人模式 A 資安架構（Cloudflare Workers + D1）
@@ -261,4 +278,4 @@ PomodoroTaskWeb/
 3. **參數化查詢**：全面使用 D1 `.bind(...)`，杜絕 SQL Injection。
 4. **防 XSS 與 CSP**：所有使用者文字一律經 `escapeHtml()` 或 `textContent` 渲染，並於 Cloudflare Pages 設定嚴格 `_headers` CSP。
 5. **Cloudflare WAF / Rate Limit**：針對登入與同步端點設定 IP 錯誤次數限流；免費版免綁信用卡杜絕意外帳單。
-6. **本機自動防呆備份**：同步前保留最近 7 天自動快照，防止誤刪同步造成資料不可逆遺失。
+6. **本機自動防呆備份**：同步前自動保留最近 **3 份**（超出 3 份自動清除）安全快照，並於同步視窗提供清單下載與一鍵還原（自動刷新時間戳覆寫雲端誤刪紀錄）。

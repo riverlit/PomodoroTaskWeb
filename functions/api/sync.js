@@ -67,7 +67,7 @@ export async function onRequestPost(context) {
   if (lastSyncAt) {
     [remoteCatsRes, remoteTasksRes, remoteSessionsRes] = await env.DB.batch([
       env.DB.prepare(
-        `SELECT sync_id, name, color, sort_order, is_hidden, updated_at, deleted_at
+        `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
          FROM categories
          WHERE user_id = ? AND server_updated_at > ?`
       ).bind(userId, lastSyncAt),
@@ -89,7 +89,7 @@ export async function onRequestPost(context) {
   } else {
     [remoteCatsRes, remoteTasksRes, remoteSessionsRes] = await env.DB.batch([
       env.DB.prepare(
-        `SELECT sync_id, name, color, sort_order, is_hidden, updated_at, deleted_at
+        `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
          FROM categories
          WHERE user_id = ?`
       ).bind(userId),
@@ -120,16 +120,20 @@ export async function onRequestPost(context) {
     const updatedAt = cleanStr(c.updatedAt, 32).trim();
     if (!syncId || !updatedAt) continue;
 
+    const parentSyncId = cleanNullableStr(c.parentSyncId, 64);
+    const safeParentSyncId = parentSyncId && parentSyncId !== syncId ? parentSyncId : null;
+
     stmts.push(
       env.DB.prepare(
         `INSERT INTO categories (
-           user_id, sync_id, name, color, sort_order, is_hidden, updated_at, deleted_at, server_updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           user_id, sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at, server_updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, sync_id) DO UPDATE SET
            name = excluded.name,
            color = excluded.color,
            sort_order = excluded.sort_order,
            is_hidden = excluded.is_hidden,
+           parent_sync_id = excluded.parent_sync_id,
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at,
            server_updated_at = excluded.server_updated_at
@@ -141,6 +145,7 @@ export async function onRequestPost(context) {
         cleanStr(c.color, 20, '#4a89dc'),
         cleanInt(c.sortOrder, 0),
         c.isHidden ? 1 : 0,
+        safeParentSyncId,
         updatedAt,
         cleanNullableStr(c.deletedAt, 32),
         serverTime
@@ -261,6 +266,7 @@ export async function onRequestPost(context) {
     color: r.color,
     sortOrder: r.sort_order,
     isHidden: Boolean(r.is_hidden),
+    parentSyncId: r.parent_sync_id || null,
     updatedAt: r.updated_at,
     deletedAt: r.deleted_at || null
   }));

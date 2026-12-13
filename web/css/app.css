@@ -3250,3 +3250,1015 @@ body.is-dragging-task * {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ================================================================
+   Phase 5.1: Pure Native SVG Statistics Charts & `#Tag` Suggestions
+   ================================================================ */
+
+/* Task detail `#tag` quick-pick suggestions */
+.ref-tag-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.ref-tag-chip {
+  border: 1px solid var(--border);
+  background: #f5f7fb;
+  color: #4a5568;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.ref-tag-chip:hover {
+  background: #ebf2ff;
+  border-color: #b7cef6;
+  color: var(--primary);
+}
+
+.ref-tag-chip.active {
+  background: #ebf2ff;
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* Mobile inline stats overview card (hidden on desktop) */
+.mobile-stats-card {
+  display: none;
+}
+
+/* Desktop Stats Modal (wide 2-col dashboard) */
+.stats-modal-card {
+  width: min(840px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.stats-sheet-handle {
+  display: none;
+}
+
+.stats-modal-header {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.stats-modal-header h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stats-modal-body {
+  padding: 14px 18px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Range & Date Toolbar */
+.stats-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stats-range-tabs {
+  display: inline-flex;
+  background: #eff2f7;
+  padding: 3px;
+  border-radius: 8px;
+  gap: 2px;
+}
+
+.stats-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
+}
+
+.stats-seg-btn .lbl-short {
+  display: none;
+}
+
+.stats-seg-btn.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.stats-date-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stats-date-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 126px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* KPI Strip */
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.stats-kpi-box {
+  background: #f8fafd;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stats-kpi-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.stats-kpi-val {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.stats-kpi-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Mobile-only tab bar hidden on desktop */
+.stats-mobile-tabs {
+  display: none;
+}
+
+/* Donut Metric Switcher */
+.stats-donut-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stats-section-hint {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stats-metric-pills {
+  display: inline-flex;
+  background: #eff2f7;
+  padding: 2.5px;
+  border-radius: 7px;
+  gap: 2px;
+}
+
+.stats-pill-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stats-pill-btn.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Upper 2-Column Donut Grid */
+.stats-donuts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.stats-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stats-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stats-card-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stats-card-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* Donut SVG + Center Label + 2-Column Compact Legend */
+.stats-donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.stats-donut-svg-box {
+  position: relative;
+  width: 164px;
+  height: 164px;
+  flex-shrink: 0;
+}
+
+.stats-donut-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.donut-slice {
+  cursor: pointer;
+  transition: stroke-width 0.16s ease, opacity 0.16s ease;
+}
+
+.donut-slice.dimmed {
+  opacity: 0.35;
+}
+
+.stats-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 0 26px;
+  text-align: center;
+}
+
+.stats-donut-center-val {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.stats-donut-center-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-legend-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  max-height: 138px;
+  overflow-y: auto;
+}
+
+.stats-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  padding: 3px 5px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.stats-legend-item:hover,
+.stats-legend-item.active {
+  background: #f1f5fb;
+  border-color: #d6e2f7;
+}
+
+.stats-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.stats-legend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.stats-legend-val {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.stats-legend-pct {
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  min-width: 32px;
+  text-align: right;
+}
+
+.stats-chart-footnote {
+  width: 100%;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+  padding-top: 2px;
+}
+
+/* Empty State */
+.stats-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 22px 12px;
+  text-align: center;
+  gap: 6px;
+}
+
+.stats-empty-ring {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 12px solid #edf0f5;
+  margin-bottom: 4px;
+}
+
+.stats-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stats-empty-hint {
+  font-size: 11.5px;
+  color: #8b95a7;
+  max-width: 240px;
+  line-height: 1.45;
+}
+
+/* Trend Line Chart */
+.stats-trend-head {
+  align-items: center;
+}
+
+.stats-trend-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trend-tooltip-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12.5px;
+  color: var(--text);
+  background: #f8fafd;
+  border-radius: 7px;
+  padding: 3px 10px;
+}
+
+.trend-tooltip-strip.muted {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.trend-tip-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e05a47;
+  background: #fdeceb;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.stats-trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+
+.trend-grid-line {
+  stroke: #e9edf4;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.trend-guide-line {
+  stroke: #cbd5e1;
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+
+.trend-axis-label {
+  font-size: 10.5px;
+  fill: #7b869a;
+}
+
+.trend-axis-label.highlight {
+  fill: #e05a47;
+  font-weight: 700;
+}
+
+.trend-hit-area {
+  cursor: pointer;
+}
+
+/* Mini Stacked Bar (Mobile Timer-Tab Summary Card) */
+.mini-stacked-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 1.5px;
+  background: #edf0f6;
+}
+
+.mini-stacked-bar.empty {
+  background: #edf0f6;
+}
+
+.mini-stacked-seg {
+  height: 100%;
+  display: block;
+  min-width: 4px;
+}
+
+/* Mobile Stats Overrides (<= 900px) */
+@media (max-width: 900px) {
+  /* Hide desktop stats button in mobile timer-tab bottom tools (overview card is right above it) */
+  .stats-entry-btn {
+    display: none !important;
+  }
+
+  /* Inline Stats Summary Card on Mobile Timer Tab */
+  .app-shell[data-mobile-tab="timer"] .mobile-stats-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    max-width: 380px;
+    background: #f8fafd;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin: 4px 0;
+  }
+
+  .mobile-stats-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobile-stats-period {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .mobile-stats-nums {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    text-align: center;
+  }
+
+  .mobile-stats-num-item {
+    background: var(--surface);
+    border: 1px solid #e6ebf3;
+    border-radius: 9px;
+    padding: 7px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mobile-stats-num-val {
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobile-stats-num-lbl {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .mobile-stats-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  .mobile-stats-detail-btn {
+    height: 36px !important;
+    padding: 0 16px !important;
+    font-size: 14px !important;
+    font-weight: 600;
+    border-radius: 999px !important;
+    background: var(--surface);
+    color: var(--primary);
+    border: 1px solid #cfe0fa;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Full-height Bottom Sheet Stats Modal on Mobile */
+  .stats-modal-backdrop {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .stats-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 91vh;
+    height: 91dvh;
+    max-height: 91dvh;
+    border-radius: 18px 18px 0 0 !important;
+    margin: 0;
+  }
+
+  .stats-sheet-handle {
+    display: flex;
+  }
+
+  .stats-modal-header {
+    padding: 6px 16px 12px;
+  }
+
+  .stats-modal-body {
+    padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
+  }
+
+  .stats-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .stats-range-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    width: 100%;
+  }
+
+  .stats-seg-btn {
+    padding: 8px 4px;
+    font-size: 14.5px;
+    text-align: center;
+  }
+
+  .stats-seg-btn .lbl-full {
+    display: none;
+  }
+
+  .stats-seg-btn .lbl-short {
+    display: inline;
+  }
+
+  .stats-date-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .stats-date-label {
+    flex: 1;
+    font-size: 14.5px;
+  }
+
+  .stats-kpi-grid {
+    gap: 7px;
+  }
+
+  .stats-kpi-box {
+    padding: 9px 8px;
+    text-align: center;
+  }
+
+  .stats-kpi-val {
+    font-size: 16.5px;
+  }
+
+  /* 3-Tab Switcher on Mobile */
+  .stats-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    background: #eff2f7;
+    padding: 3px;
+    border-radius: 10px;
+  }
+
+  .stats-mobile-tab {
+    border: none;
+    background: transparent;
+    padding: 8px 6px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .stats-mobile-tab.active {
+    background: var(--surface);
+    color: var(--primary);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+
+  .stats-donut-toolbar {
+    justify-content: center;
+  }
+
+  .stats-section-hint {
+    display: none;
+  }
+
+  .stats-metric-pills {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  #statsTrendMetricPills {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .stats-pill-btn {
+    padding: 7px 6px;
+    font-size: 13.5px;
+    text-align: center;
+  }
+
+  .stats-donuts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stats-donut-svg-box {
+    width: 186px;
+    height: 186px;
+  }
+
+  .stats-legend-grid {
+    grid-template-columns: 1fr;
+    max-height: none;
+    gap: 6px;
+  }
+
+  .stats-legend-item {
+    padding: 7px 9px;
+    font-size: 14.5px;
+    background: #f8fafd;
+  }
+
+  .stats-legend-val,
+  .stats-legend-pct {
+    font-size: 13.5px;
+  }
+
+  /* Panel visibility controlled by data-active-tab on mobile */
+  .stats-modal-body[data-active-tab="category"] [data-mobile-panel="tag"],
+  .stats-modal-body[data-active-tab="category"] [data-mobile-panel="trend"] {
+    display: none;
+  }
+
+  .stats-modal-body[data-active-tab="tag"] [data-mobile-panel="category"],
+  .stats-modal-body[data-active-tab="tag"] [data-mobile-panel="trend"] {
+    display: none;
+  }
+
+  .stats-modal-body[data-active-tab="trend"] #statsDonutToolbar,
+  .stats-modal-body[data-active-tab="trend"] #statsDonutsGrid {
+    display: none;
+  }
+
+  .stats-trend-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ref-tag-chip {
+    font-size: 14px;
+    padding: 5px 11px;
+  }
+}
+
+/* ================================================================
+   Phase 5.2: 2-Level Category Hierarchy & Donut Drill-Down Styles
+   ================================================================ */
+.cat-parent-select {
+  height: 28px;
+  max-width: 112px;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.cat-parent-select:disabled {
+  background: #f1f4f8;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.cat-manage-row.is-child-row {
+  padding-left: 16px;
+  position: relative;
+}
+
+.cat-manage-row.is-child-row::before {
+  content: '↳';
+  position: absolute;
+  left: 3px;
+  color: #9aa4b5;
+  font-size: 12px;
+}
+
+.cat-add-row {
+  flex-wrap: wrap;
+}
+
+.custom-select-option.is-child-opt {
+  padding-left: 20px;
+  font-size: 12.5px;
+}
+
+.cs-child-prefix {
+  color: #9aa4b5;
+  font-size: 11.5px;
+  margin-right: 1px;
+}
+
+.chip.chip-child {
+  border-style: dashed;
+}
+
+.chip-child-arrow {
+  color: #9aa4b5;
+  font-size: 11px;
+  margin-right: 1px;
+}
+
+/* Stats Category View Mode & Drill-down Breadcrumb */
+.stats-cat-mode-pills {
+  margin-left: auto;
+}
+
+.stats-drill-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  background: #f3f6fc;
+  border: 1px solid #d9e4f7;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.stats-drill-back {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.stats-drill-back:hover {
+  text-decoration: underline;
+}
+
+.stats-drill-sep {
+  color: #9aa4b5;
+}
+
+.stats-drill-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stats-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.stats-legend-row .stats-legend-item {
+  flex: 1;
+}
+
+.stats-drill-trigger {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  background: #edf4ff;
+  border: 1px solid #d2e2fb;
+  border-radius: 999px;
+  padding: 2px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+
+.stats-drill-trigger:hover {
+  background: #dcebff;
+}
+
+@media (max-width: 900px) {
+  .cat-parent-select {
+    height: 36px;
+    max-width: none;
+    font-size: 14px;
+  }
+
+  .cat-manage-row {
+    flex-wrap: wrap;
+  }
+
+  .stats-cat-mode-pills {
+    grid-template-columns: repeat(2, 1fr) !important;
+    width: auto !important;
+  }
+
+  .stats-drill-bar {
+    font-size: 14px;
+    padding: 7px 10px;
+  }
+
+  .stats-drill-back {
+    font-size: 14px;
+  }
+
+  .stats-drill-trigger {
+    font-size: 13px;
+    padding: 5px 10px;
+  }
+}
+
+/* Safety Snapshots 3-Day List inside Cloud Sync Modal */
+.snapshot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.snapshot-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 2px;
+  line-height: 1.5;
+}
+
+.snapshot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #f8fafd;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.snapshot-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.snapshot-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.snapshot-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--primary);
+  background: #ebf2ff;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.snapshot-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.snapshot-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}

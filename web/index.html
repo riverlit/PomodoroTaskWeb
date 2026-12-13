@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=23">
+  <link rel="stylesheet" href="./css/app.css?v=27">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -47,8 +47,15 @@
               <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.5 6.2a1 1 0 0 1 1.55-.83l7.45 5.05a1 1 0 0 1 0 1.66l-7.45 5.05a1 1 0 0 1-1.55-.83V6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg> 跳過</button>
             </div>
           </div>
+          <!-- Mobile Timer-Tab Inline Stats Summary Card (<= 900px only, between timer & bottom tools) -->
+          <section class="mobile-stats-card" id="mobileStatsOverviewCard" aria-label="統計概覽"></section>
+
           <div class="pomo-right-tools">
             <span class="offline-badge hidden" id="offlineBadge" title="目前已離線，所有資料將安全儲存在本機">✈ 離線模式</span>
+            <button type="button" class="btn stats-entry-btn" id="btnOpenStats" title="統計圖表報表">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span class="btn-label">統計</span>
+            </button>
             <button type="button" class="btn sync-btn" id="btnOpenSync" title="雲端同步帳號與狀態">
               <span class="sync-dot" id="syncStatusDot"></span>
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a5 5 0 0 1-.8-9.94A6 6 0 0 1 19.8 11a4 4 0 0 1-2.3 8z"/></svg>
@@ -221,8 +228,9 @@
           </div>
 
           <div class="field">
-            <label>編號 / 單號（選填）</label>
-            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 #12345、ISSUE-01">
+            <label>編號 / 標籤（選填）</label>
+            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 RM-123 #緊急 #前端（#開頭計入標籤統計）">
+            <div class="ref-tag-suggestions hidden" id="detailHashTagSuggestions" aria-label="常用標籤建議"></div>
           </div>
 
           <div class="detail-field-pair">
@@ -597,10 +605,13 @@
       <div class="modal-body">
         <div id="categoryManageList" style="display:flex;flex-direction:column;gap:8px;"></div>
         <div style="border-top:1px solid #e2e6ec;padding-top:10px;">
-          <div class="setting-section-title" style="margin-bottom:6px;">新增分類</div>
-          <div class="cat-manage-row">
+          <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
+          <div class="cat-manage-row cat-add-row">
             <input type="color" id="newCatColor" value="#3b82f6">
-            <input type="text" id="newCatName" placeholder="輸入分類名稱（例如：專案、健身）">
+            <input type="text" id="newCatName" placeholder="輸入分類名稱（例如：休閒、聽劇）">
+            <select id="newCatParent" class="cat-parent-select" title="上層大類（選填）">
+              <option value="">設為大類</option>
+            </select>
             <button type="button" class="btn primary sm" id="btnAddCategory">+ 新增</button>
           </div>
         </div>
@@ -705,13 +716,23 @@
               <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
               立即同步
             </button>
-            <button type="button" class="sync-ghost-btn" id="btnDownloadSafetySnapshot" title="下載同步前自動保留的本機 JSON 快照">
+            <button type="button" class="sync-ghost-btn" id="btnDownloadSafetySnapshot" title="檢視並下載或還原最近 3 份本機安全快照">
               <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               安全快照
             </button>
           </div>
 
           <div class="sync-menu-group">
+            <details class="sync-disclosure" id="syncSnapshotsDetails">
+              <summary>
+                <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                <span>本機安全快照（最近 3 份）</span>
+              </summary>
+              <div class="sync-disclosure-body snapshot-list" id="syncSnapshotsList">
+                <div class="snapshot-empty">尚無同步前自動快照</div>
+              </div>
+            </details>
+
             <details class="sync-disclosure" id="syncChangePwDetails">
               <summary>
                 <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
@@ -764,6 +785,97 @@
     </div>
   </div>
 
+  <!-- Stats Charts Modal (Desktop: wide 2-col dashboard; Mobile: full-height Bottom Sheet with 3 tabs) -->
+  <div class="modal-backdrop hidden stats-modal-backdrop" id="statsModal">
+    <div class="modal stats-modal-card" id="statsModalCard" role="dialog" aria-modal="true" aria-labelledby="statsModalTitle">
+      <div class="drawer-handle-bar stats-sheet-handle" id="statsSheetHandle" aria-hidden="true"><span></span></div>
+      <div class="modal-header stats-modal-header">
+        <h3 id="statsModalTitle">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          統計報表
+        </h3>
+        <button type="button" class="icon-close-btn" id="btnCloseStats" aria-label="關閉統計報表" title="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="stats-modal-body" id="statsModalBody">
+        <!-- Range & Date Controls -->
+        <div class="stats-toolbar">
+          <div class="stats-range-tabs" id="statsRangeTabs">
+            <button type="button" class="stats-seg-btn" data-stats-range="daily"><span class="lbl-full">每日</span><span class="lbl-short">日</span></button>
+            <button type="button" class="stats-seg-btn active" data-stats-range="weekly"><span class="lbl-full">每週</span><span class="lbl-short">週</span></button>
+            <button type="button" class="stats-seg-btn" data-stats-range="monthly"><span class="lbl-full">每月</span><span class="lbl-short">月</span></button>
+            <button type="button" class="stats-seg-btn" data-stats-range="yearly"><span class="lbl-full">每年</span><span class="lbl-short">年</span></button>
+            <button type="button" class="stats-seg-btn" data-stats-range="all"><span class="lbl-full">全部</span><span class="lbl-short">全部</span></button>
+          </div>
+          <div class="stats-date-nav" id="statsDateNav">
+            <button type="button" class="btn sm" id="btnStatsPrev" title="上一區間">◀</button>
+            <span class="stats-date-label" id="statsDateLabel">--</span>
+            <button type="button" class="btn sm" id="btnStatsToday">現在</button>
+            <button type="button" class="btn sm" id="btnStatsNext" title="下一區間">▶</button>
+          </div>
+        </div>
+
+        <!-- KPI Strip -->
+        <div class="stats-kpi-grid" id="statsKpiGrid"></div>
+
+        <!-- Mobile-only Chart View Tabs (<= 900px) -->
+        <div class="stats-mobile-tabs" id="statsMobileTabs">
+          <button type="button" class="stats-mobile-tab active" data-stats-tab="category">分類</button>
+          <button type="button" class="stats-mobile-tab" data-stats-tab="tag">#標籤</button>
+          <button type="button" class="stats-mobile-tab" data-stats-tab="trend">趨勢</button>
+        </div>
+
+        <!-- Shared Donut Metric Switcher (Focus Time / Completed / All Tasks) -->
+        <div class="stats-donut-toolbar" id="statsDonutToolbar">
+          <span class="stats-section-hint">圓餅統計依據</span>
+          <div class="stats-metric-pills" id="statsDonutMetricPills">
+            <button type="button" class="stats-pill-btn active" data-donut-metric="focus">專注時間</button>
+            <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
+            <button type="button" class="stats-pill-btn" data-donut-metric="total">全部任務</button>
+          </div>
+        </div>
+
+        <!-- Upper Row: 2 Donut Cards side by side on desktop -->
+        <div class="stats-donuts-grid" id="statsDonutsGrid">
+          <section class="stats-card" id="statsCatCard" data-mobile-panel="category">
+            <div class="stats-card-head">
+              <h4>任務分類分布</h4>
+              <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
+                <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
+                <button type="button" class="stats-pill-btn" data-cat-mode="flat">全部細項</button>
+              </div>
+            </div>
+            <div class="stats-drill-bar hidden" id="statsCatDrillBar"></div>
+            <div id="statsCatChartMount"></div>
+          </section>
+
+          <section class="stats-card" id="statsTagCard" data-mobile-panel="tag">
+            <div class="stats-card-head">
+              <h4>#標籤 分布 <span class="stats-card-sub">Top 6＋其他</span></h4>
+            </div>
+            <div id="statsTagChartMount"></div>
+          </section>
+        </div>
+
+        <!-- Lower Row: Full-width Trend Line Chart -->
+        <section class="stats-card stats-trend-card" id="statsTrendCard" data-mobile-panel="trend">
+          <div class="stats-card-head stats-trend-head">
+            <div>
+              <h4>趨勢折線圖</h4>
+              <span class="stats-card-sub" id="statsTrendSubtitle"></span>
+            </div>
+            <div class="stats-metric-pills" id="statsTrendMetricPills">
+              <button type="button" class="stats-pill-btn active" data-trend-metric="focus">專注時間</button>
+              <button type="button" class="stats-pill-btn" data-trend-metric="completed">完成任務數</button>
+            </div>
+          </div>
+          <div id="statsTrendChartMount"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <!-- Confirm Clear Notes Modal -->
   <div class="modal-backdrop hidden" id="confirmClearNotesModal">
     <div class="modal confirm-modal-card">
@@ -794,6 +906,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=23"></script>
+  <script type="module" src="./js/app.js?v=27"></script>
 </body>
 </html>

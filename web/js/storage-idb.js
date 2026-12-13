@@ -390,13 +390,22 @@ export async function listCategories() {
     .sort((a, b) => (a.sortOrder - b.sortOrder) || (a.id - b.id));
 }
 
-export async function createCategory(name, color) {
+export async function createCategory(name, color, parentSyncId = null) {
   const clean = String(name || '').trim();
   if (!clean) throw new Error('分類名稱不可空白');
 
   const active = await listCategories();
   if (active.some((c) => c.name === clean)) {
     throw new Error('已存在相同名稱的分類');
+  }
+
+  let cleanParentSyncId = parentSyncId ? String(parentSyncId).trim() : null;
+  if (cleanParentSyncId) {
+    const parent = active.find((c) => c.syncId === cleanParentSyncId);
+    if (!parent) throw new Error('指定的上層大類不存在');
+    if (parent.parentSyncId) throw new Error('僅支援兩層分類，不可選擇子分類作為上層大類');
+  } else {
+    cleanParentSyncId = null;
   }
 
   const maxOrder = active.reduce((acc, c) => Math.max(acc, c.sortOrder || 0), 0);
@@ -407,6 +416,7 @@ export async function createCategory(name, color) {
     color: color || '#4a89dc',
     sortOrder: maxOrder + 1,
     isHidden: false,
+    parentSyncId: cleanParentSyncId,
     updatedAt: now,
     deletedAt: null
   };
@@ -419,7 +429,7 @@ export async function createCategory(name, color) {
   return { ...rec, id };
 }
 
-export async function updateCategory(id, name, color, isHidden) {
+export async function updateCategory(id, name, color, isHidden, parentSyncId = undefined) {
   const clean = String(name || '').trim();
   if (!clean) throw new Error('分類名稱不可空白');
 
@@ -436,11 +446,32 @@ export async function updateCategory(id, name, color, isHidden) {
     throw new Error('找不到指定的分類');
   }
 
+  let nextParentSyncId = existing.parentSyncId || null;
+  if (parentSyncId !== undefined) {
+    const candidate = parentSyncId ? String(parentSyncId).trim() : null;
+    if (candidate) {
+      if (candidate === existing.syncId) {
+        throw new Error('分類不可將自己設為上層大類');
+      }
+      const hasChildren = active.some((c) => c.id !== id && c.parentSyncId === existing.syncId);
+      if (hasChildren) {
+        throw new Error('此大類底下已有子分類，不可改為子分類');
+      }
+      const parent = active.find((c) => c.syncId === candidate);
+      if (!parent) throw new Error('指定的上層大類不存在');
+      if (parent.parentSyncId) throw new Error('僅支援兩層分類，不可選擇子分類作為上層大類');
+      nextParentSyncId = candidate;
+    } else {
+      nextParentSyncId = null;
+    }
+  }
+
   const updated = {
     ...existing,
     name: clean,
     color: color || existing.color,
     isHidden: Boolean(isHidden),
+    parentSyncId: nextParentSyncId,
     updatedAt: formatDateTime()
   };
   store.put(updated);
@@ -461,6 +492,18 @@ export async function deleteCategory(id) {
     existing.deletedAt = now;
     existing.updatedAt = now;
     catStore.put(existing);
+
+    // Promote any child categories to top-level (prevent orphan hierarchy)
+    if (existing.syncId) {
+      const allCats = await reqToPromise(catStore.getAll());
+      for (const c of allCats) {
+        if (!c.deletedAt && c.parentSyncId === existing.syncId) {
+          c.parentSyncId = null;
+          c.updatedAt = now;
+          catStore.put(c);
+        }
+      }
+    }
   }
 
   // ON DELETE SET NULL for tasks in this category
@@ -932,13 +975,15 @@ function matchesRange(t, range, start, end, monthKey, yearKey, monthWeekMin) {
   return true; // 'all'
 }
 
-function matchesCommonFilters(t, hiddenCatIds, categoryId, kwLower) {
+function matchesCommonFilters(t, hiddenCatIds, categoryId, kwLower, allowedCatIds = null) {
   if (t.deletedAt) return false;
   if (t.categoryId !== null && hiddenCatIds.has(t.categoryId)) return false;
 
   if (categoryId !== null && categoryId !== undefined) {
     if (categoryId === -1) {
       if (t.categoryId !== null) return false;
+    } else if (allowedCatIds) {
+      if (!allowedCatIds.has(t.categoryId)) return false;
     } else if (t.categoryId !== categoryId) {
       return false;
     }
@@ -1027,10 +1072,26 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
     getAllFromStore('sessions')
   ]);
 
-  const hiddenCatIds = new Set(allCats.filter((c) => c.isHidden).map((c) => c.id));
+  const hiddenSyncIds = new Set(allCats.filter((c) => c.isHidden && c.syncId).map((c) => c.syncId));
+  const hiddenCatIds = new Set(
+    allCats
+      .filter((c) => c.isHidden || (c.parentSyncId && hiddenSyncIds.has(c.parentSyncId)))
+      .map((c) => c.id)
+  );
+  // When filtering by a parent category, automatically include its child categories
+  let allowedCatIds = null;
+  if (q.categoryId !== null && q.categoryId !== undefined && q.categoryId > 0) {
+    const selectedCat = allCats.find((c) => c.id === q.categoryId);
+    if (selectedCat && !selectedCat.parentSyncId && selectedCat.syncId) {
+      allowedCatIds = new Set([selectedCat.id]);
+      for (const c of allCats) {
+        if (c.parentSyncId === selectedCat.syncId) allowedCatIds.add(c.id);
+      }
+    }
+  }
   const kwLower = (q.search || '').trim().toLowerCase();
   const baseTasks = allTasksRaw.filter((t) =>
-    matchesCommonFilters(t, hiddenCatIds, q.categoryId, kwLower)
+    matchesCommonFilters(t, hiddenCatIds, q.categoryId, kwLower, allowedCatIds)
   );
 
   const rangeCounts = {
@@ -1168,12 +1229,16 @@ export async function buildExportBundle() {
     getAllFromStore('sessions')
   ]);
 
+  const catIdBySyncId = new Map(cats.map((c) => [c.syncId, c.id]));
   const categories = cats.map((c) => ({
     id: c.id,
+    syncId: c.syncId,
     name: c.name,
     color: c.color,
     sortOrder: c.sortOrder,
-    isHidden: Boolean(c.isHidden)
+    isHidden: Boolean(c.isHidden),
+    parentSyncId: c.parentSyncId || null,
+    parentId: c.parentSyncId ? (catIdBySyncId.get(c.parentSyncId) ?? null) : null
   }));
 
   const tasks = allTasks
@@ -1296,13 +1361,14 @@ export async function buildCsvExport() {
 
 // ---------- Import (Desktop v1.1.0 Compatible) ----------
 
-export async function importBundle(bundle, mode = 'merge') {
+export async function importBundle(bundle, mode = 'merge', opts = {}) {
   if (mode !== 'merge' && mode !== 'overwrite') {
     throw new Error('不支援的匯入模式');
   }
   if (!bundle || typeof bundle !== 'object') {
     throw new Error('無效的 JSON 備份格式');
   }
+  const refreshTimestamps = Boolean(opts && opts.refreshTimestamps);
 
   const inCats = Array.isArray(bundle.categories) ? bundle.categories : [];
   const inTasks = Array.isArray(bundle.tasks) ? bundle.tasks : [];
@@ -1340,13 +1406,15 @@ export async function importBundle(bundle, mode = 'merge') {
   let sessionsAdded = 0;
   const now = formatDateTime();
 
-  // 1. Categories
+  // 1. Categories (two-pass so parentSyncId / parentId maps cleanly)
+  const importedCatEntries = [];
   for (const c of inCats) {
     const cleanName = String(c.name || '').trim();
     if (!cleanName) continue;
     const found = catNameMap.get(cleanName);
     if (found) {
       catIdMap.set(c.id, { id: found.id, syncId: found.syncId });
+      importedCatEntries.push({ raw: c, stored: found, isNew: false });
     } else {
       const rec = {
         syncId: c.syncId || generateSyncId(),
@@ -1354,14 +1422,37 @@ export async function importBundle(bundle, mode = 'merge') {
         color: c.color || '#4a89dc',
         sortOrder: Number(c.sortOrder) || 0,
         isHidden: Boolean(c.isHidden),
-        updatedAt: c.updatedAt || now,
+        parentSyncId: null,
+        updatedAt: refreshTimestamps ? now : (c.updatedAt || now),
         deletedAt: null
       };
       const newId = await reqToPromise(catStore.add(rec));
       const full = { ...rec, id: newId };
       catNameMap.set(cleanName, full);
       catIdMap.set(c.id, { id: newId, syncId: rec.syncId });
+      importedCatEntries.push({ raw: c, stored: full, isNew: true });
       categoriesAdded += 1;
+    }
+  }
+
+  // Pass 2: link parentSyncId safely (max 2 levels)
+  const importedSyncSet = new Map();
+  for (const e of importedCatEntries) {
+    if (e.raw.syncId) importedSyncSet.set(e.raw.syncId, e.stored.syncId);
+  }
+  const allKnownSyncIds = new Set([...catNameMap.values()].map((x) => x.syncId));
+  for (const e of importedCatEntries) {
+    if (!e.isNew && e.stored.parentSyncId) continue;
+    let resolvedParentSyncId = null;
+    if (e.raw.parentId != null && catIdMap.has(e.raw.parentId)) {
+      resolvedParentSyncId = catIdMap.get(e.raw.parentId).syncId;
+    } else if (e.raw.parentSyncId) {
+      const mapped = importedSyncSet.get(e.raw.parentSyncId) || e.raw.parentSyncId;
+      if (allKnownSyncIds.has(mapped)) resolvedParentSyncId = mapped;
+    }
+    if (resolvedParentSyncId && resolvedParentSyncId !== e.stored.syncId) {
+      e.stored.parentSyncId = resolvedParentSyncId;
+      catStore.put(e.stored);
     }
   }
 
@@ -1402,7 +1493,7 @@ export async function importBundle(bundle, mode = 'merge') {
         workMinutes,
         refCode: normalizeRefCode(t.refCode),
         createdAt: t.createdAt || now,
-        updatedAt: t.updatedAt || now,
+        updatedAt: refreshTimestamps ? now : (t.updatedAt || now),
         deletedAt: null
       };
       const newId = await reqToPromise(taskStore.add(rec));
@@ -1431,7 +1522,7 @@ export async function importBundle(bundle, mode = 'merge') {
       startedAt: s.startedAt || now,
       endedAt: s.endedAt || now,
       focusQuality,
-      updatedAt: s.updatedAt || s.endedAt || now,
+      updatedAt: refreshTimestamps ? now : (s.updatedAt || s.endedAt || now),
       deletedAt: null
     };
     await reqToPromise(sessStore.add(rec));
@@ -1495,6 +1586,7 @@ export async function collectLocalChangesSince(lastLocalSyncAt) {
       color: c.color,
       sortOrder: c.sortOrder || 0,
       isHidden: Boolean(c.isHidden),
+      parentSyncId: c.parentSyncId || null,
       updatedAt: c.updatedAt,
       deletedAt: c.deletedAt || null
     })),
@@ -1607,6 +1699,7 @@ export async function applyRemoteChanges(remote) {
           color: rc.color,
           sortOrder: rc.sortOrder || 0,
           isHidden: Boolean(rc.isHidden),
+          parentSyncId: rc.parentSyncId && rc.parentSyncId !== rc.syncId ? rc.parentSyncId : null,
           updatedAt: rc.updatedAt,
           deletedAt: rc.deletedAt || null
         };
@@ -1630,10 +1723,20 @@ export async function applyRemoteChanges(remote) {
         color: rc.color || sameNameCat.color,
         sortOrder: rc.sortOrder ?? sameNameCat.sortOrder,
         isHidden: Boolean(rc.isHidden),
+        parentSyncId: rc.parentSyncId && rc.parentSyncId !== rc.syncId ? rc.parentSyncId : (sameNameCat.parentSyncId || null),
         updatedAt: rc.updatedAt > sameNameCat.updatedAt ? rc.updatedAt : sameNameCat.updatedAt,
         deletedAt: null
       };
       catStore.put(merged);
+      // Re-point any local children that referenced oldSyncId to the adopted remote syncId
+      if (oldSyncId && oldSyncId !== rc.syncId) {
+        for (const lc of localCats) {
+          if (!lc.deletedAt && lc.parentSyncId === oldSyncId && lc.id !== merged.id) {
+            lc.parentSyncId = rc.syncId;
+            catStore.put(lc);
+          }
+        }
+      }
       // Keep both old and new syncIds mapped in-memory during this batch so tasks don't lose category
       if (oldSyncId) catBySyncId.set(oldSyncId, merged);
       catBySyncId.set(rc.syncId, merged);
@@ -1646,6 +1749,7 @@ export async function applyRemoteChanges(remote) {
         color: rc.color || '#4a89dc',
         sortOrder: rc.sortOrder || 0,
         isHidden: Boolean(rc.isHidden),
+        parentSyncId: rc.parentSyncId && rc.parentSyncId !== rc.syncId ? rc.parentSyncId : null,
         updatedAt: rc.updatedAt,
         deletedAt: rc.deletedAt || null
       };
@@ -1786,7 +1890,7 @@ export async function saveSafetySnapshot(reason = 'pre-sync') {
     const row = await getById('settings', 'safety_snapshots');
     let list = Array.isArray(row?.value) ? row.value : [];
 
-    // Keep at most one snapshot per day (plus latest pre-first-sync), max 7 snapshots
+    // Keep at most one snapshot per day (plus latest pre-first-sync), max 3 snapshots
     list = list.filter((s) => !(s.date === today && s.reason === reason));
     list.unshift({
       date: today,
@@ -1794,7 +1898,7 @@ export async function saveSafetySnapshot(reason = 'pre-sync') {
       reason,
       bundle
     });
-    if (list.length > 7) list = list.slice(0, 7);
+    if (list.length > 3) list = list.slice(0, 3);
 
     const db = await openDb();
     const tx = db.transaction('settings', 'readwrite');
@@ -1809,5 +1913,22 @@ export async function saveSafetySnapshot(reason = 'pre-sync') {
 
 export async function listSafetySnapshots() {
   const row = await getById('settings', 'safety_snapshots');
-  return Array.isArray(row?.value) ? row.value : [];
+  return Array.isArray(row?.value) ? row.value.slice(0, 3) : [];
+}
+
+/**
+ * Read-only snapshot for frontend stats charts & hashtag suggestions (Phase 5.1).
+ * Returns all non-deleted categories, tasks, and sessions.
+ */
+export async function getStatsSnapshot() {
+  const [cats, tasksRaw, sessionsRaw] = await Promise.all([
+    listCategories(),
+    getAllFromStore('tasks'),
+    getAllFromStore('sessions')
+  ]);
+  return {
+    categories: cats,
+    tasks: tasksRaw.filter((t) => !t.deletedAt),
+    sessions: sessionsRaw.filter((s) => !s.deletedAt)
+  };
 }

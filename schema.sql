@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS categories (
   color TEXT NOT NULL DEFAULT '#4a89dc',
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_hidden INTEGER NOT NULL DEFAULT 0,
+  parent_sync_id TEXT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT NULL,
   server_updated_at TEXT NOT NULL,
