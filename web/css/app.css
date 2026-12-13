@@ -1212,6 +1212,7 @@ body.is-dragging-task * {
 
 .manual-log-form {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 6px;
@@ -1221,9 +1222,17 @@ body.is-dragging-task * {
   border-radius: 6px;
 }
 
+.manual-log-form input[type="date"] {
+  height: 28px;
+  padding: 2px 6px;
+  font-size: 12px;
+  min-width: 122px;
+  flex: 0 0 auto;
+}
+
 .manual-log-form input[type="number"] {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 78px;
+  min-width: 70px;
   height: 28px;
   padding: 2px 7px;
 }

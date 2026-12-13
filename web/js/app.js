@@ -1540,10 +1540,11 @@ async function loadDetailSessions(taskId) {
       listEl.innerHTML = sessions.map((s) => {
         const mins = Math.max(1, Math.round((s.durationSeconds || 0) / 60));
         if (s.phase === 'manual') {
+          const manualDate = (s.startedAt || s.endedAt || '').slice(0, 10);
           return `
             <div class="session-item-row">
               <div class="session-item-top">
-                <span>🕒 補記 ${escapeHtml(s.endedAt.slice(0, 16))}</span>
+                <span>🕒 補記 ${escapeHtml(manualDate)}</span>
                 <span>
                   ${mins} 分鐘
                   <button type="button" class="session-del-btn" data-del-manual-id="${s.id}" title="刪除此筆補記耗時">✕</button>
@@ -2515,10 +2516,26 @@ function wireEvents() {
     document.getElementById('detailEst').value = e.target.value;
     syncDetailWorkMinFieldUI();
   });
+  const getDefaultManualLogDate = (task) => {
+    if (task && (task.scheduleType === 'daily' || !task.scheduleType) && /^\d{4}-\d{2}-\d{2}$/.test(task.scheduledDate || '')) {
+      return task.scheduledDate;
+    }
+    if (task && task.isCompleted && task.completedAt) {
+      const logical = statsCharts.logicalDateOfTimestamp(task.completedAt, pomoSettings ? pomoSettings.dayStartHour : 0);
+      if (logical) return logical;
+    }
+    return todayStr();
+  };
+
   document.getElementById('btnToggleManualLog').addEventListener('click', () => {
     const form = document.getElementById('manualLogForm');
     form.classList.toggle('hidden');
-    if (!form.classList.contains('hidden')) document.getElementById('manualLogMins').focus();
+    if (!form.classList.contains('hidden')) {
+      const task = tasks.find((t) => t.id === selectedTaskId) || null;
+      const dateInput = document.getElementById('manualLogDate');
+      if (dateInput) dateInput.value = getDefaultManualLogDate(task);
+      document.getElementById('manualLogMins').focus();
+    }
   });
 
   const submitManualLog = async () => {
@@ -2528,8 +2545,9 @@ function wireEvents() {
       showToast('請輸入 1～1440 分鐘');
       return;
     }
+    const logDate = (document.getElementById('manualLogDate')?.value || '').trim();
     try {
-      await db.addManualSession(selectedTaskId, mins);
+      await db.addManualSession(selectedTaskId, mins, logDate || null);
       document.getElementById('manualLogMins').value = '';
       document.getElementById('manualLogForm').classList.add('hidden');
       await loadDetailSessions(selectedTaskId);

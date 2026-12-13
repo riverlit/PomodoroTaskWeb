@@ -860,7 +860,7 @@ export async function updateSessionFocusQuality(sessionId, quality) {
   return existing;
 }
 
-export async function addManualSession(taskId, durationMinutes) {
+export async function addManualSession(taskId, durationMinutes, logDate = null) {
   const mins = Math.round(Number(durationMinutes));
   if (!mins || mins < 1 || mins > 1440) {
     throw new Error('補記耗時須介於 1～1440 分鐘');
@@ -869,8 +869,17 @@ export async function addManualSession(taskId, durationMinutes) {
   if (!task) throw new Error('找不到指定的任務');
 
   const now = new Date();
-  const endedAt = formatDateTime(now);
-  const startedAt = formatDateTime(new Date(now.getTime() - mins * 60000));
+  const isYmd = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.trim());
+  let dateStr = null;
+  if (isYmd(logDate)) {
+    dateStr = logDate.trim();
+  } else if ((task.scheduleType === 'daily' || !task.scheduleType) && isYmd(task.scheduledDate)) {
+    dateStr = task.scheduledDate.trim();
+  } else {
+    dateStr = formatYmd(now);
+  }
+  const sessionTs = `${dateStr} 12:00:00`;
+  const nowTs = formatDateTime(now);
   const durationSeconds = mins * 60;
 
   const rec = {
@@ -880,10 +889,10 @@ export async function addManualSession(taskId, durationMinutes) {
     taskTitle: task.title,
     phase: 'manual',
     durationSeconds,
-    startedAt,
-    endedAt,
+    startedAt: sessionTs,
+    endedAt: sessionTs,
     focusQuality: null,
-    updatedAt: endedAt,
+    updatedAt: nowTs,
     deletedAt: null
   };
 
