@@ -3468,6 +3468,7 @@ const statsState = {
   donutMetric: 'focus', // focus | completed | total
   trendMetric: 'focus', // focus | completed
   catViewMode: 'group', // group (top-level parent) | flat (all hierarchy items)
+  includeUncat: true, // whether uncategorized tasks/sessions are included in stats
   drillParentSyncId: null, // when set in 'group' mode, drill down into this parent's children
   mobileTab: 'category', // category | tag | trend
   activeCatSlice: -1,
@@ -3578,22 +3579,27 @@ function renderMobileStatsOverview(snap) {
   const catFocus = data.categoryCharts.focus;
   const barHtml = statsCharts.renderMiniStackedBarHTML(catFocus.items, catFocus.total);
 
+  const focusValText = statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes);
+  const pomoValText = `${data.kpi.totalPomodoros}顆`;
+  const taskValText = `${data.kpi.completedTasks}/${data.kpi.totalTasks}`;
+  const isWideNums = focusValText.length >= 7 || pomoValText.length >= 7 || taskValText.length >= 7;
+
   card.innerHTML = `
     <div class="mobile-stats-head">
       <span>${escapeHtml(title)}</span>
       <span class="mobile-stats-period">${escapeHtml(data.window.shortLabel)}</span>
     </div>
-    <div class="mobile-stats-nums">
+    <div class="mobile-stats-nums${isWideNums ? ' wide-nums' : ''}">
       <div class="mobile-stats-num-item">
-        <span class="mobile-stats-num-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+        <span class="mobile-stats-num-val">${escapeHtml(focusValText)}</span>
         <span class="mobile-stats-num-lbl">投入時間</span>
       </div>
       <div class="mobile-stats-num-item">
-        <span class="mobile-stats-num-val">${data.kpi.totalPomodoros} 顆</span>
+        <span class="mobile-stats-num-val">${escapeHtml(pomoValText)}</span>
         <span class="mobile-stats-num-lbl">完成番茄</span>
       </div>
       <div class="mobile-stats-num-item">
-        <span class="mobile-stats-num-val">${data.kpi.completedTasks} / ${data.kpi.totalTasks}</span>
+        <span class="mobile-stats-num-val">${escapeHtml(taskValText)}</span>
         <span class="mobile-stats-num-lbl">任務完成</span>
       </div>
     </div>
@@ -3654,9 +3660,13 @@ function renderStatsModalContent() {
     sessions: snap.sessions,
     range: statsState.range,
     anchorDate: statsState.anchorDate || todayStr(),
-    dayStartHour
+    dayStartHour,
+    includeUncat: statsState.includeUncat
   });
   statsState.computed = data;
+
+  const uncatCb = document.getElementById('statsIncludeUncat');
+  if (uncatCb) uncatCb.checked = statsState.includeUncat;
 
   // Sync mobile active tab attribute
   const bodyEl = document.getElementById('statsModalBody');
@@ -3785,7 +3795,8 @@ function renderStatsDonuts() {
       total: catData.total,
       metric,
       activeIndex: statsState.activeCatSlice,
-      emptyText: catEmptyText
+      emptyText: catEmptyText,
+      showDrillSlot: Boolean(data.hasHierarchy && statsState.catViewMode === 'group' && !statsState.drillParentSyncId)
     });
   }
 
@@ -3913,6 +3924,15 @@ function wireStatsEvents() {
     statsState.drillParentSyncId = null;
     statsState.activeCatSlice = -1;
     renderStatsDonuts();
+  });
+
+  // Include/exclude uncategorized toggle
+  document.getElementById('statsIncludeUncat')?.addEventListener('change', (e) => {
+    statsState.includeUncat = Boolean(e.target.checked);
+    statsState.activeCatSlice = -1;
+    statsState.activeTagSlice = -1;
+    statsState.activeTrendIdx = -1;
+    renderStatsModalContent();
   });
 
   // Drill-down breadcrumb back button

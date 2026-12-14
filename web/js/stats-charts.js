@@ -321,7 +321,8 @@ export function computeStatsData({
   sessions = [],
   range = 'weekly',
   anchorDate,
-  dayStartHour = 0
+  dayStartHour = 0,
+  includeUncat = true
 }) {
   const win = getRangeWindow(range, anchorDate);
   const activeCats = (categories || []).filter((c) => c && !c.deletedAt);
@@ -368,6 +369,16 @@ export function computeStatsData({
     return null;
   }
 
+  const scopedTasks = includeUncat
+    ? activeTasks
+    : activeTasks.filter((t) => t.categoryId != null && catById.has(t.categoryId));
+  const scopedSessions = includeUncat
+    ? activeSessions
+    : activeSessions.filter((s) => {
+        const t = resolveTaskForSession(s);
+        return Boolean(t && t.categoryId != null && catById.has(t.categoryId));
+      });
+
   // 1. Filter sessions in window & compute KPI focus metrics
   let totalFocusSecs = 0;
   let totalManualSecs = 0;
@@ -378,7 +389,7 @@ export function computeStatsData({
   const tagDisplay = new Map();   // tagKey -> original casing
   let hasMultiTagInFocus = false;
 
-  for (const s of activeSessions) {
+  for (const s of scopedSessions) {
     if (!isFocusSession(s)) continue;
     const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
     if (!ld) continue;
@@ -422,7 +433,7 @@ export function computeStatsData({
   let totalTasks = 0;
   let hasMultiTagInTasks = false;
 
-  for (const t of activeTasks) {
+  for (const t of scopedTasks) {
     if (!matchesTaskRange(t, win)) continue;
     totalTasks += 1;
     if (t.isCompleted) completedTasks += 1;
@@ -467,7 +478,7 @@ export function computeStatsData({
       if (parent) {
         displayName = `${parent.name} › ${cat.name}`;
       } else if (hasKids) {
-        displayName = `${cat.name}（未細分）`;
+        displayName = `${cat.name}(其他)`;
       } else {
         displayName = cat.name;
       }
@@ -589,14 +600,14 @@ export function computeStatsData({
     const parent = catBySyncId.get(parentSyncId);
     if (!parent) continue;
     const drillRows = [];
-    // Direct tasks/sessions on parent itself -> "<Parent>（未細分）"
+    // Direct tasks/sessions on parent itself -> "<Parent>(其他)"
     const pFocus = catFocusSecs.get(parent.id) || 0;
     const pComp = catCompleted.get(parent.id) || 0;
     const pTot = catTotal.get(parent.id) || 0;
     if (pFocus > 0 || pComp > 0 || pTot > 0) {
       drillRows.push({
         id: parent.id,
-        name: `${parent.name}（未細分）`,
+        name: `${parent.name}(其他)`,
         color: parent.color || '#4a89dc',
         focusMinutes: Math.round(pFocus / 60),
         focusSeconds: pFocus,
@@ -659,8 +670,8 @@ export function computeStatsData({
   // 5. Build Trend Series
   const trend = buildTrendSeries({
     win,
-    activeTasks,
-    activeSessions,
+    activeTasks: scopedTasks,
+    activeSessions: scopedSessions,
     dayStartHour
   });
 
@@ -904,7 +915,8 @@ export function renderDonutChartHTML({
   activeIndex = -1,
   emptyText = '此區間尚無資料',
   emptyHint = '',
-  footnote = ''
+  footnote = '',
+  showDrillSlot = false
 }) {
   if (!items.length || total <= 0) {
     return `
@@ -956,16 +968,20 @@ export function renderDonutChartHTML({
     ? formatMetricCenterValue(activeItem.value, metric)
     : formatMetricCenterValue(total, metric);
   const centerSub = activeItem
-    ? `${activeItem.name} · ${activeItem.percent}%`
+    ? activeItem.name
     : (metric === 'focus' ? '總投入時間' : metric === 'completed' ? '已完成筆數' : '全部筆數');
+  const centerPct = activeItem ? `${activeItem.percent}%` : '';
+  const centerSubTitle = activeItem ? `${activeItem.name} (${activeItem.percent}%)` : centerSub;
 
   const legendItems = items.map((item, idx) => {
     const isActive = activeIndex === idx;
     const drillBtn = item.drillSyncId
       ? `<span class="stats-drill-trigger" role="button" tabindex="0" data-drill-parent="${escapeHtml(item.drillSyncId)}" title="檢視「${escapeHtml(item.name)}」細項">細項 ›</span>`
-      : '';
+      : (showDrillSlot
+          ? `<span class="stats-drill-trigger disabled" aria-disabled="true" title="此分類無子細項">細項 ›</span>`
+          : '');
     return `
-      <div class="stats-legend-row${item.drillSyncId ? ' has-drill' : ''}">
+      <div class="stats-legend-row${(item.drillSyncId || showDrillSlot) ? ' has-drill' : ''}">
         <button
           type="button"
           class="stats-legend-item${isActive ? ' active' : ''}"
@@ -992,7 +1008,8 @@ export function renderDonutChartHTML({
         </svg>
         <div class="stats-donut-center">
           <div class="stats-donut-center-val">${escapeHtml(centerMain)}</div>
-          <div class="stats-donut-center-sub" title="${escapeHtml(centerSub)}">${escapeHtml(centerSub)}</div>
+          <div class="stats-donut-center-sub" title="${escapeHtml(centerSubTitle)}">${escapeHtml(centerSub)}</div>
+          ${centerPct ? `<div class="stats-donut-center-pct">${escapeHtml(centerPct)}</div>` : ''}
         </div>
       </div>
       <div class="stats-legend-grid">

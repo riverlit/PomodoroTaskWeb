@@ -3578,6 +3578,31 @@ body.is-dragging-task * {
   gap: 6px;
 }
 
+.stats-uncat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  margin-right: auto;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: color 0.14s, background 0.14s;
+}
+
+.stats-uncat-toggle:hover {
+  color: var(--text);
+  background: #f0f3f9;
+}
+
+.stats-uncat-toggle input[type="checkbox"] {
+  margin: 0;
+  cursor: pointer;
+}
+
 .stats-card-sub {
   font-size: 11.5px;
   font-weight: 500;
@@ -3641,6 +3666,14 @@ body.is-dragging-task * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.stats-donut-center-pct {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  line-height: 1.2;
+  margin-top: 1px;
 }
 
 .stats-legend-grid {
@@ -3877,12 +3910,18 @@ body.is-dragging-task * {
 
   .mobile-stats-nums {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     text-align: center;
   }
 
+  .mobile-stats-nums.wide-nums {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr) minmax(0, 1.05fr);
+    gap: 6px;
+  }
+
   .mobile-stats-num-item {
+    min-width: 0;
     background: var(--surface);
     border: 1px solid #e6ebf3;
     border-radius: 9px;
@@ -3896,6 +3935,13 @@ body.is-dragging-task * {
     font-size: 15.5px;
     font-weight: 700;
     color: var(--text);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-stats-nums.wide-nums .mobile-stats-num-val {
+    font-size: 12.5px;
+    letter-spacing: -0.2px;
   }
 
   .mobile-stats-num-lbl {
@@ -4240,6 +4286,15 @@ body.is-dragging-task * {
   background: #dcebff;
 }
 
+.stats-drill-trigger.disabled {
+  opacity: 0.38;
+  color: var(--text-muted);
+  background: #f3f5f9;
+  border-color: var(--border);
+  cursor: default;
+  pointer-events: none;
+}
+
 @media (max-width: 900px) {
   .cat-parent-select {
     height: 36px;
@@ -4268,6 +4323,16 @@ body.is-dragging-task * {
   .stats-drill-trigger {
     font-size: 13px;
     padding: 5px 10px;
+  }
+
+  .stats-uncat-toggle {
+    font-size: 13.5px;
+    gap: 5px;
+  }
+
+  .stats-uncat-toggle input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
   }
 }
 

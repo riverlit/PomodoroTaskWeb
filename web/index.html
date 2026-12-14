@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=30">
+  <link rel="stylesheet" href="./css/app.css?v=31">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -841,7 +841,11 @@
         <div class="stats-donuts-grid" id="statsDonutsGrid">
           <section class="stats-card" id="statsCatCard" data-mobile-panel="category">
             <div class="stats-card-head">
-              <h4>任務分類分布</h4>
+              <h4>任務分類</h4>
+              <label class="stats-uncat-toggle" title="是否將未分類的任務與自由專注計入統計">
+                <input type="checkbox" id="statsIncludeUncat" checked>
+                <span>未分類</span>
+              </label>
               <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
                 <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
                 <button type="button" class="stats-pill-btn" data-cat-mode="flat">全部細項</button>
@@ -853,7 +857,7 @@
 
           <section class="stats-card" id="statsTagCard" data-mobile-panel="tag">
             <div class="stats-card-head">
-              <h4>#標籤 分布 <span class="stats-card-sub">Top 6＋其他</span></h4>
+              <h4>#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
             </div>
             <div id="statsTagChartMount"></div>
           </section>
@@ -907,6 +911,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=30"></script>
+  <script type="module" src="./js/app.js?v=31"></script>
 </body>
 </html>

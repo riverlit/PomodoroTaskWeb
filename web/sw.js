@@ -1,16 +1,16 @@
-const CACHE_NAME = 'ptw-app-shell-v30';
+const CACHE_NAME = 'ptw-app-shell-v31';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/app.css?v=30',
+  './css/app.css?v=31',
   './js/storage-idb.js',
   './js/stats-charts.js',
   './js/sound.js',
   './js/mobile-bridge.js',
   './js/timer-engine.js',
   './js/sync-client.js',
-  './js/app.js?v=30',
+  './js/app.js?v=31',
   './icons/favicon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -50,7 +50,7 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests: network-first with cache fallback for offline
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
@@ -61,9 +61,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: network-first with cache fallback so HTML/CSS/JS never go out of sync after deploy
+  // Static assets: network-first (ETag revalidated) with cache fallback so HTML/CSS/JS never go out of sync after deploy
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();
