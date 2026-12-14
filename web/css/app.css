@@ -262,16 +262,26 @@ html, body {
 }
 
 .active-task-badge .unbind-btn {
-  border: none;
-  background: transparent;
-  color: #5d7cc2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 1px solid #bfd1f7;
+  background: #ffffff;
+  color: #4f6fb8;
+  border-radius: 50%;
   cursor: pointer;
-  padding: 0 2px;
-  font-size: 12px;
+  padding: 0;
+  font-size: 11px;
   line-height: 1;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
 
 .active-task-badge .unbind-btn:hover {
+  background: #fdecec;
+  border-color: #f3b5b5;
   color: var(--danger);
 }
 
@@ -370,12 +380,21 @@ button.btn.sm {
 
 .inline-check-label {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 7px;
   cursor: pointer;
   font-size: 12.5px;
-  line-height: 1.4;
-  flex-wrap: wrap;
+  line-height: 1.45;
+}
+
+.inline-check-label input[type="checkbox"] {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.inline-check-label > span:not(.detail-completed-at) {
+  flex: 1;
+  min-width: 0;
 }
 
 .detail-completed-at {
@@ -1027,9 +1046,11 @@ body.is-dragging-task * {
   flex-shrink: 0;
 }
 
-.play-task-btn:hover {
+.task-item.active-pomo .play-task-btn {
   background: var(--work);
+  border-color: var(--work);
   color: #fff;
+  opacity: 1;
 }
 
 .task-item.completed .play-task-btn {
@@ -1039,8 +1060,22 @@ body.is-dragging-task * {
   color: var(--text-muted);
 }
 
-.task-item.completed:hover .play-task-btn {
-  opacity: 0.9;
+.task-item.completed.active-pomo .play-task-btn {
+  opacity: 1;
+  border-color: var(--work);
+  background: var(--work);
+  color: #fff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .play-task-btn:hover {
+    background: var(--work);
+    color: #fff;
+  }
+
+  .task-item.completed:hover .play-task-btn {
+    opacity: 0.9;
+  }
 }
 
 .copy-task-btn {
@@ -1136,18 +1171,26 @@ body.is-dragging-task * {
 }
 
 .break-quality-close {
-  border: none;
-  background: transparent;
-  color: #6b7f77;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid #b8d8c9;
+  background: #ffffff;
+  color: #4f6c61;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 12px;
   line-height: 1;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 50%;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
 
 .break-quality-close:hover {
   background: #e1f0e8;
+  border-color: #8fc1ab;
   color: #1f3d33;
 }
 
@@ -2403,7 +2446,13 @@ body.is-dragging-task * {
   .active-task-badge {
     max-width: 90vw;
     font-size: 15px;
-    padding: 5px 12px;
+    padding: 5px 10px 5px 12px;
+  }
+
+  .active-task-badge .unbind-btn {
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
   }
 
   .break-quality-row {
@@ -2412,6 +2461,12 @@ body.is-dragging-task * {
     gap: 8px;
     font-size: 14.5px;
     padding: 10px 12px;
+  }
+
+  .break-quality-close {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
   }
 
   .quality-toggle .q-seg {
@@ -3264,15 +3319,21 @@ body.is-dragging-task * {
    Phase 5.1: Pure Native SVG Statistics Charts & `#Tag` Suggestions
    ================================================================ */
 
-/* Task detail `#tag` quick-pick suggestions */
+/* Task detail `#tag` quick-pick suggestions (single-row horizontal scroll) */
 .ref-tag-suggestions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 6px;
   margin-top: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
 }
 
 .ref-tag-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
   border: 1px solid var(--border);
   background: #f5f7fb;
   color: #4a5568;

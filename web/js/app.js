@@ -1886,7 +1886,7 @@ function renderCategoryManageList() {
     const origParent = c.parentSyncId || '';
     let parentSelectHtml = '';
     if (hasChildren) {
-      parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類（含子類）</option></select>`;
+      parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類</option></select>`;
     } else {
       const opts = `<option value="">大類</option>` + topRoots
         .filter((r) => r.id !== c.id)
@@ -3491,7 +3491,7 @@ async function renderDetailHashTagSuggestions() {
 
   try {
     const snap = await ensureStatsSnapshot(false);
-    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 12);
+    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 8);
     if (!recentTags.length) {
       container.classList.add('hidden');
       container.innerHTML = '';

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=29">
+  <link rel="stylesheet" href="./css/app.css?v=30">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -429,17 +429,17 @@
         <div class="setting-section">
           <div class="setting-section-title">自動化與通知</div>
           <label class="inline-check-label">
-            <input type="checkbox" id="setAutoCompleteTask"> 番茄數達預估值時自動標記完成並切換至當日下一項任務
+            <input type="checkbox" id="setAutoCompleteTask"> <span>番茄數達預估值時自動標記完成並切換至當日下一項任務</span>
           </label>
           <label class="inline-check-label">
-            <input type="checkbox" id="setAutoStartBreak"> 專注結束後自動開始休息
+            <input type="checkbox" id="setAutoStartBreak"> <span>專注結束後自動開始休息</span>
           </label>
           <label class="inline-check-label">
-            <input type="checkbox" id="setAutoStartWork"> 休息結束自動續做同一任務（至達標為止）
+            <input type="checkbox" id="setAutoStartWork"> <span>休息結束自動續做同一任務（至達標為止）</span>
           </label>
           <div class="setting-row" style="flex-wrap:wrap;">
             <label class="inline-check-label">
-              <input type="checkbox" id="setNotificationsEnabled"> 結束時顯示瀏覽器／系統通知
+              <input type="checkbox" id="setNotificationsEnabled"> <span>結束時顯示瀏覽器／系統通知</span>
             </label>
             <button type="button" class="btn sm" id="btnRequestNotifyPerm">授權通知</button>
           </div>
@@ -480,14 +480,14 @@
             <span>手機鎖屏響鈴與計時輔助</span>
           </div>
           <label class="inline-check-label">
-            <input type="checkbox" id="setWakeLockEnabled"> 計時中保持螢幕常亮（Screen Wake Lock，適合 Android／桌面）
+            <input type="checkbox" id="setWakeLockEnabled"> <span>計時中保持螢幕常亮（Android／桌面）</span>
           </label>
           <label class="inline-check-label">
-            <input type="checkbox" id="setVibrateEnabled"> 階段結束時震動提示（支援震動之行動裝置）
+            <input type="checkbox" id="setVibrateEnabled"> <span>階段結束時震動提示</span>
           </label>
           <div class="mobile-helper-box" id="iosShortcutBox">
             <label class="inline-check-label">
-              <input type="checkbox" id="setIosShortcutEnabled"> <strong>iOS 捷徑連動</strong>（啟動計時時自動呼叫系統計時器，支援鎖屏響鈴與靈動島）
+              <input type="checkbox" id="setIosShortcutEnabled"> <span><strong>iOS 捷徑連動</strong>（自動呼叫系統計時器，支援鎖屏響鈴）</span>
             </label>
             <div class="field-row" style="margin-top:6px;flex-wrap:wrap;">
               <span style="font-size:12px;">捷徑名稱：</span>
@@ -503,7 +503,7 @@
             </details>
           </div>
           <div class="field" id="androidWebhookField" style="margin-top:4px;">
-            <label>Android 進階自動化觸發 URL / Deep Link（選填，例如 MacroDroid）</label>
+            <label>Android 自動化觸發 URL（選填，如 MacroDroid）</label>
             <input type="text" id="setAndroidWebhookUrl" placeholder="例如 macrodroid://trigger?mins={minutes}&phase={phase}">
           </div>
         </div>
@@ -907,6 +907,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=29"></script>
+  <script type="module" src="./js/app.js?v=30"></script>
 </body>
 </html>

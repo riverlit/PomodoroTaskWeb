@@ -95,24 +95,38 @@ export function extractHashTags(refCode) {
 }
 
 /**
- * Collect distinct `#tags` across all tasks sorted by frequency desc, then name asc.
+ * Collect distinct `#tags` across all tasks sorted by most recently used desc,
+ * then frequency desc, then name asc.
  */
-export function collectRecentHashTags(tasks, limit = 16) {
-  const counts = new Map();
-  const display = new Map();
+export function collectRecentHashTags(tasks, limit = 8) {
+  const meta = new Map();
   for (const t of tasks || []) {
     if (!t || t.deletedAt || !t.refCode) continue;
     const tags = extractHashTags(t.refCode);
+    if (!tags.length) continue;
+    const ts = String(t.updatedAt || t.createdAt || t.scheduledDate || '');
     for (const tag of tags) {
       const k = tag.toLowerCase();
-      counts.set(k, (counts.get(k) || 0) + 1);
-      if (!display.has(k)) display.set(k, tag);
+      const prev = meta.get(k);
+      if (!prev) {
+        meta.set(k, { display: tag, lastUsed: ts, count: 1 });
+      } else {
+        prev.count += 1;
+        if (ts > prev.lastUsed) {
+          prev.lastUsed = ts;
+          prev.display = tag;
+        }
+      }
     }
   }
-  return [...counts.entries()]
-    .sort((a, b) => (b[1] - a[1]) || display.get(a[0]).localeCompare(display.get(b[0])))
+  return [...meta.values()]
+    .sort((a, b) =>
+      b.lastUsed.localeCompare(a.lastUsed) ||
+      (b.count - a.count) ||
+      a.display.localeCompare(b.display)
+    )
     .slice(0, limit)
-    .map(([k]) => display.get(k));
+    .map((m) => m.display);
 }
 
 /**
