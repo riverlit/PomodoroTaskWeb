@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=31">
+  <link rel="stylesheet" href="./css/app.css?v=32">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -266,11 +266,13 @@
             <div class="notes-label-row">
               <label for="detailNotes">備註</label>
               <div class="notes-actions-group">
+                <button type="button" class="copy-notes-link" id="btnToggleDetailNotesReadonly" title="切換唯讀模式（方便選取文字與點擊網址）">[轉唯讀]</button>
                 <button type="button" class="copy-notes-link" id="btnCopyDetailNotes" title="複製備註內容">[複製]</button>
                 <button type="button" class="copy-notes-link" id="btnClearDetailNotes" title="清空備註內容">[清空]</button>
               </div>
             </div>
             <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結...勿輸入敏感資安訊息"></textarea>
+            <div id="detailNotesReadonly" class="detail-notes-readonly hidden" aria-label="備註唯讀檢視"></div>
           </div>
 
           <button type="button" class="btn work-btn" id="btnDetailStartPomo"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg> 綁定並開始專注</button>
@@ -911,6 +913,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=31"></script>
+  <script type="module" src="./js/app.js?v=32"></script>
 </body>
 </html>

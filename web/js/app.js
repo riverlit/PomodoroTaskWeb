@@ -56,6 +56,72 @@ let toastTimer = null;
 let dismissedQualitySessionId = null;
 let pendingSoundSlot = null;
 let pendingImportMode = 'merge';
+let detailNotesReadonly = false;
+
+function linkifyNotesHtml(rawText) {
+  const text = String(rawText || '');
+  const urlRe = /https?:\/\/[^\s<>"']+/g;
+  let out = '';
+  let lastIdx = 0;
+  let m;
+  while ((m = urlRe.exec(text)) !== null) {
+    if (m.index > lastIdx) {
+      out += escapeHtml(text.slice(lastIdx, m.index));
+    }
+    let url = m[0];
+    let trailing = '';
+    while (url.length > 0) {
+      const lastChar = url[url.length - 1];
+      if (/[.,;:!?。，；：！？、」』】》>\]}]/.test(lastChar)) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+      } else if (lastChar === ')' && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    const safeUrl = escapeHtml(url);
+    out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>${escapeHtml(trailing)}`;
+    lastIdx = urlRe.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    out += escapeHtml(text.slice(lastIdx));
+  }
+  return out;
+}
+
+function setDetailNotesReadonly(isReadonly) {
+  detailNotesReadonly = Boolean(isReadonly);
+  const notesEl = document.getElementById('detailNotes');
+  const readonlyEl = document.getElementById('detailNotesReadonly');
+  const toggleBtn = document.getElementById('btnToggleDetailNotesReadonly');
+  const clearBtn = document.getElementById('btnClearDetailNotes');
+
+  if (detailNotesReadonly) {
+    if (readonlyEl && notesEl) {
+      readonlyEl.innerHTML = linkifyNotesHtml(notesEl.value);
+      readonlyEl.classList.remove('hidden');
+    }
+    notesEl?.classList.add('hidden');
+    if (toggleBtn) {
+      toggleBtn.textContent = '[回編輯]';
+      toggleBtn.classList.add('is-readonly');
+      toggleBtn.title = '切回編輯模式';
+    }
+    if (clearBtn) clearBtn.disabled = true;
+  } else {
+    readonlyEl?.classList.add('hidden');
+    notesEl?.classList.remove('hidden');
+    if (toggleBtn) {
+      toggleBtn.textContent = '[轉唯讀]';
+      toggleBtn.classList.remove('is-readonly');
+      toggleBtn.title = '切換唯讀模式（方便選取文字與點擊網址）';
+    }
+    if (clearBtn) clearBtn.disabled = false;
+  }
+}
 
 const CALENDAR_SVG = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect><line x1="3" y1="8.5" x2="17" y2="8.5"></line><line x1="7" y1="2.5" x2="7" y2="5.5"></line><line x1="13" y1="2.5" x2="13" y2="5.5"></line><circle cx="7" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="10" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="13" cy="12" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="7" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="10" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle></svg>`;
 
@@ -1665,6 +1731,7 @@ function openNewTaskDrawer() {
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = '';
+  setDetailNotesReadonly(false);
 
   showDrawerOverlay();
   renderTaskList();
@@ -1702,6 +1769,7 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
   syncDetailWorkMinFieldUI();
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = keepAll ? (sourceTask.notes || '') : '';
+  setDetailNotesReadonly(false);
 
   showDrawerOverlay();
   renderTaskList();
@@ -1735,6 +1803,7 @@ async function openDetailDrawer(taskId) {
   document.getElementById('manualLogMins').value = '';
   document.getElementById('detailCompletedPomos').textContent = String(task.completedPomodoros || 0);
   document.getElementById('detailNotes').value = task.notes || '';
+  setDetailNotesReadonly(false);
 
   showDrawerOverlay();
   renderTaskList();
@@ -2676,6 +2745,20 @@ function wireEvents() {
       }
     } catch (err) {
       showToast(String(err.message || err));
+    }
+  });
+
+  // Detail notes read-only mode toggle (with auto-linkified http(s) URLs)
+  document.getElementById('btnToggleDetailNotesReadonly')?.addEventListener('click', () => {
+    const notesEl = document.getElementById('detailNotes');
+    if (!detailNotesReadonly && (!notesEl || !notesEl.value.trim())) {
+      showToast('備註目前為空', { duration: 2000 });
+      return;
+    }
+    const next = !detailNotesReadonly;
+    setDetailNotesReadonly(next);
+    if (!next) {
+      notesEl?.focus();
     }
   });
 
