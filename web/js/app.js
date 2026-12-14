@@ -53,7 +53,26 @@ let popoverState = {
 };
 let overdueExpanded = true;
 let toastTimer = null;
-let dismissedQualitySessionId = null;
+const DISMISSED_QUALITY_KEY = 'ptw_dismissed_quality_sid';
+let dismissedQualitySessionId = (() => {
+  try {
+    const raw = localStorage.getItem(DISMISSED_QUALITY_KEY);
+    const n = raw ? Number(raw) : null;
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch (_) {
+    return null;
+  }
+})();
+function persistDismissedQualitySessionId(sid) {
+  dismissedQualitySessionId = sid || null;
+  try {
+    if (dismissedQualitySessionId) {
+      localStorage.setItem(DISMISSED_QUALITY_KEY, String(dismissedQualitySessionId));
+    } else {
+      localStorage.removeItem(DISMISSED_QUALITY_KEY);
+    }
+  } catch (_) {}
+}
 let pendingSoundSlot = null;
 let pendingImportMode = 'merge';
 let detailNotesReadonly = false;
@@ -782,7 +801,7 @@ function renderPomodoro() {
         `;
         breakQualityRow.classList.remove('hidden');
         document.getElementById('btnDismissBreakQuality')?.addEventListener('click', () => {
-          dismissedQualitySessionId = pomoSnap.lastWorkSessionId;
+          persistDismissedQualitySessionId(pomoSnap.lastWorkSessionId);
           breakQualityRow.classList.add('hidden');
           if (pomoHeaderEl && pomoSnap.status === 'idle') {
             pomoHeaderEl.classList.remove('has-active-timer');
@@ -791,7 +810,7 @@ function renderPomodoro() {
         wireQualityToggles(breakQualityRow, (updated) => {
           breakQualityRow.dataset.renderedQ = updated.focusQuality || '';
           if (updated.focusQuality) {
-            dismissedQualitySessionId = updated.id;
+            persistDismissedQualitySessionId(updated.id);
             setTimeout(() => {
               breakQualityRow.classList.add('hidden');
               if (pomoHeaderEl && pomoSnap && pomoSnap.status === 'idle') {
@@ -1536,21 +1555,252 @@ function syncRepeatIntervalVisibility() {
   document.getElementById('detailRepeatIntervalRow').classList.toggle('hidden', rule !== 'custom_days');
 }
 
+function defaultEstInputStr() {
+  if (!pomoSettings) return '1';
+  const v = pomoSettings.defaultEstimatedPomodoros;
+  return (v !== null && v !== undefined && v !== '') ? String(v) : '';
+}
+
+const EST_TOUCH_BASE_OPTIONS = ['', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
+
+function formatEstOptionLabel(val) {
+  const s = String(val ?? '').trim();
+  if (s === '') return '不設目標';
+  if (s === '0') return '0 顆（純待辦）';
+  return `${s} 顆`;
+}
+
+function renderDetailEstPopoverOptions(activeVal, hoverVal = null) {
+  const popEl = document.getElementById('detailEstPopover');
+  if (!popEl) return;
+  const valStr = String(activeVal ?? '').trim();
+  const opts = EST_TOUCH_BASE_OPTIONS.slice();
+  if (valStr !== '' && !opts.includes(valStr)) {
+    opts.push(valStr);
+  }
+  popEl.innerHTML = opts.map((optVal) => {
+    const isSelected = optVal === valStr;
+    const isHover = hoverVal !== null && optVal === hoverVal;
+    return `<button type="button" class="est-touch-opt${isSelected ? ' selected' : ''}${isHover ? ' hover-active' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-est-val="${escapeHtml(optVal)}">${escapeHtml(formatEstOptionLabel(optVal))}</button>`;
+  }).join('');
+}
+
+function closeDetailEstPopover() {
+  const popEl = document.getElementById('detailEstPopover');
+  const trigEl = document.getElementById('detailEstTrigger');
+  if (popEl) {
+    popEl.classList.add('hidden');
+    popEl.classList.remove('anchored-fixed', 'drag-mode', 'open-up');
+    popEl.style.top = '';
+    popEl.style.left = '';
+    popEl.style.width = '';
+  }
+  if (trigEl) trigEl.setAttribute('aria-expanded', 'false');
+}
+
+function openDetailEstPopover(isDragMode = false) {
+  const estEl = document.getElementById('detailEst');
+  const popEl = document.getElementById('detailEstPopover');
+  const trigEl = document.getElementById('detailEstTrigger');
+  if (!estEl || !popEl || !trigEl) return;
+
+  const curVal = estEl.value.trim();
+  renderDetailEstPopoverOptions(curVal, isDragMode ? curVal : null);
+  popEl.classList.toggle('drag-mode', Boolean(isDragMode));
+  popEl.classList.remove('hidden', 'anchored-fixed', 'open-up');
+  popEl.style.top = '';
+  popEl.style.left = '';
+  popEl.style.width = '';
+  trigEl.setAttribute('aria-expanded', 'true');
+
+  const trigRect = trigEl.getBoundingClientRect();
+  const selOpt = popEl.querySelector('.est-touch-opt.selected');
+
+  if (isDragMode) {
+    // Anchor popover via fixed positioning so the currently selected option sits directly under the user's finger
+    popEl.classList.add('anchored-fixed');
+    popEl.style.left = `${Math.round(trigRect.left)}px`;
+    popEl.style.width = `${Math.round(trigRect.width)}px`;
+
+    const popH = popEl.offsetHeight || 248;
+    const margin = 12;
+    if (selOpt) {
+      // Center selected item within scrollable list first when list overflows
+      const targetScroll = Math.max(0, selOpt.offsetTop - (popH - selOpt.offsetHeight) / 2);
+      popEl.scrollTop = targetScroll;
+      const optCenterInPop = (selOpt.offsetTop - popEl.scrollTop) + selOpt.offsetHeight / 2;
+      const trigCenterY = trigRect.top + trigRect.height / 2;
+      let desiredTop = trigCenterY - optCenterInPop;
+      desiredTop = Math.max(margin, Math.min(window.innerHeight - popH - margin, desiredTop));
+      popEl.style.top = `${Math.round(desiredTop)}px`;
+    } else {
+      const desiredTop = Math.max(margin, Math.min(window.innerHeight - popH - margin, trigRect.top));
+      popEl.style.top = `${Math.round(desiredTop)}px`;
+    }
+  } else {
+    // Short tap: open below trigger (or upward if near viewport bottom)
+    const spaceBelow = window.innerHeight - trigRect.bottom - 16;
+    const spaceAbove = trigRect.top - 16;
+    const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+    popEl.classList.toggle('open-up', openUp);
+    if (selOpt) {
+      selOpt.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function applyDetailEstSelection(val) {
+  const estEl = document.getElementById('detailEst');
+  if (!estEl) return;
+  estEl.value = val;
+  syncDetailEstWheelFromInput();
+  syncDetailWorkMinFieldUI();
+  closeDetailEstPopover();
+}
+
 function syncDetailEstWheelFromInput() {
   const estEl = document.getElementById('detailEst');
-  const wheelEl = document.getElementById('detailEstWheel');
-  if (!estEl || !wheelEl) return;
+  const trigTextEl = document.getElementById('detailEstTriggerText');
+  if (!estEl) return;
   const val = estEl.value.trim();
-  // Remove any previously injected overflow option (> 15)
-  wheelEl.querySelectorAll('option[data-dynamic="1"]').forEach((opt) => opt.remove());
-  if (val !== '' && !Array.from(wheelEl.options).some((opt) => opt.value === val)) {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = `${val} 顆`;
-    opt.dataset.dynamic = '1';
-    wheelEl.appendChild(opt);
+  if (trigTextEl) {
+    trigTextEl.textContent = formatEstOptionLabel(val);
   }
-  wheelEl.value = val;
+}
+
+function wireDetailEstTouchPicker() {
+  const trigEl = document.getElementById('detailEstTrigger');
+  const popEl = document.getElementById('detailEstPopover');
+  if (!trigEl || !popEl) return;
+
+  let pressTimer = null;
+  let isLongPressDragging = false;
+  let suppressNextClick = false;
+  let startX = 0;
+  let startY = 0;
+  let currentHoverVal = null;
+
+  const clearPressTimer = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  };
+
+  const highlightAtPoint = (clientX, clientY) => {
+    const el = document.elementFromPoint(clientX, clientY);
+    const opt = el ? el.closest('.est-touch-opt') : null;
+    if (!opt || !popEl.contains(opt)) return;
+    const nextVal = opt.dataset.estVal ?? '';
+    if (nextVal !== currentHoverVal) {
+      currentHoverVal = nextVal;
+      popEl.querySelectorAll('.est-touch-opt').forEach((node) => {
+        node.classList.toggle('hover-active', node === opt);
+      });
+      if (pomoSettings?.vibrateEnabled !== false && navigator.vibrate) {
+        try { navigator.vibrate(8); } catch (_) {}
+      }
+    }
+  };
+
+  // Prevent browser native context menu on long press
+  trigEl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  trigEl.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    startX = t.clientX;
+    startY = t.clientY;
+    isLongPressDragging = false;
+    currentHoverVal = null;
+    clearPressTimer();
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      isLongPressDragging = true;
+      suppressNextClick = true;
+      openDetailEstPopover(true);
+      if (pomoSettings?.vibrateEnabled !== false && navigator.vibrate) {
+        try { navigator.vibrate(15); } catch (_) {}
+      }
+      highlightAtPoint(startX, startY);
+    }, 240);
+  }, { passive: true });
+
+  trigEl.addEventListener('touchmove', (e) => {
+    if (!e.touches.length) return;
+    const t = e.touches[0];
+    if (!isLongPressDragging) {
+      if (Math.hypot(t.clientX - startX, t.clientY - startY) > 12) {
+        clearPressTimer();
+      }
+      return;
+    }
+    e.preventDefault();
+    // Auto-scroll popover if finger approaches top/bottom edge of popover
+    const rect = popEl.getBoundingClientRect();
+    if (t.clientY < rect.top + 28) {
+      popEl.scrollTop -= 10;
+    } else if (t.clientY > rect.bottom - 28) {
+      popEl.scrollTop += 10;
+    }
+    highlightAtPoint(t.clientX, t.clientY);
+  }, { passive: false });
+
+  const finishTouch = () => {
+    clearPressTimer();
+    if (isLongPressDragging) {
+      isLongPressDragging = false;
+      if (currentHoverVal !== null) {
+        applyDetailEstSelection(currentHoverVal);
+      } else {
+        closeDetailEstPopover();
+      }
+      currentHoverVal = null;
+      setTimeout(() => { suppressNextClick = false; }, 320);
+    }
+  };
+
+  trigEl.addEventListener('touchend', finishTouch);
+  trigEl.addEventListener('touchcancel', () => {
+    clearPressTimer();
+    if (isLongPressDragging) {
+      isLongPressDragging = false;
+      currentHoverVal = null;
+      closeDetailEstPopover();
+    }
+  });
+
+  // Short tap / click toggle
+  trigEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    if (popEl.classList.contains('hidden')) {
+      openDetailEstPopover(false);
+    } else {
+      closeDetailEstPopover();
+    }
+  });
+
+  // Click an option in tap-open mode
+  popEl.addEventListener('click', (e) => {
+    const opt = e.target.closest('.est-touch-opt');
+    if (!opt) return;
+    e.stopPropagation();
+    applyDetailEstSelection(opt.dataset.estVal ?? '');
+  });
+
+  // Close when clicking outside
+  document.addEventListener('click', (e) => {
+    if (popEl.classList.contains('hidden')) return;
+    if (!popEl.contains(e.target) && !trigEl.contains(e.target)) {
+      closeDetailEstPopover();
+    }
+  });
 }
 
 function syncDetailWorkMinFieldUI() {
@@ -1725,7 +1975,7 @@ function openNewTaskDrawer() {
   document.getElementById('detailRepeatRule').value = 'none';
   document.getElementById('detailRepeatInterval').value = '2';
   syncRepeatIntervalVisibility();
-  document.getElementById('detailEst').value = '1';
+  document.getElementById('detailEst').value = defaultEstInputStr();
   syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = '';
   syncDetailWorkMinFieldUI();
@@ -1847,6 +2097,14 @@ function applyDeviceSettingsVisibility() {
   document.getElementById('androidWebhookField')?.classList.toggle('hidden', isIOS && !isAndroid);
 }
 
+function syncLongBreakInputsDisabled() {
+  const enabled = Boolean(document.getElementById('setLongBreakEnabled')?.checked);
+  const minEl = document.getElementById('setLongBreakMin');
+  const intEl = document.getElementById('setLongBreakInterval');
+  if (minEl) minEl.disabled = !enabled;
+  if (intEl) intEl.disabled = !enabled;
+}
+
 function syncSettingsModalFields() {
   applyDeviceSettingsVisibility();
   if (!pomoSettings) return;
@@ -1855,6 +2113,11 @@ function syncSettingsModalFields() {
   document.getElementById('setLongBreakMin').value = pomoSettings.longBreakMinutes;
   document.getElementById('setLongBreakEnabled').checked = pomoSettings.longBreakEnabled;
   document.getElementById('setLongBreakInterval').value = pomoSettings.longBreakInterval;
+  const defEstEl = document.getElementById('setDefaultEst');
+  if (defEstEl) {
+    defEstEl.value = defaultEstInputStr();
+  }
+  syncLongBreakInputsDisabled();
   document.getElementById('setAutoCompleteTask').checked = pomoSettings.autoCompleteTaskOnTarget !== false;
   document.getElementById('setAutoStartBreak').checked = pomoSettings.autoStartBreak;
   document.getElementById('setAutoStartWork').checked = pomoSettings.autoStartWork;
@@ -1902,6 +2165,8 @@ function syncSettingsModalFields() {
 }
 
 function collectSettingsFromModal() {
+  const defEstRaw = document.getElementById('setDefaultEst')?.value.trim() ?? '';
+  const defEstNum = defEstRaw === '' ? null : Math.max(0, Math.min(99, Math.round(Number(defEstRaw))));
   return {
     ...pomoSettings,
     workMinutes: Math.max(1, Number(document.getElementById('setWorkMin').value) || 25),
@@ -1909,6 +2174,7 @@ function collectSettingsFromModal() {
     longBreakMinutes: Math.max(1, Number(document.getElementById('setLongBreakMin').value) || 15),
     longBreakEnabled: document.getElementById('setLongBreakEnabled').checked,
     longBreakInterval: Math.max(2, Number(document.getElementById('setLongBreakInterval').value) || 4),
+    defaultEstimatedPomodoros: (defEstNum !== null && !Number.isNaN(defEstNum)) ? defEstNum : null,
     autoStartBreak: document.getElementById('setAutoStartBreak').checked,
     autoStartWork: document.getElementById('setAutoStartWork').checked,
     autoCompleteTaskOnTarget: document.getElementById('setAutoCompleteTask').checked,
@@ -1951,8 +2217,21 @@ function renderCategoryManageList() {
     return;
   }
 
+  let rootSeen = 0;
+  const childSeenByParent = new Map();
+
   listEl.innerHTML = ordered.map(({ cat: c, isChild, hasChildren }) => {
     const origParent = c.parentSyncId || '';
+    let isFirstInGroup = false;
+    if (isChild) {
+      const cnt = childSeenByParent.get(origParent) || 0;
+      isFirstInGroup = cnt === 0;
+      childSeenByParent.set(origParent, cnt + 1);
+    } else {
+      isFirstInGroup = rootSeen === 0;
+      rootSeen += 1;
+    }
+
     let parentSelectHtml = '';
     if (hasChildren) {
       parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類</option></select>`;
@@ -1966,19 +2245,36 @@ function renderCategoryManageList() {
 
     return `
       <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color)}" data-orig-hidden="${c.isHidden ? '1' : '0'}" data-orig-parent="${escapeHtml(origParent)}">
+        <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
         <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
           <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
         </label>
         <input type="color" class="edit-cat-color" value="${escapeHtml(c.color)}">
         <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
         ${parentSelectHtml}
-        <button type="button" class="btn danger sm del-cat-btn">刪除</button>
+        <button type="button" class="del-cat-btn" title="刪除分類" aria-label="刪除分類">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+        </button>
       </div>
     `;
   }).join('');
 
   listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
     const id = Number(row.dataset.catId);
+    const upBtn = row.querySelector('.cat-move-up-btn');
+    if (upBtn && !upBtn.disabled) {
+      upBtn.addEventListener('click', async () => {
+        try {
+          const moved = await db.moveCategoryUp(id);
+          if (moved) {
+            await refreshCategories();
+            renderCategoryManageList();
+          }
+        } catch (err) {
+          showToast(String(err.message || err));
+        }
+      });
+    }
     const parentSel = row.querySelector('.edit-cat-parent');
     if (parentSel && !parentSel.disabled) {
       parentSel.addEventListener('change', async () => {
@@ -2528,7 +2824,7 @@ function wireEvents() {
         estimatedPomodoros: (estVal !== null && !Number.isNaN(estVal) && estVal >= 0) ? estVal : null
       });
       titleEl.value = '';
-      document.getElementById('newTaskEst').value = '1';
+      document.getElementById('newTaskEst').value = defaultEstInputStr();
       await refreshTasks();
 
       const catMismatch = (selectedCategoryFilter === -1 && created.categoryId !== null)
@@ -2581,10 +2877,8 @@ function wireEvents() {
     syncDetailEstWheelFromInput();
     syncDetailWorkMinFieldUI();
   });
-  document.getElementById('detailEstWheel')?.addEventListener('change', (e) => {
-    document.getElementById('detailEst').value = e.target.value;
-    syncDetailWorkMinFieldUI();
-  });
+  wireDetailEstTouchPicker();
+  document.getElementById('setLongBreakEnabled')?.addEventListener('change', syncLongBreakInputsDisabled);
   const getDefaultManualLogDate = (task) => {
     if (task && (task.scheduleType === 'daily' || !task.scheduleType) && /^\d{4}-\d{2}-\d{2}$/.test(task.scheduledDate || '')) {
       return task.scheduledDate;
@@ -2987,6 +3281,8 @@ function wireEvents() {
     const draft = collectSettingsFromModal();
     pomoSettings = await db.updateSettings(draft);
     timer.applySettings(pomoSettings);
+    const quickEstEl = document.getElementById('newTaskEst');
+    if (quickEstEl) quickEstEl.value = defaultEstInputStr();
     document.getElementById('settingsModal').classList.add('hidden');
     stopSound();
     await refreshTasks();
@@ -4205,6 +4501,8 @@ async function init() {
   registerServiceWorker();
   await db.initStorage();
   pomoSettings = await db.getSettings();
+  const initQuickEstEl = document.getElementById('newTaskEst');
+  if (initQuickEstEl) initQuickEstEl.value = defaultEstInputStr();
   anchorDate = todayStr();
   newTaskSchedule = { type: 'day', date: anchorDate };
 

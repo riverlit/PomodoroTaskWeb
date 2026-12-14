@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=32">
+  <link rel="stylesheet" href="./css/app.css?v=34">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -239,20 +239,11 @@
               <div class="est-input-wrap full-width">
                 <input type="number" id="detailEst" class="est-input detail-est-desktop" min="0" max="99" placeholder="未設定">
                 <span class="est-tomato-icon detail-est-desktop" aria-hidden="true"><svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <select id="detailEstWheel" class="est-wheel-select" aria-label="預估番茄數">
-                  <option value="">不設目標</option>
-                  <option value="0">0 顆（純待辦）</option>
-                  <option value="1">1 顆</option>
-                  <option value="2">2 顆</option>
-                  <option value="3">3 顆</option>
-                  <option value="4">4 顆</option>
-                  <option value="5">5 顆</option>
-                  <option value="6">6 顆</option>
-                  <option value="7">7 顆</option>
-                  <option value="8">8 顆</option>
-                  <option value="9">9 顆</option>
-                  <option value="10">10 顆</option>
-                </select>
+                <button type="button" id="detailEstTrigger" class="est-touch-trigger" aria-haspopup="listbox" aria-expanded="false" title="點選或長按上下滑動選擇預估番茄數">
+                  <span id="detailEstTriggerText">1 顆</span>
+                  <span class="cs-caret" aria-hidden="true">▾</span>
+                </button>
+                <div id="detailEstPopover" class="est-touch-popover hidden" role="listbox" aria-label="預估番茄數"></div>
               </div>
             </div>
 
@@ -388,7 +379,10 @@
   <div class="modal-backdrop hidden" id="settingsModal">
     <div class="modal">
       <div class="modal-header">
-        <h3>⚙ 番茄鐘、音效與手機輔助設定</h3>
+        <h3 class="modal-title-with-icon">
+          <svg class="ui-icon modal-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>番茄鐘、音效與手機輔助設定</span>
+        </h3>
         <button type="button" class="icon-close-btn" data-close-modal="settingsModal" aria-label="關閉設定" title="關閉">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -412,18 +406,23 @@
               <input type="number" id="setShortBreakMin" min="1" max="60">
             </div>
             <div class="field">
-              <label>長休息</label>
+              <label class="setting-check-title" title="勾選以啟用長休息">
+                <input type="checkbox" id="setLongBreakEnabled">
+                <span>長休息</span>
+              </label>
               <input type="number" id="setLongBreakMin" min="1" max="120">
             </div>
           </div>
-          <div class="setting-row" style="flex-wrap:wrap;">
-            <label class="inline-check-label">
-              <input type="checkbox" id="setLongBreakEnabled"> 啟用長休息
-            </label>
+          <div class="setting-row" style="flex-wrap:wrap;gap:14px;">
+            <div class="field-row">
+              <span style="font-size:12px;">預設番茄</span>
+              <input type="number" id="setDefaultEst" min="0" max="99" placeholder="無" style="width:52px;text-align:center;">
+              <span style="font-size:12px;">顆</span>
+            </div>
             <div class="field-row">
               <span style="font-size:12px;">每</span>
-              <input type="number" id="setLongBreakInterval" min="2" max="12" style="width:58px;">
-              <span style="font-size:12px;">顆番茄後進入長休息</span>
+              <input type="number" id="setLongBreakInterval" min="2" max="12" style="width:52px;text-align:center;">
+              <span style="font-size:12px;">顆番茄後長休息</span>
             </div>
           </div>
         </div>
@@ -600,13 +599,16 @@
   <div class="modal-backdrop hidden" id="categoryModal">
     <div class="modal sm">
       <div class="modal-header">
-        <h3>🏷 管理任務分類</h3>
+        <h3 class="modal-title-with-icon">
+          <svg class="ui-icon modal-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          <span>管理任務分類</span>
+        </h3>
         <button type="button" class="icon-close-btn" data-close-modal="categoryModal" aria-label="關閉分類管理" title="關閉">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="modal-body">
-        <div id="categoryManageList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div id="categoryManageList" style="display:flex;flex-direction:column;gap:2px;"></div>
         <div style="border-top:1px solid #e2e6ec;padding-top:10px;">
           <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
           <div class="cat-manage-row cat-add-row">
@@ -629,7 +631,10 @@
   <div class="modal-backdrop hidden" id="exportModal">
     <div class="modal sm">
       <div class="modal-header">
-        <h3>📤 匯入／匯出任務與番茄鐘紀錄</h3>
+        <h3 class="modal-title-with-icon">
+          <svg class="ui-icon modal-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <span>匯入／匯出任務與番茄鐘紀錄</span>
+        </h3>
         <button type="button" class="icon-close-btn" data-close-modal="exportModal" aria-label="關閉匯入匯出" title="關閉">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -638,20 +643,24 @@
         <div class="setting-section">
           <div class="setting-section-title">匯出資料（與桌面版 PomodoroTaskClock v1.1.0 完全相容）</div>
           <button type="button" class="btn export-action-btn" id="btnExportCsv">
-            📊 <strong>匯出 CSV</strong> — Excel 開啟不亂碼（UTF-8 BOM）
+            <svg class="ui-icon export-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
+            <span><strong>匯出 CSV</strong> — Excel 開啟不亂碼（UTF-8 BOM）</span>
           </button>
           <button type="button" class="btn export-action-btn" id="btnExportJson">
-            📦 <strong>匯出 JSON 備份</strong> — 含分類、任務與專注紀錄
+            <svg class="ui-icon export-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span><strong>匯出 JSON 備份</strong> — 含分類、任務與專注紀錄</span>
           </button>
         </div>
 
         <div class="setting-section">
           <div class="setting-section-title">匯入 JSON 備份檔</div>
           <button type="button" class="btn export-action-btn" id="btnImportJsonMerge">
-            📥 <strong>合併匯入</strong> — 保留現有資料，補入不重複項目
+            <svg class="ui-icon export-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span><strong>合併匯入</strong> — 保留現有資料，補入不重複項目</span>
           </button>
           <button type="button" class="btn danger export-action-btn" id="btnImportJsonOverwrite">
-            ♻ <strong>覆蓋還原</strong> — 清空現有資料後完整還原備份
+            <svg class="ui-icon export-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            <span><strong>覆蓋還原</strong> — 清空現有資料後完整還原備份</span>
           </button>
           <input type="file" id="importJsonFileInput" accept=".json,application/json" class="hidden">
         </div>
@@ -913,6 +922,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=32"></script>
+  <script type="module" src="./js/app.js?v=34"></script>
 </body>
 </html>

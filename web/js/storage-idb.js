@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   longBreakEnabled: true,
   longBreakMinutes: 15,
   longBreakInterval: 4,
+  defaultEstimatedPomodoros: 1, // null (unset) or 0..99
   autoStartBreak: false,
   autoStartWork: false,
   autoCompleteTaskOnTarget: true,
@@ -332,6 +333,12 @@ export function sanitizeSettings(raw) {
   s.longBreakMinutes = clamp(Math.round(Number(s.longBreakMinutes) || 15), 1, 120);
   s.longBreakInterval = clamp(Math.round(Number(s.longBreakInterval) || 4), 2, 12);
   s.longBreakEnabled = Boolean(s.longBreakEnabled);
+  if (s.defaultEstimatedPomodoros === '' || s.defaultEstimatedPomodoros === null || s.defaultEstimatedPomodoros === undefined) {
+    s.defaultEstimatedPomodoros = null;
+  } else {
+    const defEst = Number(s.defaultEstimatedPomodoros);
+    s.defaultEstimatedPomodoros = Number.isFinite(defEst) ? clamp(Math.round(defEst), 0, 99) : null;
+  }
   s.autoStartBreak = Boolean(s.autoStartBreak);
   s.autoStartWork = Boolean(s.autoStartWork);
   s.autoCompleteTaskOnTarget = s.autoCompleteTaskOnTarget !== false;
@@ -478,6 +485,46 @@ export async function updateCategory(id, name, color, isHidden, parentSyncId = u
   await txDone(tx);
   notifyLocalMutation('category');
   return updated;
+}
+
+export async function moveCategoryUp(id) {
+  const active = await listCategories();
+  const target = active.find((c) => c.id === id);
+  if (!target) return false;
+
+  const bySyncId = new Map(active.filter((c) => c.syncId).map((c) => [c.syncId, c]));
+  const isChildOfValidParent = (c) => {
+    const p = c.parentSyncId ? bySyncId.get(c.parentSyncId) : null;
+    return Boolean(p && p.syncId !== c.syncId && !p.parentSyncId);
+  };
+
+  const targetIsChild = isChildOfValidParent(target);
+  const siblings = targetIsChild
+    ? active.filter((c) => isChildOfValidParent(c) && c.parentSyncId === target.parentSyncId)
+    : active.filter((c) => !isChildOfValidParent(c));
+
+  const idx = siblings.findIndex((c) => c.id === id);
+  if (idx <= 0) return false;
+
+  const reordered = siblings.slice();
+  [reordered[idx - 1], reordered[idx]] = [reordered[idx], reordered[idx - 1]];
+
+  const db = await openDb();
+  const tx = db.transaction('categories', 'readwrite');
+  const store = tx.objectStore('categories');
+  const now = formatDateTime();
+
+  for (let i = 0; i < reordered.length; i += 1) {
+    const nextOrder = (i + 1) * 10;
+    const rec = await reqToPromise(store.get(reordered[i].id));
+    if (rec && !rec.deletedAt && rec.sortOrder !== nextOrder) {
+      rec.sortOrder = nextOrder;
+      rec.updatedAt = now;
+      store.put(rec);
+    }
+  }
+  await txDone(tx);
+  return true;
 }
 
 export async function deleteCategory(id) {
