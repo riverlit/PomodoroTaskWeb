@@ -163,18 +163,33 @@ PomodoroTaskWeb/
   * 匯入舊版無 `syncId` 的桌面 JSON 時，自動補齊 `syncId` 與 `categorySyncId`／`taskSyncId`，並沿用「合併匯入（去重補入）」與「覆蓋還原（二次確認）」兩種模式。
   * Web 版匯出檔名區分為 `pomodoro-backup-web_YYYYMMDD.json` 與 `pomodoro-tasks-web_YYYYMMDD.csv`（UTF-8 BOM，含 `編號/單號`、`專注總時長(分鐘)`、`休息總時長(分鐘)`、`補記耗時(分鐘)`），並維持桌面版 `v1.1.0` 100% 相容格式。
 
+### 3.3 本機資料儲存完整清單與清空機制
+瀏覽器本機儲存的所有離線資料如下表，並於「設定」頁底部提供「本機資料重置 → 清空本機離線資料」（兩段式紅框確認，需勾選了解不可復原後解鎖）。執行清空前會先停止計時器並自動登出雲端帳號（清除 `syncMeta`），**絕不將刪除行為同步至雲端 D1**，確保雲端資料完整安全：
+
+| 儲存位置 | 項目 / Key | 內容說明 | 清空本機資料時 |
+| :--- | :--- | :--- | :--- |
+| **IndexedDB** (`pomodoro_task_web`) | `tasks` | 所有任務（含進行中、已完成、軟刪除 `deletedAt` 墓碑紀錄） | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `categories` | 所有自訂與預設分類（重整後自動重建預設 4 類） | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `sessions` | 所有番茄鐘專注、休息與補記耗時紀錄 | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `settings.sync_meta` | 雲端登入憑證（JWT）、Email、最後同步時間 | 完整清空（自動登出，不動雲端） |
+| **IndexedDB** (`pomodoro_task_web`) | `settings.safety_snapshots` | 本機最近 3 份同步前自動安全快照 | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `settings.pomodoro` ＋自訂音檔 | 專注／休息時間、預設番茄、換日時間、音效與手機輔助設定 | 完整清空（恢復預設） |
+| **localStorage** | `ptw_timer_state_v1` | 目前倒數計時器狀態快照（進行中／暫停／綁定任務） | 完整清空 |
+| **localStorage** | `ptw_dismissed_quality_sid` | 已關閉的專心度評分提示紀錄（防重整重複彈出） | 完整清空 |
+
 ---
 
 ## 4. 核心功能規格
 
 ### 4.1 承襲桌面版 v1.1.0 之完整任務與統計功能
 完整保留並相容 [PomodoroTaskClock spec.md](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) 第 4.2 與 4.3 節之核心行為：
-* 五種時間區間檢視：`每日`（含頂部 `📌 待安排提醒` 與底部今日逾期折疊區）、`每週`、`每月`（含跨月週次）、`每年`（12 月彙總卡片）、`全部`（含搜尋與狀態篩選）。
+* 五種時間區間檢視：`日`（含頂部 `📌 待安排提醒` 與底部今日逾期折疊區）、`週`、`月`（含跨月週次）、`年`（12 月彙總卡片）、`全部`（含搜尋與狀態篩選）；「今天」按鈕採淡藍醒目樣式。
 * 區間統計歸屬規則：預估番茄數依 `scheduledDate` 統計；已完成番茄數與專注時長依 `sessions.endedAt` 實際發生日統計。
 * 整合式 5 模式排期日曆面板（日／週／月／年／未排期）。
-* 分類彩色圓點下拉選單、頂部膠囊篩選、分類隱藏。
+* 分類彩色圓點下拉選單、頂部固定單排分類列（最左固定 `全部`、最右固定 `+ 管理分類`、中間 `未分類` 與各分類水平滑動且支援滑鼠滾輪橫向捲動）、分類隱藏；刪除子分類時，原掛載任務自動改掛回上層大類。
+* 任務列專注控制：專注計時中（`running`）已綁定任務的圓形按鈕高亮並切換為 `⏸`（點擊暫停），暫停中（`paused`）切回 `▶`（點擊繼續），其餘未綁定任務於專注未結束前均反灰 `disabled` 防誤切；專注結束進入休息或待機即全面取消高亮並解鎖。
 * 任務詳情面板：支援單任務客製專注時長、純待辦預計耗時、補記耗時（`manual`，預設自動帶入任務所屬日期並可微調）、專注品質三態膠囊（分心／普通／心流，可再點清除；休息品質列關閉狀態持久化至 `localStorage`）、備註 `[轉唯讀]` ↔ `[回編輯]`（支援自由選字與 `http(s)://` 自動超連結）、複製任務草稿模式、7 種 Routine 例行重複自動生成；手機版預估番茄支援短按點選與長按於手指正下方對齊目前值上下滑選。
-* 管理任務分類與設定：分類管理採極簡無框設計，提供單顆 `↑` 同層排序（大類整組移動、子類同大類內移動並即時同步雲端 `sortOrder`）與 2D 垃圾桶刪除圖示；設定頁提供「預設番茄」自動帶入新任務，並整合 `☑ 長休息` 於時間網格第一排；設定／分類／匯出入視窗圖示全面統一為 2D 平面 SVG。
+* 管理任務分類、設定與匯入／匯出：分類管理採極簡無框設計，提供單顆 `↑` 同層排序（大類整組移動、子類同大類內移動並即時同步雲端 `sortOrder`）與 2D 垃圾桶刪除圖示；設定頁與匯入／匯出頁採與同步頁一致之 Notion / Linear 簡約風格（無底線 Header、無外框淺灰圓角卡、細線清單列，設定頁之「手機輔助」與「提示音設定」預設收合，底部提供兩段式紅框確認之「清空本機離線資料」）；設定頁提供「預設番茄」自動帶入新任務，並整合 `☑ 長休息` 於時間網格第一排；全站視窗圖示統一為 2D 平面 SVG。
 * 自由專注自動建立「無設定任務」、達標自動打勾與切換至當日下一項未完成任務、已完成任務續做累加番茄。
 
 ### 4.2 離線無飄移番茄鐘引擎（`timer-engine.js`）
@@ -218,8 +233,8 @@ PomodoroTaskWeb/
 * **響應式斷點**：
   * `> 900px`：維持桌面寬螢幕版面（頂部番茄鐘列＋左側清單＋右側 Slide-over 抽屜）。
   * `<= 900px`（手機／平板窄螢幕）：
-    * **底部 3 分頁導覽列**（2D 簡約線條 SVG ＋ 橫排文字）：`任務` ／ `篩選` ／ `番茄鐘`。任務頁未計時時隱藏番茄鐘，計時中於頂部顯示迷你倒數列；番茄鐘頁全畫面置中大字倒數並集中同步／設定／匯出入工具。
-    * **2 列極簡固定頂部**：第 1 列時間區間（每日／每週／每月／每年／全部），第 2 列純日期導覽（點擊日期膠囊直接觸發 iOS 原生月曆；每週檢視精簡為 `yy-mm-dd ~ yy-mm-dd`）；搜尋、狀態、橫向滑動分類列（右側固定「🏷 管理」按鈕）與整組換行區間統計收合於「篩選」頁籤。
+    * **底部 3 分頁導覽列**（2D 簡約線條 SVG ＋ 橫排文字）：`任務` ／ `篩選` ／ `番茄鐘`。任務頁未計時時隱藏番茄鐘，計時中於頂部顯示迷你倒數列（右側為開始／暫停鈕，其左側附智慧副按鈕：專注未滿 1 分鐘顯示 `重設`、滿 1 分鐘切為 `結算`、休息階段顯示 `跳過`）；番茄鐘頁全畫面置中大字倒數並集中同步／設定／匯出入工具。
+    * **2 列極簡固定頂部**：第 1 列時間區間（日／週／月／年／全部），第 2 列純日期導覽（點擊日期膠囊直接觸發 iOS 原生月曆；每週檢視精簡為 `yy-mm-dd ~ yy-mm-dd`；「今天」按鈕採淡藍醒目樣式）；搜尋、狀態、橫向滑動分類列（右側固定「🏷 管理」按鈕）與整組換行區間統計收合於「篩選」頁籤。
     * **浮動「＋」新增鈕（FAB）**：直接開啟完整任務詳情 Bottom Sheet（新增模式），排定時間＋重複週期、預估番茄＋單顆時長採 2 欄並列；專注紀錄取消獨立捲動，隨詳情頁一起滑動。
     * **大字體與 iOS 友善輸入**：基礎字級 `16px`、任務標題 `17px`、所有輸入框 `17px` 防止 iOS 自動縮放；Toast 提示於手機端改為上下排列避免文字遭按鈕擠壓。
     * **音效與離線快取**：內建 5 種 Web Audio 柔和合成音（離線免選檔），自訂音檔 `accept` 僅限音訊副檔名；`sw.js` 採 Network-First 搭配離線快取備援。
@@ -239,7 +254,7 @@ PomodoroTaskWeb/
 
 ### 4.5 統計圖表與兩層分類階層（Phase 5.1 & 5.2 實作版）
 * **純原生 SVG 輕量圖表（`stats-charts.js`，零外部套件、即時聚合、離線可用）**：
-  * **頂部統一控制列**：提供 `每日 / 每週 / 每月 / 每年 / 全部` 5 段區間切換（手機精簡為 `日 / 週 / 月 / 年 / 全部`）與 `◀ 日期 現在 ▶` 導覽，並顯示 3 格 KPI 摘要（總投入時間、完成番茄數、任務完成率；手機入口卡片於大數字 ≥ 7 字元時自動切換寬比例單排防折行）。
+  * **頂部統一控制列**：提供 `日 / 週 / 月 / 年 / 全部` 5 段區間切換與 `◀ 日期 現在 ▶` 導覽，並顯示 3 格 KPI 摘要（總投入時間、完成番茄數、任務完成率；手機入口卡片於大數字 ≥ 7 字元時自動切換寬比例單排防折行）。
   * **任務分類甜甜圈圖**：支援 `投入時間 / 已完成 / 全部任務` 3 段切換，標題列提供 **`☑ 未分類`** 篩選（取消勾選時整份報表含 KPI／分類／`#標籤`／趨勢同步排除未分類與自由專注）；建立子分類後自動顯示 **`大分類 | 全部細項`** 切換，大分類圖例統一對齊顯示 **`細項 ›`**（無子分類者反灰停用），下鑽後直接掛於大類的任務顯示為 `<大類>(其他)`，高亮項目時中央將項目名稱與 `%` 數分行顯示。
   * **`#標籤` 甜甜圈圖**：解析 `refCode` 中所有 `#` 開頭詞彙（含純數字如 `#12345`，支援複數並自動去重，多標籤任務各別計入完整數值並附註明），顯示 **Top 6＋其他（最多 7 組）**；任務詳情頁同步提供**最近使用前 8 個 `#標籤`** 單行橫向捲動建議晶片。
   * **趨勢折線圖**：切換 `投入時間 / 完成任務數`；`每日` 顯示近 7 日趨勢（截至當日並高亮當日），其餘區間對應顯示該週 7 天／該月每日／該年 12 月／全部歷月趨勢。
@@ -258,14 +273,14 @@ PomodoroTaskWeb/
 * 費用目標：**\$0**（Cloudflare Pages + Workers + D1 免費層，不綁信用卡）。
 
 ### 5.2 D1 資料表與索引設計（`schema.sql`）
-* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`（首位註冊者自動為 `'admin'`，其餘為 `'user'`）, `is_active INTEGER`, `created_at TEXT`
+* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`（首位註冊者自動為 `'admin'`，其餘為 `'user'`）, `is_active INTEGER`, `token_version INTEGER NOT NULL DEFAULT 1`（變更或重設密碼時遞增，即時撤銷舊 JWT）, `created_at TEXT`
 * `categories` / `tasks` / `sessions`：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`、`server_updated_at TEXT NOT NULL`，主鍵 `(user_id, sync_id)`。
 * **強制建立複合索引**：`CREATE INDEX idx_tasks_user_server_updated ON tasks(user_id, server_updated_at);`（同用於 `categories` 與 `sessions`），確保增量拉取避免跨裝置時鐘誤差且只讀取異動列數，大幅節省 D1 免費額度。
 * **認證與帳號管理端點**：
-  * `POST /api/auth/register`：Fail-Closed（未設 `INVITE_CODE` 與 `ALLOWED_EMAILS` 時關閉註冊）、支援邀請碼／Email 白名單／`MAX_USERS`（預設 50）。
-  * `POST /api/auth/login`、`GET /api/auth/me`
-  * `POST /api/auth/change-password`：驗證 JWT 與舊密碼後更新密碼並換發新 JWT。
-  * `POST /api/auth/admin-reset-password`：嚴格即時驗證 D1 `role = 'admin'`，供管理員協助忘記密碼之成員設定臨時密碼。
+  * `POST /api/auth/register`：Fail-Closed（未設 `INVITE_CODE` 與 `ALLOWED_EMAILS` 時關閉註冊）、支援邀請碼（Constant-time 比對＋錯誤時 800～2,000ms 隨機延遲）／Email 白名單／`MAX_USERS`（預設 50）。
+  * `POST /api/auth/login`（帳密錯誤時 800～2,000ms 隨機延遲）、`GET /api/auth/me`
+  * `POST /api/auth/change-password`：驗證 JWT 與舊密碼後更新密碼、遞增 `token_version`（使舊裝置 JWT 失效）並換發新 JWT。
+  * `POST /api/auth/admin-reset-password`：嚴格即時驗證 D1 `role = 'admin'`，供管理員協助忘記密碼之成員設定臨時密碼並遞增 `token_version`。
 
 ### 5.3 同步協議（Incremental LWW）
 * `POST /api/sync`（單次請求合併 push + pull，減少請求次數）：
@@ -277,6 +292,6 @@ PomodoroTaskWeb/
 1. **一人一憑證**：嚴禁共用單一密鑰；採獨立帳號密碼（PBKDF2/Argon2 雜湊）或 Google/GitHub OAuth＋白名單，核發短期 JWT。
 2. **強制 Row-level 隔離**：所有 SQL 強制帶入 `WHERE user_id = ?`（取自驗證後的 JWT，絕不信任前端傳入的 `user_id`）。
 3. **參數化查詢**：全面使用 D1 `.bind(...)`，杜絕 SQL Injection。
-4. **防 XSS 與 CSP**：所有使用者文字一律經 `escapeHtml()` 或 `textContent` 渲染，並於 Cloudflare Pages 設定嚴格 `_headers` CSP。
-5. **Cloudflare WAF / Rate Limit**：針對登入與同步端點設定 IP 錯誤次數限流；免費版免綁信用卡杜絕意外帳單。
+4. **防 XSS 與嚴格 CSP**：所有使用者文字一律經 `escapeHtml()` 或 `textContent` 渲染，並於 `_headers` 設定嚴格 CSP（`script-src 'self'`、`worker-src 'self'`、`connect-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`）；所有 `/api/*` 回應強制帶 `Cache-Control: no-store`、`Pragma: no-cache` 與 `X-Content-Type-Options: nosniff`。
+5. **防暴力破解與憑證撤銷**：註冊邀請碼錯誤與登入帳密錯誤均加入 800～2,000ms 隨機延遲；密碼變更／重設時透過 `users.token_version` 即時撤銷舊 JWT。
 6. **本機自動防呆備份**：同步前自動保留最近 **3 份**（超出 3 份自動清除）安全快照，並於同步視窗提供清單下載與一鍵還原（自動刷新時間戳覆寫雲端誤刪紀錄）。

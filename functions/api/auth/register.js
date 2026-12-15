@@ -12,6 +12,7 @@ import {
   isValidPassword,
   jsonResponse,
   normalizeEmail,
+  randomAuthDelay,
   readJsonBody
 } from '../../_lib/http.js';
 
@@ -49,6 +50,7 @@ export async function onRequestPost(context) {
 
   if (expectedInvite) {
     if (!inviteCode || !timingSafeEqualStrings(inviteCode, expectedInvite)) {
+      await randomAuthDelay(800, 2000);
       return errorResponse('邀請碼錯誤', 403);
     }
   }
@@ -90,7 +92,7 @@ export async function onRequestPost(context) {
     .bind(userId, email, passwordHash, role, createdAt)
     .run();
 
-  const token = await signJwt({ sub: userId, email, role }, env.JWT_SECRET);
+  const token = await signJwt({ sub: userId, email, role, tv: 1 }, env.JWT_SECRET);
   return jsonResponse({
     token,
     user: { id: userId, email, role }

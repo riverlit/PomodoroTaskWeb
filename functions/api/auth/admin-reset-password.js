@@ -50,7 +50,9 @@ export async function onRequestPost(context) {
   }
 
   const nextHash = await hashPassword(temporaryPassword);
-  await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+  await env.DB.prepare(
+    'UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?'
+  )
     .bind(nextHash, target.id)
     .run();
 

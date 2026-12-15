@@ -15,6 +15,8 @@ const UI_ICONS = {
   play: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg>',
   pause: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/></svg>',
   stop: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.2"/></svg>',
+  reset: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+  skip: '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.5 6.2a1 1 0 0 1 1.55-.83l7.45 5.05a1 1 0 0 1 0 1.66l-7.45 5.05a1 1 0 0 1-1.55-.83V6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg>',
   tomato: '<svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   calendar: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="16" y1="2.5" x2="16" y2="6.5"/></svg>',
   repeat: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 2 21 6 17 10"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 22 3 18 7 14"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
@@ -724,6 +726,23 @@ function renderPomodoro() {
     miniToggleBtn.innerHTML = pomoSnap.status === 'running' ? UI_ICONS.pause : UI_ICONS.play;
     miniToggleBtn.className = 'btn mini-play-btn ' + (isBreak ? 'break-btn' : 'work-btn');
   }
+  const miniAuxBtn = document.getElementById('btnMiniPomoAux');
+  if (miniAuxBtn) {
+    const elapsedMini = Math.max(0, (pomoSnap.totalSeconds || 0) - (pomoSnap.remainingSeconds || 0));
+    if (isBreak) {
+      miniAuxBtn.dataset.auxMode = 'skip';
+      miniAuxBtn.title = '跳過休息，回到專注階段';
+      miniAuxBtn.innerHTML = `${UI_ICONS.skip}<span>跳過</span>`;
+    } else if (pomoSnap.status !== 'idle' && elapsedMini >= 60) {
+      miniAuxBtn.dataset.auxMode = 'settle';
+      miniAuxBtn.title = '提前結算並記錄已專注分鐘數';
+      miniAuxBtn.innerHTML = `${UI_ICONS.stop}<span>結算</span>`;
+    } else {
+      miniAuxBtn.dataset.auxMode = 'reset';
+      miniAuxBtn.title = '重設目前專注階段';
+      miniAuxBtn.innerHTML = `${UI_ICONS.reset}<span>重設</span>`;
+    }
+  }
 
   document.querySelectorAll('#phaseTabs .phase-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.phase === pomoSnap.phase);
@@ -934,11 +953,15 @@ function renderCustomCategoryDropdown(containerEl, selectedId, includeManage, on
 
 function renderCategoryUI() {
   const chipsEl = document.getElementById('categoryChips');
+  const allChipEl = document.getElementById('catChipAll');
   const ordered = getOrderedCategoriesHierarchy(categories);
   const visibleOrdered = ordered.filter((item) => !item.cat.isHidden && !(item.parent && item.parent.isHidden));
 
+  if (allChipEl) {
+    allChipEl.classList.toggle('active', selectedCategoryFilter === null);
+  }
+
   let html = `
-    <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
     <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
   `;
   for (const item of visibleOrdered) {
@@ -954,7 +977,6 @@ function renderCategoryUI() {
       </button>
     `;
   }
-  html += `<button type="button" class="chip manage-chip" id="btnManageCatsChip">+ 管理分類</button>`;
   chipsEl.innerHTML = html;
 
   chipsEl.querySelectorAll('.chip[data-cat]').forEach((btn) => {
@@ -968,8 +990,11 @@ function renderCategoryUI() {
     });
   });
 
-  const manageBtn = document.getElementById('btnManageCatsChip');
-  if (manageBtn) manageBtn.addEventListener('click', openCategoryModal);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(updateCategoryScrollArrows);
+  } else {
+    updateCategoryScrollArrows();
+  }
 
   // Sync mobile filter bottom sheet category chips
   const mobileChipsEl = document.getElementById('mobileFilterCategoryChips');
@@ -1031,6 +1056,21 @@ function renderCategoryUI() {
   );
 }
 
+function updateCategoryScrollArrows() {
+  const el = document.getElementById('categoryChips');
+  const leftBtn = document.getElementById('btnCatScrollLeft');
+  const rightBtn = document.getElementById('btnCatScrollRight');
+  if (!el || !leftBtn || !rightBtn) return;
+  const maxScroll = el.scrollWidth - el.clientWidth;
+  if (maxScroll <= 2) {
+    leftBtn.classList.add('hidden');
+    rightBtn.classList.add('hidden');
+    return;
+  }
+  leftBtn.classList.toggle('hidden', el.scrollLeft <= 2);
+  rightBtn.classList.toggle('hidden', el.scrollLeft >= maxScroll - 2);
+}
+
 let isTaskDragging = false;
 
 // ---------- Task List Rendering ----------
@@ -1079,7 +1119,22 @@ function renderDateNav() {
 function renderTaskRowHtml(t, showDate) {
   const cat = t.categoryId ? getCategoryById(t.categoryId) : null;
   const isSelected = selectedTaskId === t.id;
-  const isActivePomo = pomoSnap && pomoSnap.activeTaskId === t.id;
+  const isWorkSessionActive = Boolean(
+    pomoSnap
+    && pomoSnap.phase === 'work'
+    && (pomoSnap.status === 'running' || pomoSnap.status === 'paused')
+  );
+  const isActivePomo = Boolean(isWorkSessionActive && pomoSnap.activeTaskId === t.id);
+  const isActiveRunning = Boolean(isActivePomo && pomoSnap.status === 'running');
+  const isPlayDisabled = Boolean(isWorkSessionActive && !isActivePomo);
+  const playBtnTitle = isActiveRunning
+    ? '暫停目前專注計時'
+    : (isActivePomo
+      ? '繼續目前專注計時'
+      : (isPlayDisabled
+        ? '專注進行中，請先結算或重置後再切換任務'
+        : (t.isCompleted ? '繼續綁定此已完成任務並開始專注' : '綁定此任務並開始番茄鐘')));
+  const playBtnIcon = isActiveRunning ? UI_ICONS.pause : UI_ICONS.play;
   const hasEst = t.estimatedPomodoros !== null && t.estimatedPomodoros !== undefined;
   const isZeroEst = t.estimatedPomodoros === 0;
   const estText = (hasEst && !isZeroEst) ? `/${t.estimatedPomodoros}` : '';
@@ -1112,7 +1167,7 @@ function renderTaskRowHtml(t, showDate) {
       </div>
       ${pomoText ? `<span class="pomo-count">${pomoText}</span>` : ''}
       <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）">📋</button>
-      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" title="${t.isCompleted ? '繼續綁定此已完成任務並開始專注' : '綁定此任務並開始番茄鐘'}">${UI_ICONS.play}</button>` : ''}
+      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" ${isPlayDisabled ? 'disabled' : ''} title="${playBtnTitle}">${playBtnIcon}</button>` : ''}
     </div>
   `;
 }
@@ -1355,11 +1410,23 @@ function renderTaskList() {
   container.querySelectorAll('.play-task-btn[data-play-id]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (btn.disabled) return;
       const id = Number(btn.dataset.playId);
+      const isSameActiveWork = Boolean(
+        pomoSnap
+        && pomoSnap.phase === 'work'
+        && (pomoSnap.status === 'running' || pomoSnap.status === 'paused')
+        && pomoSnap.activeTaskId === id
+      );
       try {
-        await timer.selectTask(id, true);
-        renderTaskList();
-        showToast('已綁定任務並開始專注 🍅');
+        if (isSameActiveWork) {
+          await timer.toggle();
+          renderTaskList();
+        } else {
+          await timer.selectTask(id, true);
+          renderTaskList();
+          showToast('已綁定任務並開始專注 🍅');
+        }
       } catch (err) {
         showToast(String(err.message || err));
       }
@@ -2325,9 +2392,12 @@ async function refreshCategories() {
   renderCategoryUI();
 }
 
+let refreshTasksSeq = 0;
+
 async function refreshTasks() {
+  const seq = ++refreshTasksSeq;
   try {
-    queryResult = await db.queryTasks(
+    const res = await db.queryTasks(
       {
         range: currentRange,
         anchorDate,
@@ -2338,6 +2408,8 @@ async function refreshTasks() {
       pomoSettings ? pomoSettings.workMinutes : 25,
       pomoSettings ? pomoSettings.dayStartHour : 0
     );
+    if (seq !== refreshTasksSeq) return;
+    queryResult = res;
     renderTaskList();
     if (selectedTaskId !== null) {
       const stillThere = findLoadedTask(selectedTaskId);
@@ -2729,6 +2801,22 @@ function wireEvents() {
   });
   document.getElementById('btnPomoReset').addEventListener('click', () => timer.reset());
   document.getElementById('btnPomoSkip').addEventListener('click', () => timer.skip());
+  document.getElementById('btnMiniPomoAux')?.addEventListener('click', async () => {
+    const mode = document.getElementById('btnMiniPomoAux')?.dataset.auxMode || 'reset';
+    if (mode === 'skip') {
+      await timer.skip();
+    } else if (mode === 'settle') {
+      try {
+        const mins = await timer.finishEarly();
+        if (selectedTaskId !== null) await loadDetailSessions(selectedTaskId);
+        showToast(`已結算並記錄專注 ${mins} 分鐘 ⏹`);
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    } else {
+      await timer.reset();
+    }
+  });
 
   // Range tabs
   document.querySelectorAll('#rangeTabs .range-tab').forEach((btn) => {
@@ -3289,6 +3377,41 @@ function wireEvents() {
     renderPomodoro();
     showToast('已儲存設定');
   });
+
+  // Danger Zone: Clear All Local Offline Data (2-step confirmation)
+  const openClearLocalBtn = document.getElementById('btnOpenClearLocalModal');
+  const clearLocalCheckEl = document.getElementById('confirmClearLocalCheck');
+  const confirmClearLocalBtn = document.getElementById('btnConfirmClearLocal');
+  if (openClearLocalBtn && clearLocalCheckEl && confirmClearLocalBtn) {
+    openClearLocalBtn.addEventListener('click', () => {
+      clearLocalCheckEl.checked = false;
+      confirmClearLocalBtn.disabled = true;
+      document.getElementById('clearLocalDataModal')?.classList.remove('hidden');
+    });
+    clearLocalCheckEl.addEventListener('change', () => {
+      confirmClearLocalBtn.disabled = !clearLocalCheckEl.checked;
+    });
+    confirmClearLocalBtn.addEventListener('click', async () => {
+      if (!clearLocalCheckEl.checked) return;
+      confirmClearLocalBtn.disabled = true;
+      confirmClearLocalBtn.textContent = '清空中…';
+      try {
+        stopSound();
+        if (timer && typeof timer.reset === 'function') {
+          await timer.reset();
+        }
+        if (syncClient && typeof syncClient.logout === 'function') {
+          await syncClient.logout();
+        }
+        await db.clearAllLocalData();
+        window.location.reload();
+      } catch (err) {
+        confirmClearLocalBtn.textContent = '確認清空本機資料';
+        confirmClearLocalBtn.disabled = !clearLocalCheckEl.checked;
+        showToast('清空失敗：' + String(err.message || err));
+      }
+    });
+  }
 
   // Category manager
   document.getElementById('btnAddCategory').addEventListener('click', async () => {
@@ -4506,12 +4629,108 @@ async function init() {
   anchorDate = todayStr();
   newTaskSchedule = { type: 'day', date: anchorDate };
 
+  // Fixed left "全部" chip, fixed right "+ 管理分類" chip, and horizontal wheel scroll for middle category bar
+  const catAllBtn = document.getElementById('catChipAll');
+  if (catAllBtn) {
+    catAllBtn.addEventListener('click', () => {
+      selectedCategoryFilter = null;
+      renderCategoryUI();
+      refreshTasks();
+    });
+  }
+  const manageCatsChipBtn = document.getElementById('btnManageCatsChip');
+  if (manageCatsChipBtn) {
+    manageCatsChipBtn.addEventListener('click', openCategoryModal);
+  }
+  const catChipsScrollEl = document.getElementById('categoryChips');
+  const catScrollLeftBtn = document.getElementById('btnCatScrollLeft');
+  const catScrollRightBtn = document.getElementById('btnCatScrollRight');
+  if (catChipsScrollEl) {
+    catChipsScrollEl.addEventListener('wheel', (e) => {
+      if (catChipsScrollEl.scrollWidth <= catChipsScrollEl.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        catChipsScrollEl.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    // Desktop mouse drag-to-scroll for horizontal category bar
+    let catMouseDown = false;
+    let catDragMoved = false;
+    let catDragStartX = 0;
+    let catDragStartScroll = 0;
+    let suppressNextCatClick = false;
+
+    catChipsScrollEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (catChipsScrollEl.scrollWidth <= catChipsScrollEl.clientWidth) return;
+      catMouseDown = true;
+      catDragMoved = false;
+      catDragStartX = e.clientX;
+      catDragStartScroll = catChipsScrollEl.scrollLeft;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!catMouseDown) return;
+      const dx = e.clientX - catDragStartX;
+      if (!catDragMoved && Math.abs(dx) >= 4) {
+        catDragMoved = true;
+        catChipsScrollEl.classList.add('is-dragging');
+      }
+      if (catDragMoved) {
+        e.preventDefault();
+        catChipsScrollEl.scrollLeft = catDragStartScroll - dx;
+      }
+    });
+
+    const endCatMouseDrag = () => {
+      if (!catMouseDown) return;
+      catMouseDown = false;
+      if (catDragMoved) {
+        suppressNextCatClick = true;
+        catChipsScrollEl.classList.remove('is-dragging');
+        setTimeout(() => {
+          suppressNextCatClick = false;
+        }, 0);
+      }
+      catDragMoved = false;
+    };
+
+    window.addEventListener('mouseup', endCatMouseDrag);
+    catChipsScrollEl.addEventListener('click', (e) => {
+      if (suppressNextCatClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        suppressNextCatClick = false;
+      }
+    }, true);
+
+    catChipsScrollEl.addEventListener('scroll', updateCategoryScrollArrows, { passive: true });
+    window.addEventListener('resize', updateCategoryScrollArrows);
+
+    if (catScrollLeftBtn) {
+      catScrollLeftBtn.addEventListener('click', () => {
+        catChipsScrollEl.scrollBy({ left: -180, behavior: 'smooth' });
+      });
+    }
+    if (catScrollRightBtn) {
+      catScrollRightBtn.addEventListener('click', () => {
+        catChipsScrollEl.scrollBy({ left: 180, behavior: 'smooth' });
+      });
+    }
+  }
+
   timer = new TimerEngine({
     onSnapshot: (snap) => {
       const prevActiveId = pomoSnap ? pomoSnap.activeTaskId : null;
+      const prevPhase = pomoSnap ? pomoSnap.phase : null;
+      const prevStatus = pomoSnap ? pomoSnap.status : null;
       pomoSnap = snap;
       renderPomodoro();
-      if (prevActiveId !== (snap ? snap.activeTaskId : null)) {
+      const nextActiveId = snap ? snap.activeTaskId : null;
+      const nextPhase = snap ? snap.phase : null;
+      const nextStatus = snap ? snap.status : null;
+      if (prevActiveId !== nextActiveId || prevPhase !== nextPhase || prevStatus !== nextStatus) {
         renderTaskList();
       }
     },

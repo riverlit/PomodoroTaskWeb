@@ -38,7 +38,7 @@ export async function onRequestPost(context) {
   }
 
   const row = await env.DB.prepare(
-    'SELECT password_hash FROM users WHERE id = ? AND is_active = 1'
+    'SELECT password_hash, token_version FROM users WHERE id = ? AND is_active = 1'
   )
     .bind(auth.user.id)
     .first();
@@ -53,12 +53,13 @@ export async function onRequestPost(context) {
   }
 
   const nextHash = await hashPassword(newPassword);
-  await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-    .bind(nextHash, auth.user.id)
+  const nextTv = Number(row.token_version || 1) + 1;
+  await env.DB.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?')
+    .bind(nextHash, nextTv, auth.user.id)
     .run();
 
   const token = await signJwt(
-    { sub: auth.user.id, email: auth.user.email, role: auth.user.role },
+    { sub: auth.user.id, email: auth.user.email, role: auth.user.role, tv: nextTv },
     env.JWT_SECRET
   );
   return jsonResponse({ ok: true, token });

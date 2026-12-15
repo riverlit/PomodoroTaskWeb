@@ -9,9 +9,18 @@ export function jsonResponse(data, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      'Pragma': 'no-cache',
+      'X-Content-Type-Options': 'nosniff'
     }
   });
+}
+
+export function randomAuthDelay(minMs = 800, maxMs = 2000) {
+  const span = Math.max(0, maxMs - minMs);
+  const rand = crypto.getRandomValues(new Uint32Array(1))[0] / 0xffffffff;
+  const ms = Math.round(minMs + rand * span);
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function errorResponse(message, status = 400) {
@@ -76,7 +85,7 @@ export async function requireAuth(request, env) {
   }
 
   const user = await env.DB.prepare(
-    'SELECT id, email, role, is_active FROM users WHERE id = ?'
+    'SELECT id, email, role, is_active, token_version FROM users WHERE id = ?'
   )
     .bind(payload.sub)
     .first();
@@ -85,11 +94,19 @@ export async function requireAuth(request, env) {
     return { error: errorResponse('帳號不存在或已停用', 401) };
   }
 
+  const dbTokenVersion = Number(user.token_version || 1);
+  const payloadTokenVersion =
+    payload.tv === undefined || payload.tv === null ? 1 : Number(payload.tv);
+  if (payloadTokenVersion !== dbTokenVersion) {
+    return { error: errorResponse('登入憑證已失效（密碼可能已變更），請重新登入', 401) };
+  }
+
   return {
     user: {
       id: user.id,
       email: user.email,
-      role: user.role
+      role: user.role,
+      tokenVersion: dbTokenVersion
     }
   };
 }

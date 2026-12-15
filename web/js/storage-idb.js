@@ -535,14 +535,27 @@ export async function deleteCategory(id) {
   const taskStore = tx.objectStore('tasks');
 
   const existing = await reqToPromise(catStore.get(id));
+  let fallbackParentId = null;
+  let fallbackParentSyncId = null;
+
   if (existing && !existing.deletedAt) {
+    const allCats = await reqToPromise(catStore.getAll());
+
+    // If deleting a child category, reassign its tasks to its active parent category
+    if (existing.parentSyncId) {
+      const parentCat = allCats.find((c) => !c.deletedAt && c.syncId === existing.parentSyncId);
+      if (parentCat) {
+        fallbackParentId = parentCat.id;
+        fallbackParentSyncId = parentCat.syncId || null;
+      }
+    }
+
     existing.deletedAt = now;
     existing.updatedAt = now;
     catStore.put(existing);
 
     // Promote any child categories to top-level (prevent orphan hierarchy)
     if (existing.syncId) {
-      const allCats = await reqToPromise(catStore.getAll());
       for (const c of allCats) {
         if (!c.deletedAt && c.parentSyncId === existing.syncId) {
           c.parentSyncId = null;
@@ -553,12 +566,12 @@ export async function deleteCategory(id) {
     }
   }
 
-  // ON DELETE SET NULL for tasks in this category
+  // Reassign tasks in this category to parent category (if child) or uncategorized (null)
   const allTasks = await reqToPromise(taskStore.getAll());
   for (const t of allTasks) {
     if (!t.deletedAt && t.categoryId === id) {
-      t.categoryId = null;
-      t.categorySyncId = null;
+      t.categoryId = fallbackParentId;
+      t.categorySyncId = fallbackParentSyncId;
       t.updatedAt = now;
       taskStore.put(t);
     }
@@ -1987,4 +2000,41 @@ export async function getStatsSnapshot() {
     tasks: tasksRaw.filter((t) => !t.deletedAt),
     sessions: sessionsRaw.filter((s) => !s.deletedAt)
   };
+}
+
+/**
+ * Permanently wipe all local offline data in this browser without triggering cloud sync.
+ * Clears IndexedDB (categories, tasks, sessions, settings) + deletes DB + clears app localStorage keys.
+ */
+export async function clearAllLocalData() {
+  try {
+    const db = await openDb();
+    const storeNames = ['categories', 'tasks', 'sessions', 'settings'].filter((n) =>
+      db.objectStoreNames.contains(n)
+    );
+    if (storeNames.length > 0) {
+      const tx = db.transaction(storeNames, 'readwrite');
+      for (const name of storeNames) {
+        tx.objectStore(name).clear();
+      }
+      await txDone(tx);
+    }
+    db.close();
+  } catch (_) {}
+
+  dbInstance = null;
+
+  try {
+    await new Promise((resolve) => {
+      const req = indexedDB.deleteDatabase(DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+  } catch (_) {}
+
+  try {
+    localStorage.removeItem('ptw_timer_state_v1');
+    localStorage.removeItem('ptw_dismissed_quality_sid');
+  } catch (_) {}
 }

@@ -10,6 +10,7 @@ import {
   isValidEmail,
   jsonResponse,
   normalizeEmail,
+  randomAuthDelay,
   readJsonBody
 } from '../../_lib/http.js';
 
@@ -29,26 +30,30 @@ export async function onRequestPost(context) {
   const password = typeof body.password === 'string' ? body.password : '';
 
   if (!isValidEmail(email) || !password) {
+    await randomAuthDelay(800, 2000);
     return errorResponse('帳號或密碼錯誤', 401);
   }
 
   const user = await env.DB.prepare(
-    'SELECT id, email, password_hash, role, is_active FROM users WHERE email = ?'
+    'SELECT id, email, password_hash, role, is_active, token_version FROM users WHERE email = ?'
   )
     .bind(email)
     .first();
 
   if (!user || !user.is_active) {
+    await randomAuthDelay(800, 2000);
     return errorResponse('帳號或密碼錯誤', 401);
   }
 
   const ok = await verifyPassword(password, user.password_hash);
   if (!ok) {
+    await randomAuthDelay(800, 2000);
     return errorResponse('帳號或密碼錯誤', 401);
   }
 
+  const tv = Number(user.token_version || 1);
   const token = await signJwt(
-    { sub: user.id, email: user.email, role: user.role },
+    { sub: user.id, email: user.email, role: user.role, tv },
     env.JWT_SECRET
   );
   return jsonResponse({
