@@ -5,7 +5,9 @@
  */
 
 const DB_NAME = 'pomodoro_task_web';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+
+export const LEDGER_PRESET_CURRENCIES = ['NTD', 'JPY', 'USD', 'CNY', 'EUR', 'HKD'];
 
 export const DEFAULT_SETTINGS = {
   workMinutes: 25,
@@ -28,6 +30,8 @@ export const DEFAULT_SETTINGS = {
   breakEndSoundName: null,
   statsTimeMode: 'focus', // 'focus' | 'cycle'
   dayStartHour: 0, // 0..6
+  showLedgerSummaryBar: true, // Phase 6.1 toggle ledger top summary bar
+  defaultCurrency: 'NTD', // Phase 6.1 ledger default currency
   // Mobile bridge settings
   iosShortcutEnabled: false,
   iosShortcutName: 'PomodoroTimer',
@@ -259,6 +263,20 @@ function openDb() {
       if (!db.objectStoreNames.contains('settings')) {
         db.createObjectStore('settings', { keyPath: 'key' });
       }
+      if (!db.objectStoreNames.contains('ledger_categories')) {
+        const s = db.createObjectStore('ledger_categories', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('syncId', 'syncId', { unique: true });
+        s.createIndex('kind', 'kind', { unique: false });
+        s.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('ledger_entries')) {
+        const s = db.createObjectStore('ledger_entries', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('syncId', 'syncId', { unique: true });
+        s.createIndex('entryDate', 'entryDate', { unique: false });
+        s.createIndex('categoryId', 'categoryId', { unique: false });
+        s.createIndex('status', 'status', { unique: false });
+        s.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
     };
     req.onsuccess = () => {
       dbInstance = req.result;
@@ -347,6 +365,8 @@ export function sanitizeSettings(raw) {
   s.soundMuted = Boolean(s.soundMuted);
   s.statsTimeMode = s.statsTimeMode === 'cycle' ? 'cycle' : 'focus';
   s.dayStartHour = clamp(Math.round(Number(s.dayStartHour) || 0), 0, 6);
+  s.showLedgerSummaryBar = s.showLedgerSummaryBar !== false;
+  s.defaultCurrency = normalizeCurrencyCode(s.defaultCurrency);
   s.iosShortcutEnabled = Boolean(s.iosShortcutEnabled);
   s.iosShortcutName = (typeof s.iosShortcutName === 'string' && s.iosShortcutName.trim())
     ? s.iosShortcutName.trim()
@@ -1347,10 +1367,12 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
 // ---------- Export (Desktop v1.1.0 Compatible) ----------
 
 export async function buildExportBundle() {
-  const [cats, allTasks, allSessions] = await Promise.all([
+  const [cats, allTasks, allSessions, ledgerCats, allLedgerEntries] = await Promise.all([
     listCategories(),
     getAllFromStore('tasks'),
-    getAllFromStore('sessions')
+    getAllFromStore('sessions'),
+    listLedgerCategories(),
+    getAllFromStore('ledger_entries')
   ]);
 
   const catIdBySyncId = new Map(cats.map((c) => [c.syncId, c.id]));
@@ -1402,12 +1424,54 @@ export async function buildExportBundle() {
       focusQuality: s.focusQuality ?? null
     }));
 
+  const lCatIdBySyncId = new Map(ledgerCats.map((c) => [c.syncId, c.id]));
+  const ledgerCategories = ledgerCats.map((c) => ({
+    id: c.id,
+    syncId: c.syncId,
+    name: c.name,
+    kind: c.kind === 'income' ? 'income' : 'expense',
+    color: c.color,
+    sortOrder: c.sortOrder || 0,
+    isHidden: Boolean(c.isHidden),
+    parentSyncId: c.parentSyncId || null,
+    parentId: c.parentSyncId ? (lCatIdBySyncId.get(c.parentSyncId) ?? null) : null
+  }));
+
+  const ledgerEntries = allLedgerEntries
+    .filter((e) => !e.deletedAt)
+    .sort((a, b) => a.id - b.id)
+    .map((e) => ({
+      id: e.id,
+      syncId: e.syncId,
+      entryType: e.entryType === 'income' ? 'income' : 'expense',
+      status: e.status === 'planned' ? 'planned' : 'actual',
+      amount: Number(e.amount) || 0,
+      currency: e.currency || 'NTD',
+      entryDate: e.entryDate,
+      categoryId: e.categoryId ?? null,
+      categorySyncId: e.categorySyncId || null,
+      refCode: e.refCode ?? null,
+      notes: e.notes || '',
+      sortOrder: e.sortOrder || 0,
+      repeatRule: e.repeatRule || 'none',
+      repeatInterval: e.repeatInterval || 1,
+      repeatMaxCount: e.repeatMaxCount ?? null,
+      repeatCurrentIndex: e.repeatCurrentIndex ?? null,
+      repeatSeriesId: e.repeatSeriesId || null,
+      repeatGenerated: Boolean(e.repeatGenerated),
+      remindDaysBefore: e.remindDaysBefore ?? null,
+      createdAt: e.createdAt,
+      updatedAt: e.updatedAt
+    }));
+
   return {
     exportedAt: formatDateTime(),
     version: '1.1.0',
     categories,
     tasks,
-    sessions
+    sessions,
+    ledgerCategories,
+    ledgerEntries
   };
 }
 
@@ -1497,17 +1561,25 @@ export async function importBundle(bundle, mode = 'merge', opts = {}) {
   const inCats = Array.isArray(bundle.categories) ? bundle.categories : [];
   const inTasks = Array.isArray(bundle.tasks) ? bundle.tasks : [];
   const inSessions = Array.isArray(bundle.sessions) ? bundle.sessions : [];
+  const inLedgerCats = Array.isArray(bundle.ledgerCategories) ? bundle.ledgerCategories : [];
+  const inLedgerEntries = Array.isArray(bundle.ledgerEntries) ? bundle.ledgerEntries : [];
 
   const db = await openDb();
-  const tx = db.transaction(['categories', 'tasks', 'sessions'], 'readwrite');
+  const tx = db.transaction(['categories', 'tasks', 'sessions', 'ledger_categories', 'ledger_entries'], 'readwrite');
   const catStore = tx.objectStore('categories');
   const taskStore = tx.objectStore('tasks');
   const sessStore = tx.objectStore('sessions');
+  const ledgerCatStore = tx.objectStore('ledger_categories');
+  const ledgerEntryStore = tx.objectStore('ledger_entries');
 
   if (mode === 'overwrite') {
     await reqToPromise(sessStore.clear());
     await reqToPromise(taskStore.clear());
     await reqToPromise(catStore.clear());
+    if (Array.isArray(bundle.ledgerCategories) || Array.isArray(bundle.ledgerEntries)) {
+      await reqToPromise(ledgerEntryStore.clear());
+      await reqToPromise(ledgerCatStore.clear());
+    }
   }
 
   const existingCats = mode === 'merge' ? (await reqToPromise(catStore.getAll())).filter((c) => !c.deletedAt) : [];
@@ -1654,9 +1726,111 @@ export async function importBundle(bundle, mode = 'merge', opts = {}) {
     sessionsAdded += 1;
   }
 
+  // 4. Ledger Categories & Entries (optional for backward compatibility)
+  let ledgerCategoriesAdded = 0;
+  let ledgerEntriesAdded = 0;
+  if (inLedgerCats.length > 0 || inLedgerEntries.length > 0) {
+    const existingLCats = mode === 'merge' ? (await reqToPromise(ledgerCatStore.getAll())).filter((c) => !c.deletedAt) : [];
+    const existingLEntries = mode === 'merge' ? (await reqToPromise(ledgerEntryStore.getAll())).filter((e) => !e.deletedAt) : [];
+
+    const lCatKeyMap = new Map(existingLCats.map((c) => [`${c.kind === 'income' ? 'income' : 'expense'}\u0000${c.name.trim()}`, c]));
+    const lEntrySigSet = new Set(
+      existingLEntries.map((e) => `${e.entryDate}\u0000${e.entryType}\u0000${e.amount}\u0000${e.currency}\u0000${e.createdAt || ''}`)
+    );
+    const lCatIdMap = new Map();
+    const importedLCatEntries = [];
+
+    for (const lc of inLedgerCats) {
+      const cleanName = String(lc.name || '').trim();
+      if (!cleanName) continue;
+      const kind = lc.kind === 'income' ? 'income' : 'expense';
+      const key = `${kind}\u0000${cleanName}`;
+      const found = lCatKeyMap.get(key);
+      if (found) {
+        lCatIdMap.set(lc.id, { id: found.id, syncId: found.syncId });
+        importedLCatEntries.push({ raw: lc, stored: found, isNew: false });
+      } else {
+        const rec = {
+          syncId: lc.syncId || generateSyncId(),
+          name: cleanName,
+          kind,
+          color: lc.color || '#4a89dc',
+          sortOrder: Number(lc.sortOrder) || 0,
+          isHidden: Boolean(lc.isHidden),
+          parentSyncId: null,
+          updatedAt: refreshTimestamps ? now : (lc.updatedAt || now),
+          deletedAt: null
+        };
+        const newId = await reqToPromise(ledgerCatStore.add(rec));
+        const full = { ...rec, id: newId };
+        lCatKeyMap.set(key, full);
+        lCatIdMap.set(lc.id, { id: newId, syncId: rec.syncId });
+        importedLCatEntries.push({ raw: lc, stored: full, isNew: true });
+        ledgerCategoriesAdded += 1;
+      }
+    }
+
+    const importedLSyncMap = new Map();
+    for (const item of importedLCatEntries) {
+      if (item.raw.syncId) importedLSyncMap.set(item.raw.syncId, item.stored.syncId);
+    }
+    const knownLSyncIds = new Set([...lCatKeyMap.values()].map((x) => x.syncId));
+    for (const item of importedLCatEntries) {
+      if (!item.isNew && item.stored.parentSyncId) continue;
+      let resolvedParentSyncId = null;
+      if (item.raw.parentId != null && lCatIdMap.has(item.raw.parentId)) {
+        resolvedParentSyncId = lCatIdMap.get(item.raw.parentId).syncId;
+      } else if (item.raw.parentSyncId) {
+        const mapped = importedLSyncMap.get(item.raw.parentSyncId) || item.raw.parentSyncId;
+        if (knownLSyncIds.has(mapped)) resolvedParentSyncId = mapped;
+      }
+      if (resolvedParentSyncId && resolvedParentSyncId !== item.stored.syncId) {
+        item.stored.parentSyncId = resolvedParentSyncId;
+        ledgerCatStore.put(item.stored);
+      }
+    }
+
+    for (const le of inLedgerEntries) {
+      const entryType = le.entryType === 'income' ? 'income' : 'expense';
+      const amount = normalizeLedgerAmount(le.amount);
+      const currency = normalizeCurrencyCode(le.currency);
+      const entryDate = parseYmd(le.entryDate) ? le.entryDate.trim() : formatYmd(new Date());
+      const sig = `${entryDate}\u0000${entryType}\u0000${amount}\u0000${currency}\u0000${le.createdAt || ''}`;
+      if (mode === 'merge' && lEntrySigSet.has(sig)) continue;
+      const mappedCat = le.categoryId != null ? lCatIdMap.get(le.categoryId) : null;
+      const { repeatRule, repeatInterval } = normalizeLedgerRepeat(le.repeatRule, le.repeatInterval);
+      const rec = {
+        syncId: le.syncId || generateSyncId(),
+        entryType,
+        status: le.status === 'planned' ? 'planned' : 'actual',
+        amount,
+        currency,
+        entryDate,
+        categoryId: mappedCat ? mappedCat.id : null,
+        categorySyncId: mappedCat ? mappedCat.syncId : (le.categorySyncId || null),
+        refCode: normalizeRefCode(le.refCode),
+        notes: String(le.notes || ''),
+        sortOrder: Number(le.sortOrder) || 0,
+        repeatRule,
+        repeatInterval,
+        repeatMaxCount: normalizePositiveNullableInt(le.repeatMaxCount, 999),
+        repeatCurrentIndex: normalizePositiveNullableInt(le.repeatCurrentIndex, 999),
+        repeatSeriesId: le.repeatSeriesId || null,
+        repeatGenerated: Boolean(le.repeatGenerated),
+        remindDaysBefore: normalizeNonNegativeNullableInt(le.remindDaysBefore, 365),
+        createdAt: le.createdAt || now,
+        updatedAt: refreshTimestamps ? now : (le.updatedAt || now),
+        deletedAt: null
+      };
+      await reqToPromise(ledgerEntryStore.add(rec));
+      lEntrySigSet.add(sig);
+      ledgerEntriesAdded += 1;
+    }
+  }
+
   await txDone(tx);
   notifyLocalMutation('import');
-  return { categoriesAdded, tasksAdded, sessionsAdded };
+  return { categoriesAdded, tasksAdded, sessionsAdded, ledgerCategoriesAdded, ledgerEntriesAdded };
 }
 
 // ---------- Cloud Sync Primitives & Pre-Sync Safety Snapshots ----------
@@ -1680,7 +1854,8 @@ export async function saveSyncMeta(meta) {
       token: meta.token || null,
       user: meta.user || null,
       lastSyncAt: meta.lastSyncAt || null,
-      lastLocalSyncAt: meta.lastLocalSyncAt || null
+      lastLocalSyncAt: meta.lastLocalSyncAt || null,
+      ledgerSyncAllowed: meta.ledgerSyncAllowed ?? null
     },
     updatedAt: formatDateTime()
   });
@@ -1692,14 +1867,17 @@ export async function clearSyncMeta() {
 }
 
 export async function collectLocalChangesSince(lastLocalSyncAt) {
-  const [cats, tasks, sessions] = await Promise.all([
+  const [cats, tasks, sessions, ledgerCats, ledgerEntries] = await Promise.all([
     getAllFromStore('categories'),
     getAllFromStore('tasks'),
-    getAllFromStore('sessions')
+    getAllFromStore('sessions'),
+    getAllFromStore('ledger_categories'),
+    getAllFromStore('ledger_entries')
   ]);
 
   const catSyncById = new Map(cats.map((c) => [c.id, c.syncId]));
   const taskSyncById = new Map(tasks.map((t) => [t.id, t.syncId]));
+  const lCatSyncById = new Map(ledgerCats.map((c) => [c.id, c.syncId]));
 
   const isChanged = (r) => !lastLocalSyncAt || !r.updatedAt || r.updatedAt >= lastLocalSyncAt;
 
@@ -1746,6 +1924,39 @@ export async function collectLocalChangesSince(lastLocalSyncAt) {
       focusQuality: s.focusQuality || null,
       updatedAt: s.updatedAt || s.endedAt,
       deletedAt: s.deletedAt || null
+    })),
+    ledgerCategories: ledgerCats.filter(isChanged).map((c) => ({
+      syncId: c.syncId,
+      name: c.name,
+      kind: c.kind === 'income' ? 'income' : 'expense',
+      color: c.color || '#4a89dc',
+      sortOrder: c.sortOrder || 0,
+      isHidden: Boolean(c.isHidden),
+      parentSyncId: c.parentSyncId || null,
+      updatedAt: c.updatedAt,
+      deletedAt: c.deletedAt || null
+    })),
+    ledgerEntries: ledgerEntries.filter(isChanged).map((e) => ({
+      syncId: e.syncId,
+      entryType: e.entryType === 'income' ? 'income' : 'expense',
+      status: e.status === 'planned' ? 'planned' : 'actual',
+      amount: normalizeLedgerAmount(e.amount),
+      currency: normalizeCurrencyCode(e.currency),
+      entryDate: e.entryDate,
+      categorySyncId: e.categorySyncId || (e.categoryId != null ? (lCatSyncById.get(e.categoryId) || null) : null),
+      refCode: e.refCode || null,
+      notes: e.notes || '',
+      sortOrder: e.sortOrder || 0,
+      repeatRule: e.repeatRule || 'none',
+      repeatInterval: e.repeatInterval || 1,
+      repeatMaxCount: e.repeatMaxCount ?? null,
+      repeatCurrentIndex: e.repeatCurrentIndex ?? null,
+      repeatSeriesId: e.repeatSeriesId || null,
+      repeatGenerated: Boolean(e.repeatGenerated),
+      remindDaysBefore: e.remindDaysBefore ?? null,
+      createdAt: e.createdAt,
+      updatedAt: e.updatedAt,
+      deletedAt: e.deletedAt || null
     }))
   };
 }
@@ -1788,20 +1999,32 @@ export async function applyRemoteChanges(remote) {
   const inCats = Array.isArray(remote?.categories) ? remote.categories : [];
   const inTasks = Array.isArray(remote?.tasks) ? remote.tasks : [];
   const inSessions = Array.isArray(remote?.sessions) ? remote.sessions : [];
+  const inLedgerCats = Array.isArray(remote?.ledgerCategories) ? remote.ledgerCategories : [];
+  const inLedgerEntries = Array.isArray(remote?.ledgerEntries) ? remote.ledgerEntries : [];
 
-  if (!inCats.length && !inTasks.length && !inSessions.length) {
-    return { categoriesApplied: 0, tasksApplied: 0, sessionsApplied: 0 };
+  if (!inCats.length && !inTasks.length && !inSessions.length && !inLedgerCats.length && !inLedgerEntries.length) {
+    return {
+      categoriesApplied: 0,
+      tasksApplied: 0,
+      sessionsApplied: 0,
+      ledgerCategoriesApplied: 0,
+      ledgerEntriesApplied: 0
+    };
   }
 
   const db = await openDb();
-  const tx = db.transaction(['categories', 'tasks', 'sessions'], 'readwrite');
+  const tx = db.transaction(['categories', 'tasks', 'sessions', 'ledger_categories', 'ledger_entries'], 'readwrite');
   const catStore = tx.objectStore('categories');
   const taskStore = tx.objectStore('tasks');
   const sessStore = tx.objectStore('sessions');
+  const ledgerCatStore = tx.objectStore('ledger_categories');
+  const ledgerEntryStore = tx.objectStore('ledger_entries');
 
   let categoriesApplied = 0;
   let tasksApplied = 0;
   let sessionsApplied = 0;
+  let ledgerCategoriesApplied = 0;
+  let ledgerEntriesApplied = 0;
 
   // 1. Categories
   const localCats = await reqToPromise(catStore.getAll());
@@ -2003,8 +2226,168 @@ export async function applyRemoteChanges(remote) {
     }
   }
 
+  // 4. Ledger Categories
+  if (inLedgerCats.length > 0 || inLedgerEntries.length > 0) {
+    const localLCats = await reqToPromise(ledgerCatStore.getAll());
+    const lCatBySyncId = new Map(localLCats.map((c) => [c.syncId, c]));
+    const activeLCatByKey = new Map(
+      localLCats
+        .filter((c) => !c.deletedAt)
+        .map((c) => [`${c.kind === 'income' ? 'income' : 'expense'}\u0000${String(c.name || '').trim()}`, c])
+    );
+
+    for (const rlc of inLedgerCats) {
+      if (!rlc || !rlc.syncId) continue;
+      const kind = rlc.kind === 'income' ? 'income' : 'expense';
+      const nameKey = `${kind}\u0000${String(rlc.name || '').trim()}`;
+      const existing = lCatBySyncId.get(rlc.syncId);
+      if (existing) {
+        if (!existing.updatedAt || (rlc.updatedAt && rlc.updatedAt >= existing.updatedAt)) {
+          const prevKey = `${existing.kind === 'income' ? 'income' : 'expense'}\u0000${String(existing.name || '').trim()}`;
+          const merged = {
+            ...existing,
+            name: rlc.name,
+            kind,
+            color: rlc.color || existing.color || '#4a89dc',
+            sortOrder: rlc.sortOrder || 0,
+            isHidden: Boolean(rlc.isHidden),
+            parentSyncId: rlc.parentSyncId && rlc.parentSyncId !== rlc.syncId ? rlc.parentSyncId : null,
+            updatedAt: rlc.updatedAt,
+            deletedAt: rlc.deletedAt || null
+          };
+          ledgerCatStore.put(merged);
+          lCatBySyncId.set(rlc.syncId, merged);
+          if (prevKey && activeLCatByKey.get(prevKey)?.id === existing.id) {
+            activeLCatByKey.delete(prevKey);
+          }
+          if (!merged.deletedAt) activeLCatByKey.set(nameKey, merged);
+          ledgerCategoriesApplied += 1;
+        }
+      } else if (!rlc.deletedAt && activeLCatByKey.has(nameKey)) {
+        const same = activeLCatByKey.get(nameKey);
+        const oldSyncId = same.syncId;
+        const merged = {
+          ...same,
+          syncId: rlc.syncId,
+          color: rlc.color || same.color,
+          sortOrder: rlc.sortOrder ?? same.sortOrder,
+          isHidden: Boolean(rlc.isHidden),
+          parentSyncId: rlc.parentSyncId && rlc.parentSyncId !== rlc.syncId ? rlc.parentSyncId : (same.parentSyncId || null),
+          updatedAt: rlc.updatedAt > same.updatedAt ? rlc.updatedAt : same.updatedAt,
+          deletedAt: null
+        };
+        ledgerCatStore.put(merged);
+        if (oldSyncId && oldSyncId !== rlc.syncId) {
+          for (const lc of localLCats) {
+            if (!lc.deletedAt && lc.parentSyncId === oldSyncId && lc.id !== merged.id) {
+              lc.parentSyncId = rlc.syncId;
+              ledgerCatStore.put(lc);
+            }
+          }
+          lCatBySyncId.set(oldSyncId, merged);
+        }
+        lCatBySyncId.set(rlc.syncId, merged);
+        activeLCatByKey.set(nameKey, merged);
+        ledgerCategoriesApplied += 1;
+      } else {
+        const rec = {
+          syncId: rlc.syncId,
+          name: rlc.name,
+          kind,
+          color: rlc.color || '#4a89dc',
+          sortOrder: rlc.sortOrder || 0,
+          isHidden: Boolean(rlc.isHidden),
+          parentSyncId: rlc.parentSyncId && rlc.parentSyncId !== rlc.syncId ? rlc.parentSyncId : null,
+          updatedAt: rlc.updatedAt,
+          deletedAt: rlc.deletedAt || null
+        };
+        const newId = await reqToPromise(ledgerCatStore.add(rec));
+        const stored = { ...rec, id: newId };
+        lCatBySyncId.set(rlc.syncId, stored);
+        if (!stored.deletedAt) activeLCatByKey.set(nameKey, stored);
+        ledgerCategoriesApplied += 1;
+      }
+    }
+
+    // 5. Ledger Entries
+    if (inLedgerEntries.length > 0) {
+      const localLEntries = await reqToPromise(ledgerEntryStore.getAll());
+      const lEntryBySyncId = new Map(localLEntries.map((e) => [e.syncId, e]));
+
+      for (const rle of inLedgerEntries) {
+        if (!rle || !rle.syncId) continue;
+        const mappedCat = rle.categorySyncId ? lCatBySyncId.get(rle.categorySyncId) : null;
+        const categoryId = mappedCat && !mappedCat.deletedAt ? mappedCat.id : null;
+        const existing = lEntryBySyncId.get(rle.syncId);
+        if (existing) {
+          if (!existing.updatedAt || (rle.updatedAt && rle.updatedAt >= existing.updatedAt)) {
+            const merged = {
+              ...existing,
+              entryType: rle.entryType === 'income' ? 'income' : 'expense',
+              status: rle.status === 'planned' ? 'planned' : 'actual',
+              amount: normalizeLedgerAmount(rle.amount),
+              currency: normalizeCurrencyCode(rle.currency),
+              entryDate: rle.entryDate || existing.entryDate,
+              categoryId,
+              categorySyncId: rle.categorySyncId || null,
+              refCode: rle.refCode || null,
+              notes: rle.notes || '',
+              sortOrder: rle.sortOrder || 0,
+              repeatRule: rle.repeatRule || 'none',
+              repeatInterval: rle.repeatInterval || 1,
+              repeatMaxCount: rle.repeatMaxCount ?? null,
+              repeatCurrentIndex: rle.repeatCurrentIndex ?? null,
+              repeatSeriesId: rle.repeatSeriesId || null,
+              repeatGenerated: Boolean(rle.repeatGenerated),
+              remindDaysBefore: rle.remindDaysBefore ?? null,
+              createdAt: rle.createdAt || existing.createdAt,
+              updatedAt: rle.updatedAt,
+              deletedAt: rle.deletedAt || null
+            };
+            ledgerEntryStore.put(merged);
+            lEntryBySyncId.set(rle.syncId, merged);
+            ledgerEntriesApplied += 1;
+          }
+        } else {
+          const rec = {
+            syncId: rle.syncId,
+            entryType: rle.entryType === 'income' ? 'income' : 'expense',
+            status: rle.status === 'planned' ? 'planned' : 'actual',
+            amount: normalizeLedgerAmount(rle.amount),
+            currency: normalizeCurrencyCode(rle.currency),
+            entryDate: rle.entryDate || formatYmd(new Date()),
+            categoryId,
+            categorySyncId: rle.categorySyncId || null,
+            refCode: rle.refCode || null,
+            notes: rle.notes || '',
+            sortOrder: rle.sortOrder || 0,
+            repeatRule: rle.repeatRule || 'none',
+            repeatInterval: rle.repeatInterval || 1,
+            repeatMaxCount: rle.repeatMaxCount ?? null,
+            repeatCurrentIndex: rle.repeatCurrentIndex ?? null,
+            repeatSeriesId: rle.repeatSeriesId || null,
+            repeatGenerated: Boolean(rle.repeatGenerated),
+            remindDaysBefore: rle.remindDaysBefore ?? null,
+            createdAt: rle.createdAt || rle.updatedAt,
+            updatedAt: rle.updatedAt,
+            deletedAt: rle.deletedAt || null
+          };
+          const newId = await reqToPromise(ledgerEntryStore.add(rec));
+          lEntryBySyncId.set(rle.syncId, { ...rec, id: newId });
+          ledgerEntriesApplied += 1;
+        }
+      }
+    }
+  }
+
   await txDone(tx);
-  return { categoriesApplied, tasksApplied, sessionsApplied };
+  return {
+    categoriesApplied,
+    tasksApplied,
+    sessionsApplied,
+    ledgerCategoriesApplied,
+    ledgerEntriesApplied
+  };
 }
 
 export async function saveSafetySnapshot(reason = 'pre-sync') {
@@ -2064,7 +2447,7 @@ export async function getStatsSnapshot() {
 export async function clearAllLocalData() {
   try {
     const db = await openDb();
-    const storeNames = ['categories', 'tasks', 'sessions', 'settings'].filter((n) =>
+    const storeNames = ['categories', 'tasks', 'sessions', 'settings', 'ledger_categories', 'ledger_entries'].filter((n) =>
       db.objectStoreNames.contains(n)
     );
     if (storeNames.length > 0) {
@@ -2093,5 +2476,924 @@ export async function clearAllLocalData() {
     localStorage.removeItem('ptw_dismissed_quality_sid');
     localStorage.removeItem('ptw_custom_stats_presets_v1');
     localStorage.removeItem('ptw_custom_stats_state_v1');
+    localStorage.removeItem('ptw_ledger_view_state_v1');
   } catch (_) {}
+}
+
+// ============================================================
+// Phase 6.1: Independent Ledger (記帳本) Storage Layer
+// ============================================================
+
+export function normalizeCurrencyCode(val, fallback = 'NTD') {
+  if (typeof val !== 'string') return fallback;
+  const cleaned = val.trim().toUpperCase().replace(/[^A-Z0-9$€£¥]/g, '').slice(0, 8);
+  return cleaned || fallback;
+}
+
+export function normalizeLedgerAmount(val) {
+  if (typeof val === 'string') {
+    val = val.replace(/,/g, '').trim();
+  }
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(n * 10000) / 10000;
+}
+
+function normalizeLedgerRepeat(rule, interval) {
+  const valid = ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom_days'];
+  const r = valid.includes(rule) ? rule : 'none';
+  const iv = clamp(Math.round(Number(interval) || 1), 1, 365);
+  return { repeatRule: r, repeatInterval: iv };
+}
+
+function normalizePositiveNullableInt(val, max = 999) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 1) return null;
+  return clamp(Math.round(n), 1, max);
+}
+
+function normalizeNonNegativeNullableInt(val, max = 365) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return clamp(Math.round(n), 0, max);
+}
+
+/**
+ * Compute next ledger cycle date based strictly on the ORIGINAL scheduled entryDate
+ * (prevents billing date drift when marking a bill paid early).
+ */
+export function computeNextLedgerDate(entryDateStr, rule, interval = 1) {
+  const base = parseYmd(entryDateStr) || new Date();
+  switch (rule) {
+    case 'daily':
+      return formatYmd(addDays(base, 1));
+    case 'weekly':
+      return formatYmd(addDays(base, 7));
+    case 'monthly': {
+      const ny = base.getMonth() === 11 ? base.getFullYear() + 1 : base.getFullYear();
+      const nm = base.getMonth() === 11 ? 0 : base.getMonth() + 1;
+      const maxDay = new Date(ny, nm + 1, 0).getDate();
+      const day = Math.min(base.getDate(), maxDay);
+      return formatYmd(new Date(ny, nm, day));
+    }
+    case 'yearly': {
+      const ny = base.getFullYear() + 1;
+      const m = base.getMonth();
+      const maxDay = new Date(ny, m + 1, 0).getDate();
+      const day = Math.min(base.getDate(), maxDay);
+      return formatYmd(new Date(ny, m, day));
+    }
+    case 'custom_days': {
+      const iv = clamp(Math.round(Number(interval) || 1), 1, 365);
+      return formatYmd(addDays(base, iv));
+    }
+    default:
+      return null;
+  }
+}
+
+const DEFAULT_LEDGER_CATEGORIES = [
+  { name: '餐飲', kind: 'expense', color: '#ef4444', sortOrder: 1 },
+  { name: '交通', kind: 'expense', color: '#3b82f6', sortOrder: 2 },
+  { name: '購物', kind: 'expense', color: '#f59e0b', sortOrder: 3 },
+  { name: '生活帳單', kind: 'expense', color: '#8b5cf6', sortOrder: 4 },
+  { name: '娛樂', kind: 'expense', color: '#ec4899', sortOrder: 5 },
+  { name: '薪資', kind: 'income', color: '#10b981', sortOrder: 1 },
+  { name: '獎金', kind: 'income', color: '#14b8a6', sortOrder: 2 },
+  { name: '投資', kind: 'income', color: '#0ea5e9', sortOrder: 3 },
+  { name: '其他收入', kind: 'income', color: '#64748b', sortOrder: 4 }
+];
+
+export async function ensureDefaultLedgerCategories() {
+  const existing = await getAllFromStore('ledger_categories');
+  if (existing.length > 0) return false;
+  const db = await openDb();
+  const now = formatDateTime();
+  const tx = db.transaction('ledger_categories', 'readwrite');
+  const store = tx.objectStore('ledger_categories');
+  for (const d of DEFAULT_LEDGER_CATEGORIES) {
+    store.add({
+      syncId: generateSyncId(),
+      name: d.name,
+      kind: d.kind,
+      color: d.color,
+      sortOrder: d.sortOrder,
+      isHidden: false,
+      parentSyncId: null,
+      updatedAt: now,
+      deletedAt: null
+    });
+  }
+  await txDone(tx);
+  return true;
+}
+
+export async function pruneUnusedDefaultLedgerCategories(remoteLedgerCategories = []) {
+  if (!Array.isArray(remoteLedgerCategories) || remoteLedgerCategories.length === 0) return 0;
+  const defaultKeys = new Set(DEFAULT_LEDGER_CATEGORIES.map((d) => `${d.kind}\u0000${d.name}`));
+  const remoteSyncIds = new Set(remoteLedgerCategories.map((c) => c && c.syncId).filter(Boolean));
+
+  const db = await openDb();
+  const tx = db.transaction(['ledger_categories', 'ledger_entries'], 'readwrite');
+  const catStore = tx.objectStore('ledger_categories');
+  const entryStore = tx.objectStore('ledger_entries');
+  const [cats, entries] = await Promise.all([
+    reqToPromise(catStore.getAll()),
+    reqToPromise(entryStore.getAll())
+  ]);
+
+  const usedCatIds = new Set(
+    entries.filter((e) => !e.deletedAt && e.categoryId != null).map((e) => e.categoryId)
+  );
+
+  let pruned = 0;
+  for (const c of cats) {
+    const key = `${c.kind === 'income' ? 'income' : 'expense'}\u0000${String(c.name || '').trim()}`;
+    if (!c.deletedAt && defaultKeys.has(key) && !remoteSyncIds.has(c.syncId) && !usedCatIds.has(c.id)) {
+      catStore.delete(c.id);
+      pruned += 1;
+    }
+  }
+  await txDone(tx);
+  return pruned;
+}
+
+export async function listLedgerCategories(kind = null) {
+  const all = await getAllFromStore('ledger_categories');
+  return all
+    .filter((c) => !c.deletedAt && (!kind || c.kind === kind))
+    .sort((a, b) => (a.sortOrder - b.sortOrder) || (a.id - b.id));
+}
+
+export async function createLedgerCategory({ name, kind = 'expense', color = '#4a89dc', parentSyncId = null }) {
+  const clean = String(name || '').trim();
+  if (!clean) throw new Error('分類名稱不可空白');
+  const cleanKind = kind === 'income' ? 'income' : 'expense';
+  const existing = await listLedgerCategories();
+  let resolvedParentSyncId = null;
+  let finalKind = cleanKind;
+
+  if (parentSyncId) {
+    const parent = existing.find((c) => c.syncId === parentSyncId);
+    if (!parent) throw new Error('指定的上層分類不存在');
+    if (parent.parentSyncId) throw new Error('帳本分類最多支援 2 層（大類 → 子類）');
+    resolvedParentSyncId = parent.syncId;
+    finalKind = parent.kind === 'income' ? 'income' : 'expense';
+  }
+
+  const sameGroup = existing.filter(
+    (c) => c.kind === finalKind && (c.parentSyncId || null) === resolvedParentSyncId
+  );
+  if (sameGroup.some((c) => c.name.trim().toLowerCase() === clean.toLowerCase())) {
+    throw new Error('同層已有相同名稱的帳本分類');
+  }
+  const maxOrder = sameGroup.reduce((m, c) => Math.max(m, c.sortOrder || 0), 0);
+
+  const now = formatDateTime();
+  const rec = {
+    syncId: generateSyncId(),
+    name: clean.slice(0, 100),
+    kind: finalKind,
+    color: color || '#4a89dc',
+    sortOrder: maxOrder + 1,
+    isHidden: false,
+    parentSyncId: resolvedParentSyncId,
+    updatedAt: now,
+    deletedAt: null
+  };
+  const db = await openDb();
+  const tx = db.transaction('ledger_categories', 'readwrite');
+  const id = await reqToPromise(tx.objectStore('ledger_categories').add(rec));
+  await txDone(tx);
+  notifyLocalMutation('ledger_category_create');
+  return { ...rec, id };
+}
+
+export async function updateLedgerCategory({ id, name, color, sortOrder, isHidden, parentSyncId }) {
+  const existing = await getById('ledger_categories', id);
+  if (!existing || existing.deletedAt) throw new Error('找不到該帳本分類');
+
+  const all = await listLedgerCategories();
+  const cleanName = name !== undefined ? String(name).trim() : existing.name;
+  if (!cleanName) throw new Error('分類名稱不可空白');
+
+  let nextParentSyncId = existing.parentSyncId || null;
+  if (parentSyncId !== undefined) {
+    if (!parentSyncId) {
+      nextParentSyncId = null;
+    } else {
+      if (parentSyncId === existing.syncId) throw new Error('不可將分類設為自己的子分類');
+      const hasChildren = all.some((c) => c.parentSyncId === existing.syncId);
+      if (hasChildren) throw new Error('此大類已有子分類，無法移至其他大類下');
+      const parent = all.find((c) => c.syncId === parentSyncId);
+      if (!parent || parent.parentSyncId) throw new Error('上層分類不合法');
+      if (parent.kind !== existing.kind) throw new Error('子分類須與上層大類同為支出或收入');
+      nextParentSyncId = parent.syncId;
+    }
+  }
+
+  const now = formatDateTime();
+  const updated = {
+    ...existing,
+    name: cleanName.slice(0, 100),
+    color: color !== undefined ? (color || existing.color) : existing.color,
+    sortOrder: sortOrder !== undefined ? (Number(sortOrder) || 0) : existing.sortOrder,
+    isHidden: isHidden !== undefined ? Boolean(isHidden) : Boolean(existing.isHidden),
+    parentSyncId: nextParentSyncId,
+    updatedAt: now
+  };
+  const db = await openDb();
+  const tx = db.transaction('ledger_categories', 'readwrite');
+  tx.objectStore('ledger_categories').put(updated);
+  await txDone(tx);
+  notifyLocalMutation('ledger_category_update');
+  return updated;
+}
+
+export async function deleteLedgerCategory(id) {
+  const existing = await getById('ledger_categories', id);
+  if (!existing || existing.deletedAt) return false;
+
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction(['ledger_categories', 'ledger_entries'], 'readwrite');
+  const catStore = tx.objectStore('ledger_categories');
+  const entryStore = tx.objectStore('ledger_entries');
+  const [allCats, allEntries] = await Promise.all([
+    reqToPromise(catStore.getAll()),
+    reqToPromise(entryStore.getAll())
+  ]);
+
+  // Determine fallback parent if deleting a child category
+  const parentCat = existing.parentSyncId
+    ? allCats.find((c) => !c.deletedAt && c.syncId === existing.parentSyncId)
+    : null;
+
+  // Soft delete target category
+  catStore.put({ ...existing, deletedAt: now, updatedAt: now });
+
+  // If deleting a parent category, promote its children to top-level
+  for (const c of allCats) {
+    if (!c.deletedAt && c.parentSyncId === existing.syncId) {
+      catStore.put({ ...c, parentSyncId: null, updatedAt: now });
+    }
+  }
+
+  // Reassign entries referencing this category
+  for (const e of allEntries) {
+    if (!e.deletedAt && (e.categoryId === id || e.categorySyncId === existing.syncId)) {
+      entryStore.put({
+        ...e,
+        categoryId: parentCat ? parentCat.id : null,
+        categorySyncId: parentCat ? parentCat.syncId : null,
+        updatedAt: now
+      });
+    }
+  }
+
+  await txDone(tx);
+  notifyLocalMutation('ledger_category_delete');
+  return true;
+}
+
+export async function reorderLedgerCategories(orderedIds) {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction('ledger_categories', 'readwrite');
+  const store = tx.objectStore('ledger_categories');
+  const all = await reqToPromise(store.getAll());
+  const byId = new Map(all.map((c) => [c.id, c]));
+  orderedIds.forEach((cid, idx) => {
+    const rec = byId.get(cid);
+    if (rec && !rec.deletedAt) {
+      store.put({ ...rec, sortOrder: idx + 1, updatedAt: now });
+    }
+  });
+  await txDone(tx);
+  notifyLocalMutation('ledger_category_reorder');
+}
+
+export async function moveLedgerCategoryUp(id) {
+  const target = await getById('ledger_categories', id);
+  if (!target || target.deletedAt) return false;
+  const all = await listLedgerCategories(target.kind);
+  const siblings = all.filter((c) => (c.parentSyncId || null) === (target.parentSyncId || null));
+  const idx = siblings.findIndex((c) => c.id === id);
+  if (idx <= 0) return false;
+  const ids = siblings.map((c) => c.id);
+  [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+  await reorderLedgerCategories(ids);
+  return true;
+}
+
+export async function createLedgerEntry(input) {
+  const amount = normalizeLedgerAmount(input.amount);
+  if (!(amount > 0)) throw new Error('請輸入大於 0 的金額');
+
+  const entryType = input.entryType === 'income' ? 'income' : 'expense';
+  const status = input.status === 'planned' ? 'planned' : 'actual';
+  const currency = normalizeCurrencyCode(input.currency, 'NTD');
+  const entryDate = parseYmd(input.entryDate) ? input.entryDate.trim() : formatYmd(new Date());
+  const { repeatRule, repeatInterval } = normalizeLedgerRepeat(input.repeatRule, input.repeatInterval);
+  const repeatMaxCount = repeatRule === 'none' ? null : normalizePositiveNullableInt(input.repeatMaxCount, 999);
+  const repeatCurrentIndex = repeatRule === 'none'
+    ? null
+    : (normalizePositiveNullableInt(input.repeatCurrentIndex, 999) || (repeatMaxCount ? 1 : null));
+  const repeatSeriesId = repeatRule === 'none' ? null : (input.repeatSeriesId || generateSyncId());
+  const remindDaysBefore = status === 'planned'
+    ? normalizeNonNegativeNullableInt(input.remindDaysBefore, 365)
+    : null;
+
+  let categoryId = input.categoryId != null ? Number(input.categoryId) : null;
+  let categorySyncId = null;
+  if (categoryId) {
+    const cat = await getById('ledger_categories', categoryId);
+    if (cat && !cat.deletedAt) {
+      categorySyncId = cat.syncId;
+    } else {
+      categoryId = null;
+    }
+  }
+
+  const now = formatDateTime();
+  const rec = {
+    syncId: generateSyncId(),
+    entryType,
+    status,
+    amount,
+    currency,
+    entryDate,
+    categoryId,
+    categorySyncId,
+    refCode: normalizeRefCode(input.refCode),
+    notes: String(input.notes || ''),
+    sortOrder: Number(input.sortOrder) || 0,
+    repeatRule,
+    repeatInterval,
+    repeatMaxCount,
+    repeatCurrentIndex,
+    repeatSeriesId,
+    repeatGenerated: false,
+    remindDaysBefore,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('ledger_entries', 'readwrite');
+  const id = await reqToPromise(tx.objectStore('ledger_entries').add(rec));
+  await txDone(tx);
+  notifyLocalMutation('ledger_entry_create');
+  return { ...rec, id };
+}
+
+export async function updateLedgerEntry(input) {
+  const existing = await getById('ledger_entries', input.id);
+  if (!existing || existing.deletedAt) throw new Error('找不到該筆收支紀錄');
+
+  const amount = input.amount !== undefined ? normalizeLedgerAmount(input.amount) : existing.amount;
+  if (!(amount > 0)) throw new Error('請輸入大於 0 的金額');
+
+  const entryType = input.entryType !== undefined
+    ? (input.entryType === 'income' ? 'income' : 'expense')
+    : existing.entryType;
+  const status = input.status !== undefined
+    ? (input.status === 'planned' ? 'planned' : 'actual')
+    : existing.status;
+  const currency = input.currency !== undefined
+    ? normalizeCurrencyCode(input.currency, existing.currency || 'NTD')
+    : existing.currency;
+  const entryDate = input.entryDate !== undefined && parseYmd(input.entryDate)
+    ? input.entryDate.trim()
+    : existing.entryDate;
+
+  const { repeatRule, repeatInterval } = normalizeLedgerRepeat(
+    input.repeatRule !== undefined ? input.repeatRule : existing.repeatRule,
+    input.repeatInterval !== undefined ? input.repeatInterval : existing.repeatInterval
+  );
+  const repeatMaxCount = repeatRule === 'none'
+    ? null
+    : (input.repeatMaxCount !== undefined ? normalizePositiveNullableInt(input.repeatMaxCount, 999) : existing.repeatMaxCount);
+  const repeatCurrentIndex = repeatRule === 'none'
+    ? null
+    : (input.repeatCurrentIndex !== undefined
+      ? normalizePositiveNullableInt(input.repeatCurrentIndex, 999)
+      : (existing.repeatCurrentIndex || (repeatMaxCount ? 1 : null)));
+  const repeatSeriesId = repeatRule === 'none'
+    ? null
+    : (existing.repeatSeriesId || generateSyncId());
+  const remindDaysBefore = input.remindDaysBefore !== undefined
+    ? normalizeNonNegativeNullableInt(input.remindDaysBefore, 365)
+    : existing.remindDaysBefore;
+
+  let categoryId = input.categoryId !== undefined ? (input.categoryId != null ? Number(input.categoryId) : null) : existing.categoryId;
+  let categorySyncId = existing.categorySyncId || null;
+  if (input.categoryId !== undefined) {
+    if (categoryId) {
+      const cat = await getById('ledger_categories', categoryId);
+      if (cat && !cat.deletedAt) {
+        categorySyncId = cat.syncId;
+      } else {
+        categoryId = null;
+        categorySyncId = null;
+      }
+    } else {
+      categorySyncId = null;
+    }
+  }
+
+  const now = formatDateTime();
+  const updated = {
+    ...existing,
+    entryType,
+    status,
+    amount,
+    currency,
+    entryDate,
+    categoryId,
+    categorySyncId,
+    refCode: input.refCode !== undefined ? normalizeRefCode(input.refCode) : existing.refCode,
+    notes: input.notes !== undefined ? String(input.notes || '') : existing.notes,
+    repeatRule,
+    repeatInterval,
+    repeatMaxCount,
+    repeatCurrentIndex,
+    repeatSeriesId,
+    repeatGenerated: repeatRule === 'none' ? false : Boolean(existing.repeatGenerated),
+    remindDaysBefore,
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('ledger_entries', 'readwrite');
+  tx.objectStore('ledger_entries').put(updated);
+  await txDone(tx);
+  notifyLocalMutation('ledger_entry_update');
+  return updated;
+}
+
+export async function deleteLedgerEntry(id) {
+  const existing = await getById('ledger_entries', id);
+  if (!existing || existing.deletedAt) return false;
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction('ledger_entries', 'readwrite');
+  tx.objectStore('ledger_entries').put({ ...existing, deletedAt: now, updatedAt: now });
+  await txDone(tx);
+  notifyLocalMutation('ledger_entry_delete');
+  return true;
+}
+
+export async function reorderLedgerEntries(orderedIds) {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction('ledger_entries', 'readwrite');
+  const store = tx.objectStore('ledger_entries');
+  const all = await reqToPromise(store.getAll());
+  const byId = new Map(all.map((e) => [e.id, e]));
+  orderedIds.forEach((eid, idx) => {
+    const rec = byId.get(eid);
+    if (rec && !rec.deletedAt) {
+      store.put({ ...rec, sortOrder: idx + 1, updatedAt: now });
+    }
+  });
+  await txDone(tx);
+  notifyLocalMutation('ledger_entry_reorder');
+}
+
+/**
+ * Mark a planned ledger entry as paid (status -> 'actual', entryDate -> todayStr).
+ * If repeatRule is set and installment limit is not reached, spawns the next 'planned' entry
+ * strictly computed from the ORIGINAL entryDate (so billing day never drifts).
+ */
+export async function markLedgerEntryPaid(id, todayStr) {
+  const existing = await getById('ledger_entries', id);
+  if (!existing || existing.deletedAt) throw new Error('找不到該筆預約收支');
+
+  const actualDate = parseYmd(todayStr) ? todayStr.trim() : formatYmd(new Date());
+  const origDate = existing.entryDate;
+  const now = formatDateTime();
+
+  let nextEntry = null;
+  const shouldSpawnNext =
+    existing.status === 'planned' &&
+    existing.repeatRule &&
+    existing.repeatRule !== 'none' &&
+    !existing.repeatGenerated &&
+    (existing.repeatMaxCount == null || (existing.repeatCurrentIndex || 1) < existing.repeatMaxCount);
+
+  const seriesId = existing.repeatSeriesId || (shouldSpawnNext ? generateSyncId() : null);
+
+  const updated = {
+    ...existing,
+    status: 'actual',
+    entryDate: actualDate,
+    repeatSeriesId: seriesId,
+    repeatGenerated: shouldSpawnNext ? true : Boolean(existing.repeatGenerated),
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('ledger_entries', 'readwrite');
+  const store = tx.objectStore('ledger_entries');
+  store.put(updated);
+
+  if (shouldSpawnNext) {
+    const nextDate = computeNextLedgerDate(origDate, existing.repeatRule, existing.repeatInterval);
+    if (nextDate) {
+      const nextIndex = (existing.repeatCurrentIndex || 1) + 1;
+      const nextRec = {
+        syncId: generateSyncId(),
+        entryType: existing.entryType,
+        status: 'planned',
+        amount: existing.amount,
+        currency: existing.currency,
+        entryDate: nextDate,
+        categoryId: existing.categoryId ?? null,
+        categorySyncId: existing.categorySyncId || null,
+        refCode: existing.refCode || null,
+        notes: existing.notes || '',
+        sortOrder: existing.sortOrder || 0,
+        repeatRule: existing.repeatRule,
+        repeatInterval: existing.repeatInterval || 1,
+        repeatMaxCount: existing.repeatMaxCount ?? null,
+        repeatCurrentIndex: nextIndex,
+        repeatSeriesId: seriesId,
+        repeatGenerated: false,
+        remindDaysBefore: existing.remindDaysBefore ?? null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null
+      };
+      const nextId = await reqToPromise(store.add(nextRec));
+      nextEntry = { ...nextRec, id: nextId };
+    }
+  }
+
+  await txDone(tx);
+  notifyLocalMutation('ledger_entry_paid');
+  return { entry: updated, nextEntry };
+}
+
+function extractTagsFromText(text) {
+  if (!text || typeof text !== 'string') return [];
+  const matches = text.match(/#[^\s#]+/g);
+  if (!matches) return [];
+  const seen = new Set();
+  const out = [];
+  for (const m of matches) {
+    const key = m.slice(1).trim().toLowerCase();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push({ tag: m, key });
+    }
+  }
+  return out;
+}
+
+function matchesLedgerFilters(e, hiddenCatIds, catFilterSet, kwTokens, selectedTagKeysLower, searchMode, entryTypeFilter, statusFilter, currencyFilter) {
+  if (e.deletedAt) return false;
+  if (e.categoryId != null && hiddenCatIds.has(e.categoryId)) return false;
+
+  if (entryTypeFilter && entryTypeFilter !== 'all' && e.entryType !== entryTypeFilter) return false;
+  if (statusFilter && statusFilter !== 'all' && e.status !== statusFilter) return false;
+  if (currencyFilter && currencyFilter !== 'all' && e.currency !== currencyFilter) return false;
+
+  if (catFilterSet && catFilterSet.size > 0) {
+    if (e.categoryId == null) {
+      if (!catFilterSet.has(-1)) return false;
+    } else if (!catFilterSet.has(e.categoryId)) {
+      return false;
+    }
+  }
+
+  const refLower = (e.refCode || '').toLowerCase();
+  const notesLower = (e.notes || '').toLowerCase();
+  const amountStr = String(e.amount ?? '');
+  const curLower = (e.currency || '').toLowerCase();
+  const entryTagKeys = new Set(extractTagsFromText(e.refCode).map((x) => x.key));
+
+  const useAnd = searchMode === 'and';
+  if (selectedTagKeysLower && selectedTagKeysLower.size > 0) {
+    if (useAnd) {
+      for (const tk of selectedTagKeysLower) {
+        if (!entryTagKeys.has(tk)) return false;
+      }
+    } else {
+      let hit = false;
+      for (const tk of selectedTagKeysLower) {
+        if (entryTagKeys.has(tk)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) return false;
+    }
+  }
+
+  if (kwTokens.length > 0) {
+    const tokenHit = (tok) => {
+      if (tok.startsWith('#') && tok.length > 1) {
+        const tk = tok.slice(1);
+        for (const k of entryTagKeys) {
+          if (k === tk || k.includes(tk)) return true;
+        }
+        return refLower.includes(tok);
+      }
+      return (
+        notesLower.includes(tok) ||
+        refLower.includes(tok) ||
+        amountStr.includes(tok) ||
+        curLower.includes(tok)
+      );
+    };
+    if (useAnd) {
+      for (const tok of kwTokens) {
+        if (!tokenHit(tok)) return false;
+      }
+    } else {
+      let hit = false;
+      for (const tok of kwTokens) {
+        if (tokenHit(tok)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) return false;
+    }
+  }
+
+  return true;
+}
+
+function summarizeLedgerByCurrency(entries) {
+  const map = new Map();
+  for (const e of entries) {
+    const cur = e.currency || 'NTD';
+    if (!map.has(cur)) {
+      map.set(cur, {
+        currency: cur,
+        actualExpense: 0,
+        actualIncome: 0,
+        actualNet: 0,
+        plannedExpense: 0,
+        plannedIncome: 0,
+        count: 0
+      });
+    }
+    const bucket = map.get(cur);
+    const amt = Number(e.amount) || 0;
+    bucket.count += 1;
+    if (e.status === 'planned') {
+      if (e.entryType === 'income') bucket.plannedIncome += amt;
+      else bucket.plannedExpense += amt;
+    } else {
+      if (e.entryType === 'income') {
+        bucket.actualIncome += amt;
+        bucket.actualNet += amt;
+      } else {
+        bucket.actualExpense += amt;
+        bucket.actualNet -= amt;
+      }
+    }
+  }
+  return [...map.values()].sort((a, b) => {
+    if (a.currency === 'NTD') return -1;
+    if (b.currency === 'NTD') return 1;
+    return b.count - a.count || a.currency.localeCompare(b.currency);
+  });
+}
+
+export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
+  const rolloverH = clamp(Math.round(Number(dayStartHour) || 0), 0, 6);
+  const todayStr = logicalTodayStr(rolloverH);
+  const anchor = parseYmd(q.anchorDate) || parseYmd(todayStr);
+
+  const dailyD = formatYmd(anchor);
+  const weekMon = mondayOfDate(anchor);
+  const weekStart = formatYmd(weekMon);
+  const weekEnd = formatYmd(addDays(weekMon, 6));
+
+  const monthFirst = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const nextMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1);
+  const monthStart = formatYmd(monthFirst);
+  const monthEnd = formatYmd(addDays(nextMonth, -1));
+
+  const yearKey = String(anchor.getFullYear()).padStart(4, '0');
+  const yearStart = `${yearKey}-01-01`;
+  const yearEnd = `${yearKey}-12-31`;
+
+  let rangeStart = null;
+  let rangeEnd = null;
+  const range = q.range || 'monthly';
+  if (range === 'daily') {
+    rangeStart = dailyD;
+    rangeEnd = dailyD;
+  } else if (range === 'weekly') {
+    rangeStart = weekStart;
+    rangeEnd = weekEnd;
+  } else if (range === 'monthly') {
+    rangeStart = monthStart;
+    rangeEnd = monthEnd;
+  } else if (range === 'yearly') {
+    rangeStart = yearStart;
+    rangeEnd = yearEnd;
+  }
+
+  const [allEntriesRaw, allCats] = await Promise.all([
+    getAllFromStore('ledger_entries'),
+    listLedgerCategories()
+  ]);
+
+  const hiddenSyncIds = new Set(allCats.filter((c) => c.isHidden && c.syncId).map((c) => c.syncId));
+  const hiddenCatIds = new Set(
+    allCats
+      .filter((c) => c.isHidden || (c.parentSyncId && hiddenSyncIds.has(c.parentSyncId)))
+      .map((c) => c.id)
+  );
+
+  let categoryFilterSet = null;
+  const rawCatIds = Array.isArray(q.categoryIds) ? q.categoryIds : [];
+  if (rawCatIds.length > 0) {
+    categoryFilterSet = new Set();
+    for (const cid of rawCatIds) {
+      if (cid === -1) {
+        categoryFilterSet.add(-1);
+      } else if (cid > 0) {
+        categoryFilterSet.add(cid);
+        const sel = allCats.find((c) => c.id === cid);
+        if (sel && !sel.parentSyncId && sel.syncId) {
+          for (const c of allCats) {
+            if (c.parentSyncId === sel.syncId) categoryFilterSet.add(c.id);
+          }
+        }
+      }
+    }
+  }
+
+  const selectedTagKeysLower = Array.isArray(q.tags) && q.tags.length > 0
+    ? new Set(q.tags.map((tg) => String(tg).replace(/^#+/, '').trim().toLowerCase()).filter(Boolean))
+    : null;
+  const kwTokens = (q.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searchMode = q.searchMode === 'and' ? 'and' : 'or';
+
+  const activeEntries = allEntriesRaw.filter((e) => !e.deletedAt && !(e.categoryId != null && hiddenCatIds.has(e.categoryId)));
+  const availableCurrencies = [...new Set(activeEntries.map((e) => e.currency || 'NTD'))].sort();
+
+  // Due & upcoming reminders (independent of date range / filters, only excludes hidden categories)
+  const todayObj = parseYmd(todayStr) || new Date();
+  const dueReminders = activeEntries
+    .filter((e) => {
+      if (e.status !== 'planned') return false;
+      const d = parseYmd(e.entryDate);
+      if (!d) return false;
+      const remindDays = e.remindDaysBefore != null ? Number(e.remindDaysBefore) : 0;
+      const thresholdStr = formatYmd(addDays(todayObj, remindDays));
+      return e.entryDate <= thresholdStr;
+    })
+    .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || (a.id - b.id));
+
+  const baseEntries = allEntriesRaw.filter((e) =>
+    matchesLedgerFilters(
+      e,
+      hiddenCatIds,
+      categoryFilterSet,
+      kwTokens,
+      selectedTagKeysLower,
+      searchMode,
+      q.entryType || 'all',
+      q.status || 'all',
+      q.currency || 'all'
+    )
+  );
+
+  const inSpan = (e, start, end) => !start || !end || (e.entryDate >= start && e.entryDate <= end);
+  const rangeCounts = {
+    daily: baseEntries.filter((e) => inSpan(e, dailyD, dailyD)).length,
+    weekly: baseEntries.filter((e) => inSpan(e, weekStart, weekEnd)).length,
+    monthly: baseEntries.filter((e) => inSpan(e, monthStart, monthEnd)).length,
+    yearly: baseEntries.filter((e) => inSpan(e, yearStart, yearEnd)).length,
+    all: baseEntries.length
+  };
+
+  const entries = baseEntries
+    .filter((e) => inSpan(e, rangeStart, rangeEnd))
+    .sort((a, b) =>
+      b.entryDate.localeCompare(a.entryDate) ||
+      ((a.sortOrder || 0) - (b.sortOrder || 0)) ||
+      (b.id - a.id)
+    );
+
+  const summaryByCurrency = summarizeLedgerByCurrency(entries);
+
+  // Top 12 recent & frequent #tags in active entries (matches task collectRecentHashTags)
+  const tagCounts = new Map();
+  for (const e of activeEntries) {
+    const ts = String(e.updatedAt || e.createdAt || e.entryDate || '');
+    for (const { tag, key } of extractTagsFromText(e.refCode)) {
+      const prev = tagCounts.get(key);
+      if (prev) {
+        prev.count += 1;
+        if (ts > prev.lastUsed) {
+          prev.lastUsed = ts;
+          prev.tag = tag;
+        }
+      } else {
+        tagCounts.set(key, { tag, key, count: 1, lastUsed: ts });
+      }
+    }
+  }
+  const topTags = [...tagCounts.values()]
+    .sort((a, b) =>
+      b.lastUsed.localeCompare(a.lastUsed) ||
+      (b.count - a.count) ||
+      a.tag.localeCompare(b.tag)
+    )
+    .slice(0, 12);
+
+  const monthSummaries = [];
+  if (range === 'yearly') {
+    for (let m = 1; m <= 12; m++) {
+      const prefix = `${yearKey}-${String(m).padStart(2, '0')}`;
+      const mEntries = entries.filter((e) => e.entryDate && e.entryDate.startsWith(prefix));
+      monthSummaries.push({
+        month: m,
+        count: mEntries.length,
+        summaryByCurrency: summarizeLedgerByCurrency(mEntries)
+      });
+    }
+  }
+
+  return {
+    todayStr,
+    rangeStart,
+    rangeEnd,
+    entries,
+    dueReminders,
+    summaryByCurrency,
+    monthSummaries,
+    rangeCounts,
+    availableCurrencies,
+    topTags
+  };
+}
+
+export async function buildLedgerCsvExport() {
+  const [cats, entriesRaw] = await Promise.all([
+    listLedgerCategories(),
+    getAllFromStore('ledger_entries')
+  ]);
+  const catMap = new Map(cats.map((c) => [c.id, c]));
+  const catBySync = new Map(cats.map((c) => [c.syncId, c]));
+  const entries = entriesRaw
+    .filter((e) => !e.deletedAt)
+    .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || (b.id - a.id));
+
+  const repeatLabel = (e) => {
+    if (!e.repeatRule || e.repeatRule === 'none') return '';
+    const map = {
+      daily: '每日',
+      weekly: '每週',
+      monthly: '每月',
+      yearly: '每年',
+      custom_days: `每 ${e.repeatInterval || 1} 天`
+    };
+    let text = map[e.repeatRule] || e.repeatRule;
+    if (e.repeatMaxCount) {
+      text += ` (${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期)`;
+    }
+    return text;
+  };
+
+  let out = '\uFEFF';
+  out += 'ID,日期,類型,狀態,金額,幣別,分類,編號/標籤,週期/分期,提前提醒(天),備註,建立時間\r\n';
+  for (const e of entries) {
+    const cat = e.categoryId != null ? catMap.get(e.categoryId) : null;
+    let catName = '未分類';
+    if (cat) {
+      const parent = cat.parentSyncId ? catBySync.get(cat.parentSyncId) : null;
+      catName = parent ? `${parent.name} / ${cat.name}` : cat.name;
+    }
+    const row = [
+      String(e.id),
+      csvEscape(e.entryDate || ''),
+      csvEscape(e.entryType === 'income' ? '收入' : '支出'),
+      csvEscape(e.status === 'planned' ? '預約收支' : '已實收支'),
+      String(e.amount ?? 0),
+      csvEscape(e.currency || 'NTD'),
+      csvEscape(catName),
+      csvEscape(e.refCode || ''),
+      csvEscape(repeatLabel(e)),
+      e.remindDaysBefore != null ? String(e.remindDaysBefore) : '',
+      csvEscape(e.notes || ''),
+      csvEscape(e.createdAt || '')
+    ].join(',');
+    out += row + '\r\n';
+  }
+  return out;
 }

@@ -9,6 +9,10 @@ import { onRequestPost as handleLogin } from '../functions/api/auth/login.js';
 import { onRequestGet as handleMe } from '../functions/api/auth/me.js';
 import { onRequestPost as handleChangePassword } from '../functions/api/auth/change-password.js';
 import { onRequestPost as handleAdminResetPassword } from '../functions/api/auth/admin-reset-password.js';
+import {
+  onRequestGet as handleGetLedgerWhitelist,
+  onRequestPost as handleSetLedgerWhitelist
+} from '../functions/api/auth/admin-ledger-whitelist.js';
 import { onRequestPost as handleSync } from '../functions/api/sync.js';
 import { errorResponse } from '../functions/_lib/http.js';
 
@@ -33,6 +37,12 @@ export default {
       }
       if (pathname === '/api/auth/admin-reset-password' && method === 'POST') {
         return await handleAdminResetPassword({ request, env, ctx });
+      }
+      if (pathname === '/api/auth/admin-ledger-whitelist' && method === 'GET') {
+        return await handleGetLedgerWhitelist({ request, env, ctx });
+      }
+      if (pathname === '/api/auth/admin-ledger-whitelist' && method === 'POST') {
+        return await handleSetLedgerWhitelist({ request, env, ctx });
       }
       if (pathname === '/api/sync' && method === 'POST') {
         return await handleSync({ request, env, ctx });

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=46">
+  <link rel="stylesheet" href="./css/app.css?v=57">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -56,6 +56,10 @@
 
           <div class="pomo-right-tools">
             <span class="offline-badge hidden" id="offlineBadge" title="目前已離線，所有資料將安全儲存在本機">✈ 離線模式</span>
+            <button type="button" class="btn ledger-entry-btn" id="btnToggleLedger" title="切換至記帳本">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="16.5" cy="15" r="1.2" fill="currentColor" stroke="none"/></svg>
+              <span class="btn-label" id="ledgerBtnLabel">記帳</span>
+            </button>
             <button type="button" class="btn stats-entry-btn" id="btnOpenStats" title="統計圖表報表">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
               <span class="btn-label">統計</span>
@@ -95,17 +99,19 @@
     <!-- Navigation & Filters -->
     <section class="nav-bar" id="navBar">
       <div class="nav-row nav-row-top">
-        <div class="range-tabs" id="rangeTabs">
-          <button type="button" class="range-tab active" data-range="daily">日</button>
-          <button type="button" class="range-tab" data-range="weekly">週</button>
-          <button type="button" class="range-tab" data-range="monthly">月</button>
-          <button type="button" class="range-tab" data-range="yearly">年</button>
-          <button type="button" class="range-tab" data-range="all">全部</button>
+        <div class="task-top-left-row">
+          <div class="range-tabs" id="rangeTabs">
+            <button type="button" class="range-tab active" data-range="daily">日</button>
+            <button type="button" class="range-tab" data-range="weekly">週</button>
+            <button type="button" class="range-tab" data-range="monthly">月</button>
+            <button type="button" class="range-tab" data-range="yearly">年</button>
+            <button type="button" class="range-tab" data-range="all">全部</button>
+          </div>
         </div>
 
         <div class="date-nav" id="dateNav">
           <button type="button" class="btn sm" id="btnDatePrev" title="上一區間">◀</button>
-          <span class="date-picker-wrap">
+          <span class="date-picker-wrap" id="datePickerWrap" title="選擇區間與日期（日／週／月／年／全部）">
             <span class="date-label" id="dateRangeLabel">2026-12-09</span>
             <button type="button" class="btn sm icon-btn" id="btnDateJump" title="選擇指定日期">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -120,10 +126,13 @@
                 <circle cx="10" cy="14.6" r="0.9" fill="currentColor" stroke="none"></circle>
               </svg>
             </button>
-            <input type="date" id="dateJumpPicker" class="sr-date-input" tabindex="-1">
           </span>
           <button type="button" class="btn sm today-btn" id="btnDateToday">今天</button>
           <button type="button" class="btn sm" id="btnDateNext" title="下一區間">▶</button>
+          <button type="button" class="btn sm mobile-inline-filter-btn" id="btnMobileFilterTab" aria-expanded="false" aria-label="篩選與搜尋" title="篩選與搜尋">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span class="tab-filter-dot hidden" id="mobileFilterTabDot"></span>
+          </button>
         </div>
 
         <div class="search-controls">
@@ -365,8 +374,21 @@
       </aside>
     </main>
 
+    <!-- Independent Ledger View Mount (Phase 6.1, lazily populated on first open) -->
+    <div class="ledger-view-mount hidden" id="ledgerViewMount"></div>
+
     <!-- Mobile Bottom Tab Navigation (<= 900px only, minimalist 2D SVG icons) -->
     <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="主分頁導覽">
+      <button type="button" class="mobile-tab-btn" data-mobile-tab="ledger">
+        <span class="mobile-tab-icon-wrap">
+          <svg class="mobile-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+            <circle cx="16.5" cy="14.5" r="1.2" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+        <span class="mobile-tab-label">記帳</span>
+      </button>
       <button type="button" class="mobile-tab-btn active" data-mobile-tab="tasks">
         <span class="mobile-tab-icon-wrap">
           <svg class="mobile-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -376,17 +398,6 @@
           </svg>
         </span>
         <span class="mobile-tab-label">任務</span>
-      </button>
-      <button type="button" class="mobile-tab-btn" id="btnMobileFilterTab" aria-expanded="false">
-        <span class="mobile-tab-icon-wrap">
-          <svg class="mobile-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" y1="7" x2="20" y2="7"></line>
-            <line x1="7" y1="12" x2="17" y2="12"></line>
-            <line x1="10" y1="17" x2="14" y2="17"></line>
-          </svg>
-          <span class="tab-filter-dot hidden" id="mobileFilterTabDot"></span>
-        </span>
-        <span class="mobile-tab-label">篩選</span>
       </button>
       <button type="button" class="mobile-tab-btn" data-mobile-tab="timer">
         <span class="mobile-tab-icon-wrap">
@@ -498,6 +509,29 @@
                 <option value="6">06:00</option>
               </select>
               <span style="font-size:11.5px;color:#646e82;">凌晨未滿此時段前仍歸屬前一日</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="setting-section-title">記帳本設定</div>
+          <label class="inline-check-label" style="margin-bottom:6px;">
+            <input type="checkbox" id="setShowLedgerSummaryBar" checked>
+            <span>顯示收支列（帳本清單頂部區間收支統計）</span>
+          </label>
+          <div class="setting-row" style="flex-wrap:wrap;">
+            <div class="field-row" style="flex-wrap:wrap;">
+              <span style="font-size:12.5px;">預設幣別：</span>
+              <select id="setDefaultCurrency" style="width:auto;">
+                <option value="NTD">NTD</option>
+                <option value="JPY">JPY</option>
+                <option value="USD">USD</option>
+                <option value="CNY">CNY</option>
+                <option value="EUR">EUR</option>
+                <option value="HKD">HKD</option>
+                <option value="__custom__">自訂...</option>
+              </select>
+              <input type="text" id="setDefaultCurrencyCustom" class="hidden" maxlength="8" placeholder="例: AUD" style="width:86px;text-transform:uppercase;">
             </div>
           </div>
         </div>
@@ -741,15 +775,22 @@
             <button type="button" class="export-menu-item" id="btnExportCsv">
               <svg class="sync-flat-icon export-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
               <span class="export-item-text">
-                <strong>匯出 CSV</strong>
+                <strong>匯出任務 CSV</strong>
                 <span class="export-item-desc">Excel 開啟不亂碼（UTF-8 BOM）</span>
+              </span>
+            </button>
+            <button type="button" class="export-menu-item" id="btnExportLedgerCsv">
+              <svg class="sync-flat-icon export-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="16.5" cy="14.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+              <span class="export-item-text">
+                <strong>匯出記帳本 CSV</strong>
+                <span class="export-item-desc">含收支明細、幣別、分期與標籤（UTF-8 BOM）</span>
               </span>
             </button>
             <button type="button" class="export-menu-item" id="btnExportJson">
               <svg class="sync-flat-icon export-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
               <span class="export-item-text">
                 <strong>匯出 JSON 備份</strong>
-                <span class="export-item-desc">含分類、任務與專注紀錄</span>
+                <span class="export-item-desc">含任務、專注紀錄與記帳本資料</span>
               </span>
             </button>
           </div>
@@ -828,6 +869,7 @@
               <span class="cat-badge" id="syncUserRole">user</span>
             </div>
             <div class="sync-meta-line">上次同步：<span id="syncLastTime">尚未同步</span></div>
+            <div class="sync-meta-line" id="syncLedgerScopeLine"></div>
             <div class="sync-error-box hidden" id="syncRuntimeError"></div>
           </div>
 
@@ -893,6 +935,23 @@
                 <div class="sync-error-box hidden" id="syncAdminResetError"></div>
                 <button type="submit" class="btn primary sync-primary-btn" id="btnSyncAdminResetSubmit">重設該帳號密碼</button>
               </form>
+            </details>
+
+            <details class="sync-disclosure hidden" id="syncAdminLedgerWhitelistDetails">
+              <summary>
+                <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="16.5" cy="14.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+                <span>管理員記帳同步白名單</span>
+              </summary>
+              <div class="sync-disclosure-body sync-form">
+                <form id="syncAdminWhitelistForm" class="sync-whitelist-add-row">
+                  <input type="email" id="syncAdminWhitelistEmail" required autocomplete="off" placeholder="輸入帳號 Email 加入白名單">
+                  <button type="submit" class="btn primary sm" id="btnSyncAdminWhitelistAdd">加入</button>
+                </form>
+                <div class="sync-error-box hidden" id="syncAdminWhitelistError"></div>
+                <div class="sync-whitelist-list" id="syncAdminWhitelistList">
+                  <div class="snapshot-empty">載入白名單中…</div>
+                </div>
+              </div>
             </details>
           </div>
 
@@ -1190,6 +1249,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=46"></script></script></script>
+  <script type="module" src="./js/app.js?v=57"></script>
 </body>
 </html>

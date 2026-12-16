@@ -1,6 +1,6 @@
 # PomodoroTaskWeb — 技術與功能規格書（v2.2 實作版）
 
-本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.2.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–5.3**（截至 2026-12-16，SW `ptw-app-shell-v46`）實際落地之系統架構、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.2.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–6.1**（截至 2026-12-17，SW `ptw-app-shell-v57`）實際落地之系統架構、獨立記帳本（Phase 6.1）、統一 5 模式月曆頂部列、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
 
 ---
 
@@ -34,6 +34,8 @@ PomodoroTaskWeb/
 │   ├── deploy.md               # Cloudflare Workers + D1 部署與維運指南
 │   ├── user-manual.md          # 使用者操作手冊（圖文完整版）
 │   └── user-manual.pdf         # 使用者操作手冊 PDF 版
+│   ├── migrations/             # D1 增量遷移腳本（0002_ledger.sql、0003_ledger_whitelist.sql）
+│   └── ...
 ├── src/
 │   └── worker.js               # Cloudflare Worker 統一入口（/api/* 路由，其餘交由 ASSETS）
 ├── functions/
@@ -44,10 +46,11 @@ PomodoroTaskWeb/
 │       ├── auth/
 │       │   ├── register.js     # 註冊（支援 INVITE_CODE / ALLOWED_EMAILS / MAX_USERS）
 │       │   ├── login.js        # 登入（統一錯誤訊息防枚舉、簽發 HS256 JWT）
-│       │   ├── me.js           # 驗證目前 JWT 與身分
+│       │   ├── me.js           # 驗證目前 JWT 與身分（含 ledgerSyncEnabled 權限）
 │       │   ├── change-password.js      # 使用者自助變更密碼（驗舊密碼）
-│       │   └── admin-reset-password.js # 管理員協助重設朋友臨時密碼
-│       └── sync.js             # POST /api/sync 增量雙向 LWW 同步端點
+│       │   ├── admin-reset-password.js # 管理員協助重設朋友臨時密碼
+│       │   └── admin-ledger-whitelist.js # 管理員查詢／增刪記帳同步白名單
+│       └── sync.js             # POST /api/sync 增量雙向 LWW 同步端點（含記帳白名單檢查）
 └── web/                        # PWA 靜態前端（由 Cloudflare Static Assets 直接託管，不消耗 Worker 次數）
     ├── _headers                # 嚴格 CSP 與安全標頭（script-src 'self'，sw.js 不快取）
     ├── index.html              # 主頁面（含 RWD、Bottom Sheet、雲端同步視窗）
@@ -58,9 +61,10 @@ PomodoroTaskWeb/
     │   └── app.css             # 核心樣式 + <= 900px 手機 RWD 斷點
     └── js/
         ├── app.js              # UI 互動與畫面渲染（零 Tauri IPC）
-        ├── storage-idb.js      # IndexedDB 資料層、兩層分類、桌面相容匯出入、增量同步與安全快照
+        ├── storage-idb.js      # IndexedDB (DB_VERSION=2) 資料層、任務／記帳雙模組 CRUD、匯出入與安全快照
         ├── stats-charts.js     # 純原生 SVG 統計圖表與自訂分析聚合引擎（總覽／自訂交叉／OR・AND・CMB／多線趨勢）
         ├── stats-ui.js         # 統計報表與自訂分析獨立 UI 控制器（createStatsUI 工廠介面）
+        ├── ledger-ui.js        # 獨立記帳本 UI 控制器（createLedgerUI 工廠介面，延遲掛載）
         ├── timer-engine.js     # endAtMs 時間戳防漂移番茄鐘狀態機與離線結算
         ├── sound.js            # Web Audio 柔和合成音 + 本機自訂音檔（IndexedDB）
         ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、通知／震動、Android Deep Link
@@ -126,7 +130,14 @@ PomodoroTaskWeb/
      * 番茄鐘設定（`workMinutes`、`shortBreakMinutes`、`longBreakMinutes`、`longBreakEnabled`、`longBreakInterval`、`autoCompleteOnTarget`、`autoStartBreak`、`autoStartNextWork`）
      * 音效設定（音量、靜音、三階段內建音效開關；自訂本機音檔僅限單機，不上傳雲端）
      * 手機計時輔助設定（`iosShortcutEnabled`、`iosShortcutName`、`wakeLockEnabled`、`androidWebhookUrl`）
-     * 同步狀態（`syncEndpoint`、`syncToken`、`lastSyncAt`）
+     * 設定狀態／記帳偏好（`defaultCurrency` 預設 `'NTD'`、`showLedgerSummaryBar` 預設 `true`、`syncEndpoint`、`syncToken`、`lastSyncAt`）
+
+5. **`ledger_categories`（記帳本分類，Phase 6.1 `DB_VERSION = 2`，完全獨立於任務分類）**
+   * `id`, `syncId`, `name`, `kind`（`'expense' | 'income'`）, `color`, `sortOrder`, `isHidden`, `parentSyncId`（支援最多 2 層：大類 → 子分類）, `updatedAt`, `deletedAt`
+
+6. **`ledger_entries`（記帳本收支紀錄，Phase 6.1 `DB_VERSION = 2`）**
+   * `id`, `syncId`, `entryType`（`'expense' | 'income'`）, `status`（`'actual' | 'planned'`）, `amount`（數字，小數最多 4 位）, `currency`（預設 `'NTD'`，內建 `NTD/JPY/USD/CNY/EUR/HKD` 與自訂代碼）, `entryDate`（`YYYY-MM-DD`）, `categoryId`／`categorySyncId`, `refCode`（編號／`#標籤`）, `notes`, `sortOrder`
+   * 週期重複與分期欄位：`repeatRule`（`'none' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom_days'`）、`repeatInterval`、`repeatMaxCount`（分期總期數，可為 `null`）、`repeatCurrentIndex`（目前第幾期）、`repeatSeriesId`、`repeatGenerated`、`remindDaysBefore`（預約收支前 N 天提醒）、`createdAt`, `updatedAt`, `deletedAt`
 
 ### 3.2 與桌面版 v1.1.0 JSON 備份格式 100% 雙向相容
 
@@ -172,6 +183,8 @@ PomodoroTaskWeb/
 | **IndexedDB** (`pomodoro_task_web`) | `tasks` | 所有任務（含進行中、已完成、軟刪除 `deletedAt` 墓碑紀錄） | 完整清空 |
 | **IndexedDB** (`pomodoro_task_web`) | `categories` | 所有自訂與預設分類（重整後自動重建預設 4 類） | 完整清空 |
 | **IndexedDB** (`pomodoro_task_web`) | `sessions` | 所有番茄鐘專注、休息與補記耗時紀錄 | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `ledger_categories` | 記帳本自訂與預設支出／收入分類（重整後自動重建預設分類） | 完整清空 |
+| **IndexedDB** (`pomodoro_task_web`) | `ledger_entries` | 記帳本所有實收實支與預約分期紀錄（含軟刪除墓碑） | 完整清空 |
 | **IndexedDB** (`pomodoro_task_web`) | `settings.sync_meta` | 雲端登入憑證（JWT）、Email、最後同步時間 | 完整清空（自動登出，不動雲端） |
 | **IndexedDB** (`pomodoro_task_web`) | `settings.safety_snapshots` | 本機最近 3 份同步前自動安全快照 | 完整清空 |
 | **IndexedDB** (`pomodoro_task_web`) | `settings.pomodoro` ＋自訂音檔 | 專注／休息時間、預設番茄、換日時間、音效與手機輔助設定 | 完整清空（恢復預設） |
@@ -237,8 +250,8 @@ PomodoroTaskWeb/
 * **響應式斷點**：
   * `> 900px`：維持桌面寬螢幕版面（頂部番茄鐘列＋左側清單＋右側 Slide-over 抽屜）。
   * `<= 900px`（手機／平板窄螢幕）：
-    * **底部 3 分頁導覽列**（2D 簡約線條 SVG ＋ 橫排文字）：`任務` ／ `篩選` ／ `番茄鐘`。任務頁未計時時隱藏番茄鐘，計時中於頂部顯示迷你倒數列（右側為開始／暫停鈕，其左側附智慧副按鈕：專注未滿 1 分鐘顯示 `重設`、滿 1 分鐘切為 `結算`、休息階段顯示 `跳過`）；番茄鐘頁全畫面置中大字倒數並集中同步／設定／匯出入工具。
-    * **2 列極簡固定頂部**：第 1 列時間區間（日／週／月／年／全部），第 2 列純日期導覽（點擊日期膠囊直接觸發 iOS 原生月曆；每週檢視精簡為 `yy-mm-dd ~ yy-mm-dd`；「今天」按鈕採淡藍醒目樣式）；搜尋、狀態、橫向滑動分類列（右側固定「🏷 管理」按鈕）與整組換行區間統計收合於「篩選」頁籤。
+    * **底部 3 分頁導覽列**（2D 簡約線條 SVG ＋ 橫排文字）：Phase 3.5 起為 `任務 / 篩選 / 番茄鐘`；**Phase 6.1（SW `v57`）升級調整為 `記帳 ｜ 任務 ｜ 番茄鐘`**，並將篩選按鈕整合至各頁頂部列右側無框純漏斗圖示。任務頁未計時時隱藏番茄鐘，計時中於頂部顯示迷你倒數列（右側為開始／暫停鈕，其左側附智慧副按鈕：專注未滿 1 分鐘顯示 `重設`、滿 1 分鐘切為 `結算`、休息階段顯示 `跳過`）；番茄鐘頁全畫面置中大字倒數並集中同步／設定／匯出入工具。
+    * **單列暖灰底槽浮起按鍵頂部列**（Phase 3.5 原為 2 列，**Phase 6.1 起收斂為單列**）：隱藏第 1 列與 `◀ ▶`，維持 `日期框 / 今天 / 漏斗` 排列，點擊日期框開啟 5 模式自訂月曆彈窗（支援左右滑動換月；詳見 § 4.6）。搜尋、狀態、橫向滑動分類列與篩選邏輯皆收合於頂部右側漏斗觸發之「篩選與搜尋」抽屜。
     * **浮動「＋」新增鈕（FAB）**：直接開啟完整任務詳情 Bottom Sheet（新增模式），排定時間＋重複週期、預估番茄＋單顆時長採 2 欄並列；專注紀錄取消獨立捲動，隨詳情頁一起滑動。
     * **大字體與 iOS 友善輸入**：基礎字級 `16px`、任務標題 `17px`、所有輸入框 `17px` 防止 iOS 自動縮放；Toast 提示於手機端改為上下排列避免文字遭按鈕擠壓。
     * **音效與離線快取**：內建 5 種 Web Audio 柔和合成音（離線免選檔），自訂音檔 `accept` 僅限音訊副檔名；`sw.js` 採 Network-First 搭配離線快取備援。
@@ -277,6 +290,22 @@ PomodoroTaskWeb/
   * 手機（`<= 900px`）：番茄鐘頁籤內嵌精簡統計概覽卡（3 格數字＋橫向彩色分類條＋底部 **`[詳細圖表]`** 與 **`[自訂分析]`** 並排雙捷徑按鈕）；點擊展開滿版 Bottom Sheet（頂部切換 `總覽 | 自訂分析`，總覽內為 `分類 / #標籤 / 趨勢` 3 分頁，支援下滑關閉）。
 * **兩層分類管理**：分類管理視窗支援「上層大類」下拉選單、即時重排（大類 → 縮排子分類）、2 層防呆鎖定與刪除父分類時子分類自動升格；主畫面點擊大類篩選自動包含旗下所有子分類。
 
+### 4.6 獨立記帳本與統一頂端列（Phase 6.1，個人版專屬，SW `v57`）
+* **完全獨立架構**：UI 控制器實作於 `web/js/ledger-ui.js`（`createLedgerUI(deps)`），採延遲掛載（未點開「記帳」分頁前不建立 DOM、不查詢 IndexedDB），與任務／番茄鐘資料表及業務邏輯 100% 解耦（僅未來桌面 `main` 個人版同步，辦公室版 `feat/redmine-sync` 不納入）。
+* **導覽與統一頂端列（記帳 ＋ 任務雙頁一致）**：
+  * 桌機頂部工具列新增 `[記帳]` 切換鈕；手機底部導覽調整為 3 分頁 **`記帳 ｜ 任務 ｜ 番茄鐘`**，將「篩選與搜尋」收斂至記帳頁與任務頁各自頂部列最右側之無框純漏斗按鈕（桌機與手機皆保留頂部一致導覽）。
+  * **手機單列對稱質感按鍵條（`<= 900px`）**：移除第 1 列 5 分頁與 `◀ ▶` 按鈕，整條採暖米灰底槽（`#ece9e5`）滿版貼齊，三鍵採無外框浮起純白微陰影按鈕（`[ 日期／全部膠囊（flex:1） ] [ 今天 ] [ ▽ ]`），篩選啟用時右側漏斗轉為極淡番茄粉底（`#fdece9`）＋番茄紅（`#e05a47`）並顯示藍點／篩選數徽章。
+  * **5 模式自訂月曆彈窗與全月曆左右滑動**：點擊任務頁或記帳頁頂部日期膠囊，開啟整合式 5 模式自訂月曆彈窗（`日 / 週 / 月 / 年 / 全部`，點「全部」立即切換並關閉）；所有自訂月曆彈窗（含任務頂部／排定時間 `#schedulePopover` 與記帳頂部／詳情「收支日期」`#ledgerDatePopover`）皆支援手機單指左右滑動切換前／後月（月檢視切前／後年、年檢視切前／後 12 年），並附滑動防誤觸機制。
+* **記帳核心功能與 UX**：
+  * **收支詳情抽屜／Bottom Sheet（1:1 對齊任務詳情）**：
+    * 等高膠囊切換 `支出 / 收入`（預設支出）與 `已實 / 預約`（預設已實）。
+    * 複合式金額幣別欄（`inputmode="decimal"` 數字鍵盤 ＋ 細分隔線 ＋ 幣別選單；選「自訂...」時原地展開代碼欄且維持全欄寬不破版與 `>= 16px` 防 iOS 縮放），預設 `NTD`，內建 `NTD / JPY / USD / CNY / EUR / HKD`。
+    * `收支日期` 採 1-tap 自動關閉日曆彈窗＋ `重複週期`（不重複／每天／每週／每月／每年／自訂每 N 天）；選擇重複後顯示 **分期總期數（無 / 1–12 / 手動輸入）** 與 **目前第幾期（首次預設 1）**，沿用任務頁長按上下滑選＋放開即選元件。
+    * `帳本分類` 採兩層樹狀彩色圓點下拉（與管理分類 2D 視窗：即時儲存顏色／隱藏／排序，區分「支出分類 / 收入分類」切換）。
+    * `編號 / #標籤` 下方提供單行橫滑「最近且最常用前 12 個 `#標籤`」；`備註` 提供 `[轉唯讀]`／`[複製]`／`[清空]`。
+  * **預約帳單到期提醒與「✓ 已繳費」**：在設定「前 N 天提醒」區間內自動彙總於清單頂部折疊提醒框；點擊「✓ 已繳費」後，該筆轉為「已實收支」並更新為繳費日（今天），同時**嚴格依據原預定 `entryDate`（而非繳費當天）**自動生成下一期預約收支並遞增 `repeatCurrentIndex`（若達分期上限則停止）。
+  * **多幣別收支統計與清單手勢**：清單依日期分組並標示分類色圓點；區間收支列依幣別分別加總已實支出／收入／結餘與預約待繳；支援設定頁獨立「記帳本設定」區塊開關 **顯示收支列** 與調整 **預設幣別**；支援同日長按（280ms）拖曳排序（防文字選取）、清單左右滑動切換區間、Notion 風格手機篩選 Bottom Sheet（支援類型／狀態／幣別／多分類／多 `#標籤`／`OR・AND` 關鍵字），以及 CSV（UTF-8 BOM）＋ JSON（向前相容無記帳欄位之舊檔）匯出入。
+
 ---
 
 ## 5. Phase 3 雲端同步與 50 人模式 A 資安架構（Cloudflare Workers + D1）
@@ -285,20 +314,21 @@ PomodoroTaskWeb/
 * 服務對象：**50 人以內群組（模式 A：各自獨立帳號與資料空間，互不干擾）**。
 * 費用目標：**\$0**（Cloudflare Pages + Workers + D1 免費層，不綁信用卡）。
 
-### 5.2 D1 資料表與索引設計（`schema.sql`）
-* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`（首位註冊者自動為 `'admin'`，其餘為 `'user'`）, `is_active INTEGER`, `token_version INTEGER NOT NULL DEFAULT 1`（變更或重設密碼時遞增，即時撤銷舊 JWT）, `created_at TEXT`
-* `categories` / `tasks` / `sessions`：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`、`server_updated_at TEXT NOT NULL`，主鍵 `(user_id, sync_id)`。
-* **強制建立複合索引**：`CREATE INDEX idx_tasks_user_server_updated ON tasks(user_id, server_updated_at);`（同用於 `categories` 與 `sessions`），確保增量拉取避免跨裝置時鐘誤差且只讀取異動列數，大幅節省 D1 免費額度。
+### 5.2 D1 資料表與索引設計（`schema.sql` 與 `migrations/`）
+* `users`：`id TEXT PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT`, `role TEXT`（首位註冊者自動為 `'admin'`，其餘為 `'user'`）, `is_active INTEGER`, `token_version INTEGER NOT NULL DEFAULT 1`（變更或重設密碼時遞增，即時撤銷舊 JWT）, **`ledger_sync_enabled INTEGER NOT NULL DEFAULT 0`**（Phase 6.1 記帳同步白名單開關）, `created_at TEXT`
+* `categories` / `tasks` / `sessions` / **`ledger_categories` / `ledger_entries`**：皆包含 `user_id TEXT NOT NULL`、`sync_id TEXT NOT NULL`、`updated_at TEXT NOT NULL`、`deleted_at TEXT NULL`、`server_updated_at TEXT NOT NULL`，主鍵 `(user_id, sync_id)`。
+* **強制建立複合索引**：各同步表皆建立 `(user_id, server_updated_at)` 複合索引，確保增量拉取避免跨裝置時鐘誤差且只讀取異動列數，大幅節省 D1 免費額度。
 * **認證與帳號管理端點**：
   * `POST /api/auth/register`：Fail-Closed（未設 `INVITE_CODE` 與 `ALLOWED_EMAILS` 時關閉註冊）、支援邀請碼（Constant-time 比對＋錯誤時 800～2,000ms 隨機延遲）／Email 白名單／`MAX_USERS`（預設 50）。
   * `POST /api/auth/login`（帳密錯誤時 800～2,000ms 隨機延遲）、`GET /api/auth/me`
   * `POST /api/auth/change-password`：驗證 JWT 與舊密碼後更新密碼、遞增 `token_version`（使舊裝置 JWT 失效）並換發新 JWT。
   * `POST /api/auth/admin-reset-password`：嚴格即時驗證 D1 `role = 'admin'`，供管理員協助忘記密碼之成員設定臨時密碼並遞增 `token_version`。
+  * `GET / POST /api/auth/admin-ledger-whitelist`：嚴格即時驗證 `role = 'admin'`，管理記帳雲端同步白名單（管理員帳號預設永遠啟用且不可移除；一般帳號預設僅同步任務／分類／專注資料，加入白名單後於下次同步自動補推本機既有記帳資料至雲端）。
 
 ### 5.3 同步協議（Incremental LWW）
 * `POST /api/sync`（單次請求合併 push + pull，減少請求次數）：
-  * Request：`{ lastSyncAt, changes: { categories: [...], tasks: [...], sessions: [...] } }`
-  * Server 端：依 JWT 解析 `user_id` → 驗證欄位與單次 Payload 上限（≤ 512 KB）→ 以 `updatedAt` 較新者勝出（Last-Write-Wins）寫入 D1 → 回傳 `serverTime` 與 `updated_at > lastSyncAt` 的遠端異動。
+  * Request：`{ lastSyncAt, changes: { categories: [...], tasks: [...], sessions: [...], ledgerCategories?: [...], ledgerEntries?: [...] } }`
+  * Server 端：依 JWT 解析 `user_id` 與白名單權限 → 驗證欄位與單次 Payload 上限（≤ 512 KB）→ 以 `updatedAt` 較新者勝出（Last-Write-Wins）寫入 D1（非白名單使用者之 `ledgerCategories`/`ledgerEntries` 完全跳過不讀寫 D1）→ 回傳 `serverTime`、`ledgerSyncAllowed` 與遠端增量異動。
 * 觸發時機：App 開啟／切回前景時拉取；本地有異動後延遲 **3 秒 debounce** 批次推送；禁止高頻輪詢。
 
 ### 5.4 資安防護清單

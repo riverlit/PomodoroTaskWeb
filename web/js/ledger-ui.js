@@ -1,0 +1,2925 @@
+/**
+ * PomodoroTaskWeb — Independent Ledger (記帳本) UI Controller (Phase 6.1)
+ * Completely decoupled from task/pomodoro logic; mounted lazily into #ledgerViewMount.
+ */
+
+const PRESET_CURRENCIES = ['NTD', 'JPY', 'USD', 'CNY', 'EUR', 'HKD'];
+const COLOR_SWATCHES = [
+  '#ef4444', '#f97316', '#f59e0b', '#10b981', '#14b8a6',
+  '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'
+];
+
+const REPEAT_LABELS = {
+  none: '不重複',
+  daily: '每天',
+  weekly: '每週',
+  monthly: '每月',
+  yearly: '每年',
+  custom_days: '自訂天數'
+};
+
+function formatAmount(num) {
+  const n = Number(num) || 0;
+  const rounded = Math.round(n * 10000) / 10000;
+  const hasDecimal = Math.abs(rounded - Math.trunc(rounded)) > 1e-9;
+  return rounded.toLocaleString('en-US', {
+    minimumFractionDigits: hasDecimal ? 2 : 0,
+    maximumFractionDigits: hasDecimal ? 4 : 0
+  });
+}
+
+function currencyPrefix(cur) {
+  const map = { NTD: 'NT$', USD: 'US$', JPY: '¥', CNY: '¥', EUR: '€', HKD: 'HK$' };
+  return map[cur] || `${cur} `;
+}
+
+function addDaysYmd(ymd, delta) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  d.setDate(d.getDate() + delta);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+function shiftAnchorDate(ymd, range, delta) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  if (range === 'daily') d.setDate(d.getDate() + delta);
+  else if (range === 'weekly') d.setDate(d.getDate() + delta * 7);
+  else if (range === 'monthly') d.setMonth(d.getMonth() + delta);
+  else if (range === 'yearly') d.setFullYear(d.getFullYear() + delta);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+function mondayOfYmd(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  const offset = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - offset);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+function diffDaysYmd(a, b) {
+  const pa = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(a || ''));
+  const pb = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(b || ''));
+  if (!pa || !pb) return 0;
+  const da = Date.UTC(Number(pa[1]), Number(pa[2]) - 1, Number(pa[3]));
+  const db = Date.UTC(Number(pb[1]), Number(pb[2]) - 1, Number(pb[3]));
+  return Math.round((da - db) / 86400000);
+}
+
+function linkifyNotesHtml(text, escapeHtml) {
+  const escaped = escapeHtml(text || '');
+  return escaped.replace(
+    /(https?:\/\/[^\s<>"']+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+}
+
+export function createLedgerUI(deps) {
+  const { db, getSettings, getTodayStr, showToast, escapeHtml } = deps;
+
+  const state = {
+    initialized: false,
+    active: false,
+    range: 'monthly', // daily | weekly | monthly | yearly | all
+    anchorDate: null,
+    entryType: 'all', // all | expense | income
+    status: 'all', // all | actual | planned
+    currency: 'all',
+    categoryIds: [], // empty = all
+    tags: [],
+    search: '',
+    searchMode: 'or',
+    remindersExpanded: true,
+    categories: [],
+    lastResult: null,
+    // Quick add state (desktop)
+    qaType: 'expense',
+    qaStatus: 'actual',
+    // Drawer state
+    drawerOpen: false,
+    editingId: null,
+    drawerType: 'expense',
+    drawerStatus: 'actual',
+    drawerCategoryId: null,
+    drawerNotesReadonly: false,
+    // Category modal state
+    catModalOpen: false,
+    catModalKind: 'expense',
+    // Mobile filter sheet
+    filterSheetOpen: false
+  };
+
+  let mountEl = null;
+  let searchTimer = null;
+  let ledgerCalSuppressClickUntil = 0;
+  const ledgerCalState = {
+    purpose: 'entry', // 'entry' | 'range'
+    mode: 'day', // 'day' | 'week' | 'month' | 'year'
+    viewYear: new Date().getFullYear(),
+    viewMonth: new Date().getMonth()
+  };
+
+  function getDefaultCurrency() {
+    const s = getSettings ? getSettings() : null;
+    return (s && s.defaultCurrency) ? s.defaultCurrency : 'NTD';
+  }
+
+  function getDayStartHour() {
+    const s = getSettings ? getSettings() : null;
+    return (s && s.dayStartHour) ? Number(s.dayStartHour) : 0;
+  }
+
+  function getAnchor() {
+    if (!state.anchorDate) state.anchorDate = getTodayStr();
+    return state.anchorDate;
+  }
+
+  function formatRangeLabel(res) {
+    const anchor = getAnchor();
+    if (state.range === 'daily') return anchor;
+    if (state.range === 'weekly') {
+      const s = res?.rangeStart || anchor;
+      const e = res?.rangeEnd || anchor;
+      return `${s.slice(2)} ~ ${e.slice(2)}`;
+    }
+    if (state.range === 'monthly') return anchor.slice(0, 7);
+    if (state.range === 'yearly') return `${anchor.slice(0, 4)} 年`;
+    return '全部收支';
+  }
+
+  function countActiveFilters() {
+    let n = 0;
+    if (state.entryType !== 'all') n += 1;
+    if (state.status !== 'all') n += 1;
+    if (state.currency !== 'all') n += 1;
+    if (state.categoryIds.length > 0) n += 1;
+    if (state.tags.length > 0) n += 1;
+    if (state.search.trim()) n += 1;
+    return n;
+  }
+
+  function buildCategoryHierarchy(kindFilter = null) {
+    const cats = state.categories.filter((c) => !c.isHidden && (!kindFilter || c.kind === kindFilter));
+    const parents = cats.filter((c) => !c.parentSyncId);
+    const childrenByParent = new Map();
+    const orphanChildren = [];
+    const parentSyncSet = new Set(parents.map((p) => p.syncId));
+
+    for (const c of cats) {
+      if (c.parentSyncId) {
+        if (parentSyncSet.has(c.parentSyncId)) {
+          if (!childrenByParent.has(c.parentSyncId)) childrenByParent.set(c.parentSyncId, []);
+          childrenByParent.get(c.parentSyncId).push(c);
+        } else {
+          orphanChildren.push(c);
+        }
+      }
+    }
+    return { parents, childrenByParent, orphanChildren };
+  }
+
+  function getCategoryDisplay(catId) {
+    if (catId == null) return { name: '未分類', color: '#94a3b8', fullName: '未分類' };
+    const cat = state.categories.find((c) => c.id === catId);
+    if (!cat) return { name: '未分類', color: '#94a3b8', fullName: '未分類' };
+    if (cat.parentSyncId) {
+      const parent = state.categories.find((c) => c.syncId === cat.parentSyncId);
+      if (parent) {
+        return {
+          name: cat.name,
+          color: cat.color || parent.color || '#4a89dc',
+          fullName: `${parent.name} / ${cat.name}`
+        };
+      }
+    }
+    return { name: cat.name, color: cat.color || '#4a89dc', fullName: cat.name };
+  }
+
+  function buildCurrencyOptionsHtml(selectedVal, includeAll = false) {
+    const cur = (selectedVal || getDefaultCurrency()).toUpperCase();
+    const known = new Set([...PRESET_CURRENCIES]);
+    if (state.lastResult?.availableCurrencies) {
+      for (const c of state.lastResult.availableCurrencies) known.add(c);
+    }
+    const defCur = getDefaultCurrency();
+    if (defCur) known.add(defCur);
+    const isCustom = !includeAll && cur && !known.has(cur);
+
+    let html = '';
+    if (includeAll) {
+      html += `<option value="all"${cur === 'ALL' ? ' selected' : ''}>全部幣別</option>`;
+    }
+    for (const c of known) {
+      html += `<option value="${escapeHtml(c)}"${cur === c ? ' selected' : ''}>${escapeHtml(c)}</option>`;
+    }
+    if (!includeAll) {
+      html += `<option value="__custom__"${isCustom ? ' selected' : ''}>自訂...</option>`;
+    }
+    return { html, isCustom };
+  }
+
+  function buildCategoryOptionsHtml(kind, selectedId) {
+    const { parents, childrenByParent, orphanChildren } = buildCategoryHierarchy(kind);
+    let html = `<option value="">未分類</option>`;
+    for (const p of parents) {
+      html += `<option value="${p.id}"${Number(selectedId) === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`;
+      const kids = childrenByParent.get(p.syncId) || [];
+      for (const k of kids) {
+        html += `<option value="${k.id}"${Number(selectedId) === k.id ? ' selected' : ''}>　└ ${escapeHtml(k.name)}</option>`;
+      }
+    }
+    for (const o of orphanChildren) {
+      html += `<option value="${o.id}"${Number(selectedId) === o.id ? ' selected' : ''}>${escapeHtml(o.name)}</option>`;
+    }
+    return html;
+  }
+
+  function renderShell() {
+    mountEl.innerHTML = `
+      <section class="nav-bar ledger-nav-bar" id="ledgerNavBar">
+        <div class="nav-row nav-row-top">
+          <div class="ledger-top-left-row">
+            <div class="range-tabs" id="ledgerRangeTabs">
+              <button type="button" class="range-tab" data-lrange="daily">日</button>
+              <button type="button" class="range-tab" data-lrange="weekly">週</button>
+              <button type="button" class="range-tab active" data-lrange="monthly">月</button>
+              <button type="button" class="range-tab" data-lrange="yearly">年</button>
+              <button type="button" class="range-tab" data-lrange="all">全部</button>
+            </div>
+          </div>
+
+          <div class="date-nav" id="ledgerDateNav">
+            <button type="button" class="btn sm" id="btnLedgerPrev" title="上一區間">◀</button>
+            <span class="date-picker-wrap" id="ledgerDatePickerWrap" title="選擇區間與日期（日／週／月／年／全部）">
+              <span class="date-label" id="ledgerDateLabel"></span>
+              <button type="button" class="btn sm icon-btn" id="btnLedgerDateJump" title="選擇指定日期">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
+                  <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
+                  <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
+                  <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
+                </svg>
+              </button>
+            </span>
+            <button type="button" class="btn sm today-btn" id="btnLedgerToday">今天</button>
+            <button type="button" class="btn sm" id="btnLedgerNext" title="下一區間">▶</button>
+            <button type="button" class="btn sm mobile-inline-filter-btn" id="btnLedgerMobileFilter" aria-label="篩選收支" title="篩選收支">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              <span class="filter-count-badge hidden" id="ledgerMobileFilterBadge"></span>
+            </button>
+          </div>
+
+          <div class="search-controls ledger-desktop-filters">
+            <input type="text" id="ledgerSearchInput" placeholder="🔍 搜尋備註、金額或 #標籤...">
+            <div class="search-mode-pills" id="ledgerSearchModePills" title="多關鍵字與 #標籤 搜尋邏輯（OR 任一 / AND 同時）">
+              <button type="button" class="search-mode-btn active" data-lsearch-mode="or">OR</button>
+              <button type="button" class="search-mode-btn" data-lsearch-mode="and">AND</button>
+            </div>
+            <select id="ledgerTypeFilter" title="收支類型">
+              <option value="all">全部收支</option>
+              <option value="expense">支出</option>
+              <option value="income">收入</option>
+            </select>
+            <select id="ledgerStatusFilter" title="收支狀態">
+              <option value="all">全部狀態</option>
+              <option value="actual">已實收支</option>
+              <option value="planned">預約收支</option>
+            </select>
+            <select id="ledgerCurrencyFilter" title="幣別篩選"></select>
+          </div>
+        </div>
+
+        <div class="nav-row nav-row-bottom ledger-cat-row">
+          <div class="category-bar-wrap">
+            <button type="button" class="chip cat-fixed-left active" id="ledgerCatAll">全部</button>
+            <div class="category-scroll-shell">
+              <div class="category-chips" id="ledgerCategoryChips"></div>
+            </div>
+            <button type="button" class="chip manage-chip cat-fixed-right" id="btnLedgerManageCats">+ 管理分類</button>
+          </div>
+          <div class="stats-pill ledger-summary-pill" id="ledgerSummaryPill">本區間尚無紀錄</div>
+        </div>
+
+        <div class="mobile-active-filters hidden" id="ledgerMobileActiveFilters">
+          <div class="mobile-active-filter-chips" id="ledgerMobileActiveFilterChips"></div>
+          <button type="button" class="mobile-clear-filters-btn" id="btnLedgerMobileClearFilters">清除</button>
+        </div>
+
+        <div class="ledger-mobile-summary-bar" id="ledgerMobileSummaryBar"></div>
+      </section>
+
+      <main class="main-body ledger-main-body">
+        <section class="task-pane ledger-pane">
+          <!-- Desktop Quick Add Bar -->
+          <form class="quick-add ledger-quick-add" id="ledgerQuickAddForm">
+            <div class="ledger-seg-group" id="qaTypeGroup">
+              <button type="button" class="ledger-seg-btn active expense" data-qa-type="expense">支出</button>
+              <button type="button" class="ledger-seg-btn income" data-qa-type="income">收入</button>
+            </div>
+            <div class="ledger-seg-group" id="qaStatusGroup">
+              <button type="button" class="ledger-seg-btn active" data-qa-status="actual">已實</button>
+              <button type="button" class="ledger-seg-btn" data-qa-status="planned">預約</button>
+            </div>
+            <input type="text" id="qaLedgerAmount" class="ledger-amount-input" inputmode="decimal" autocomplete="off" placeholder="輸入金額..." required>
+            <select id="qaLedgerCurrency" class="ledger-currency-select" title="幣別"></select>
+            <input type="text" id="qaLedgerCurrencyCustom" class="ledger-currency-custom hidden" maxlength="8" placeholder="代碼">
+            <select id="qaLedgerCategory" class="ledger-cat-select" title="帳本分類"></select>
+            <input type="date" id="qaLedgerDate" class="ledger-date-input" title="收支日期">
+            <input type="text" id="qaLedgerNotes" class="ledger-notes-input" placeholder="備註或 #標籤（選填）">
+            <button type="submit" class="btn primary">+ 記一筆</button>
+          </form>
+
+          <!-- Due / Upcoming Planned Bill Reminders -->
+          <div class="ledger-reminders-box hidden" id="ledgerRemindersBox"></div>
+
+          <!-- Entries List -->
+          <div class="ledger-list-mount" id="ledgerListMount"></div>
+        </section>
+      </main>
+
+      <!-- Mobile FAB -->
+      <button type="button" class="mobile-fab ledger-mobile-fab" id="btnLedgerMobileFab" aria-label="新增收支" title="新增收支">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+
+      <!-- Detail Slide-over / Bottom Sheet (aligned 1:1 with Task Detail Drawer) -->
+      <div class="drawer-backdrop hidden" id="ledgerDrawerBackdrop"></div>
+      <aside class="detail-drawer ledger-detail-drawer hidden" id="ledgerDetailDrawer" aria-label="收支詳情">
+        <div class="drawer-handle-bar" id="ledgerDrawerHandle" aria-hidden="true"><span></span></div>
+        <div class="drawer-header" id="ledgerDrawerHeader">
+          <h3 id="ledgerDrawerTitle">收支詳情</h3>
+          <button type="button" class="icon-close-btn" id="btnCloseLedgerDrawer" aria-label="關閉收支詳情" title="關閉">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <form class="ledger-detail-form-wrap" id="ledgerDetailForm">
+          <div class="drawer-body">
+            <!-- Row 1: Type + Status (equal height pill segments) -->
+            <div class="detail-field-pair ledger-pair-2">
+              <div class="field">
+                <label>收支類型</label>
+                <div class="ledger-seg-group full" id="ldTypeGroup">
+                  <button type="button" class="ledger-seg-btn active expense" data-ld-type="expense">支出</button>
+                  <button type="button" class="ledger-seg-btn income" data-ld-type="income">收入</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>狀態</label>
+                <div class="ledger-seg-group full" id="ldStatusGroup">
+                  <button type="button" class="ledger-seg-btn active" data-ld-status="actual">已實</button>
+                  <button type="button" class="ledger-seg-btn" data-ld-status="planned">預約</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 2: Unified Amount + Divider + (Optional Custom Currency) + Currency Select -->
+            <div class="field">
+              <label for="ldAmount">金額與幣別</label>
+              <div class="ledger-unified-amount-box" id="ldUnifiedAmountBox">
+                <input type="text" id="ldAmount" class="ledger-unified-amount-input" inputmode="decimal" autocomplete="off" placeholder="0" required>
+                <span class="ledger-unified-divider" aria-hidden="true"></span>
+                <input type="text" id="ldCurrencyCustom" class="ledger-unified-custom-cur hidden" maxlength="8" autocomplete="off" placeholder="代碼">
+                <select id="ldCurrency" class="ledger-unified-cur-select" aria-label="幣別"></select>
+              </div>
+            </div>
+
+            <!-- Row 3: Entry Date + Repeat Rule (matches Task Scheduled Time + Repeat Rule) -->
+            <div class="detail-field-pair ledger-pair-2">
+              <div class="field">
+                <label for="btnLdDateTrigger">收支日期</label>
+                <input type="hidden" id="ldDate">
+                <button type="button" id="btnLdDateTrigger" class="ledger-date-display" aria-haspopup="dialog" aria-expanded="false">
+                  <span id="ldDateDisplayText">2026-12-17</span>
+                  <span class="cs-caret" aria-hidden="true">▾</span>
+                </button>
+              </div>
+              <div class="field">
+                <label for="ldRepeatRule">重複週期</label>
+                <select id="ldRepeatRule">
+                  <option value="none">不重複</option>
+                  <option value="daily">每天</option>
+                  <option value="weekly">每週</option>
+                  <option value="monthly">每月</option>
+                  <option value="yearly">每年</option>
+                  <option value="custom_days">自訂每 N 天</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-row repeat-interval-row hidden" id="ldRepeatIntervalWrap">
+              <span style="font-size:13px;">每</span>
+              <input type="number" id="ldRepeatInterval" min="1" max="365" value="30" inputmode="numeric" style="width:72px;">
+              <span style="font-size:13px;">天重複一次</span>
+            </div>
+
+            <!-- Conditional Installment Count + Current Index (matches Task est-input-wrap & touch picker) -->
+            <div class="detail-field-pair ledger-pair-2 hidden" id="ldInstallmentRow">
+              <div class="field">
+                <label for="ldRepeatMaxCount">分期總期數</label>
+                <div class="est-input-wrap full-width">
+                  <input type="number" id="ldRepeatMaxCount" class="est-input detail-est-desktop" min="1" max="999" inputmode="numeric" placeholder="無">
+                  <button type="button" id="ldRepeatMaxTrigger" class="est-touch-trigger" aria-haspopup="listbox" aria-expanded="false" title="點選或長按上下滑動選擇分期總期數">
+                    <span id="ldRepeatMaxTriggerText">無</span>
+                    <span class="cs-caret" aria-hidden="true">▾</span>
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ldRepeatCurrentIndex">目前第幾期</label>
+                <div class="est-input-wrap full-width">
+                  <input type="number" id="ldRepeatCurrentIndex" class="est-input detail-est-desktop" min="1" max="999" inputmode="numeric" placeholder="1">
+                  <button type="button" id="ldRepeatCurTrigger" class="est-touch-trigger" aria-haspopup="listbox" aria-expanded="false" title="點選或長按上下滑動選擇目前第幾期">
+                    <span id="ldRepeatCurTriggerText">第 1 期</span>
+                    <span class="cs-caret" aria-hidden="true">▾</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Conditional Reminder Days (when status === 'planned') -->
+            <div class="field hidden" id="ldRemindWrap">
+              <label for="ldRemindDays">提前提醒（到期前幾天顯示待繳提醒）</label>
+              <input type="number" id="ldRemindDays" min="0" max="365" inputmode="numeric" placeholder="例：3（留空＝到期當天提醒）">
+            </div>
+
+            <!-- Row 4: Colored-Dot Category Dropdown (matches Task .custom-select) -->
+            <div class="field">
+              <label>帳本分類（非必選）</label>
+              <div class="custom-select full-width" id="ldCatDropdown"></div>
+            </div>
+
+            <!-- Row 5: RefCode / #Tags (matches Task .ref-tag-suggestions horizontal scroll) -->
+            <div class="field">
+              <label for="ldRefCode">編號 / 標籤（選填）</label>
+              <input type="text" id="ldRefCode" maxlength="64" placeholder="例如 #信用卡 #日本旅遊 或發票/單號（#開頭計入標籤）">
+              <div class="ref-tag-suggestions hidden" id="ldTagSuggestRow" aria-label="常用標籤建議"></div>
+            </div>
+
+            <!-- Row 6: Notes (matches Task notes-label-row actions & readonly view) -->
+            <div class="field">
+              <div class="notes-label-row">
+                <label for="ldNotes">備註</label>
+                <div class="notes-actions-group">
+                  <button type="button" class="copy-notes-link" id="btnLdToggleNotesMode" title="切換唯讀模式（方便選取文字與點擊網址）">[轉唯讀]</button>
+                  <button type="button" class="copy-notes-link" id="btnLdCopyNotes" title="複製備註內容">[複製]</button>
+                  <button type="button" class="copy-notes-link" id="btnLdClearNotes" title="清空備註內容">[清空]</button>
+                </div>
+              </div>
+              <textarea id="ldNotes" placeholder="記錄消費明細、店家或參考連結..."></textarea>
+              <div id="ldNotesReadonly" class="detail-notes-readonly hidden" aria-label="備註唯讀檢視"></div>
+            </div>
+          </div>
+
+          <div class="drawer-footer">
+            <div class="field-row">
+              <button type="button" class="btn danger sm hidden" id="btnLdDelete">🗑 刪除</button>
+              <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄">📋 另存新紀錄</button>
+              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">✓ 已繳費</button>
+            </div>
+            <button type="submit" class="btn primary" id="btnLdSave">儲存變更</button>
+          </div>
+        </form>
+      </aside>
+
+      <!-- Long-Press Number Slide Picker Popover (matches Task est-touch-popover UX) -->
+      <div class="est-touch-popover hidden" id="ledgerNumTouchPopover" role="listbox" aria-label="選擇期數"></div>
+
+      <!-- Mobile Filter Bottom Sheet (Notion-style, matching Task Filter Drawer) -->
+      <div class="drawer-backdrop hidden" id="ledgerFilterSheetBackdrop"></div>
+      <aside class="mobile-filter-drawer hidden" id="ledgerFilterSheet" aria-label="篩選與搜尋">
+        <div class="drawer-handle-bar" aria-hidden="true"><span></span></div>
+        <div class="drawer-header">
+          <h3>篩選與搜尋</h3>
+          <div class="filter-drawer-header-actions">
+            <button type="button" class="filter-reset-link hidden" id="btnLmClearAll">重設</button>
+            <button type="button" class="icon-close-btn" id="btnCloseLedgerFilterSheet" aria-label="關閉篩選" title="關閉">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="filter-drawer-body">
+          <div class="filter-section">
+            <div class="filter-section-head">
+              <label class="filter-section-label" for="lmSearchInput">關鍵字 / #標籤搜尋</label>
+              <div class="search-mode-pills mobile-search-mode-pills" id="lmSearchModePills">
+                <button type="button" class="search-mode-btn active" data-lmsearch-mode="or">任一(OR)</button>
+                <button type="button" class="search-mode-btn" data-lmsearch-mode="and">同時(AND)</button>
+              </div>
+            </div>
+            <div class="mobile-search-input-wrap">
+              <svg class="mobile-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="lmSearchInput" placeholder="搜尋備註、金額或 #標籤...">
+              <button type="button" class="mobile-search-clear hidden" id="btnClearLmSearch" aria-label="清除搜尋">×</button>
+            </div>
+          </div>
+
+          <div class="filter-section hidden" id="lmTagField">
+            <div class="filter-section-head">
+              <span class="filter-section-label">常用 #標籤（可複選）</span>
+            </div>
+            <div class="mobile-filter-tag-chips" id="lmTagChips"></div>
+          </div>
+
+          <div class="filter-section">
+            <span class="filter-section-label">收支類型</span>
+            <div class="filter-status-pills" id="lmTypeGroup">
+              <button type="button" class="filter-pill active" data-lm-type="all">全部</button>
+              <button type="button" class="filter-pill" data-lm-type="expense">支出</button>
+              <button type="button" class="filter-pill" data-lm-type="income">收入</button>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <span class="filter-section-label">收支狀態</span>
+            <div class="filter-status-pills" id="lmStatusGroup">
+              <button type="button" class="filter-pill active" data-lm-status="all">全部</button>
+              <button type="button" class="filter-pill" data-lm-status="actual">已實收支</button>
+              <button type="button" class="filter-pill" data-lm-status="planned">預約收支</button>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <span class="filter-section-label">幣別</span>
+            <div class="filter-category-chips" id="lmCurrencyPills"></div>
+          </div>
+
+          <div class="filter-section">
+            <div class="filter-section-head">
+              <span class="filter-section-label">帳本分類（可複選）</span>
+              <button type="button" class="filter-manage-link" id="btnLmManageCats">管理分類</button>
+            </div>
+            <div class="filter-category-chips" id="lmCategoryChips"></div>
+          </div>
+        </div>
+        <div class="filter-drawer-footer">
+          <button type="button" class="btn primary filter-apply-btn" id="btnLmApply">查看結果</button>
+        </div>
+      </aside>
+
+      <!-- Ledger Category Management Modal (aligned 1:1 with Task Category Manager, portaled to body) -->
+      <div class="modal-backdrop ledger-cat-modal-backdrop hidden" id="ledgerCatModalBackdrop">
+        <div class="modal sm ledger-cat-modal">
+          <div class="modal-header">
+            <h3 class="modal-title-with-icon">
+              <svg class="ui-icon modal-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              <span>管理帳本分類</span>
+            </h3>
+            <button type="button" class="icon-close-btn" id="btnCloseLedgerCatModal" aria-label="關閉分類管理" title="關閉">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="ledger-seg-group full" id="lCatKindTabs">
+              <button type="button" class="ledger-seg-btn active expense" data-lcat-kind="expense">支出分類</button>
+              <button type="button" class="ledger-seg-btn income" data-lcat-kind="income">收入分類</button>
+            </div>
+            <div id="lCatList" style="display:flex;flex-direction:column;gap:2px;"></div>
+            <div style="border-top:1px solid #e2e6ec;padding-top:10px;">
+              <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
+              <form class="cat-manage-row cat-add-row" id="lCatAddForm" novalidate>
+                <input type="color" id="lCatNewColor" value="#ef4444">
+                <input type="text" id="lCatNewName" placeholder="輸入分類名稱（例如：外食、咖啡）" maxlength="40">
+                <select id="lCatNewParent" class="cat-parent-select" title="上層大類（選填）">
+                  <option value="">設為大類</option>
+                </select>
+                <button type="button" class="btn primary sm" id="btnAddLedgerCatSubmit">+ 新增</button>
+              </form>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn primary" id="btnFinishLedgerCategories">完成</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1-Tap Ledger Date Picker Calendar Popover (portaled to body) -->
+      <div class="popover-backdrop ledger-date-backdrop hidden" id="ledgerDatePopoverBackdrop"></div>
+      <div class="schedule-popover ledger-date-popover hidden" id="ledgerDatePopover" role="dialog" aria-label="選擇收支日期"></div>
+    `;
+
+    // Portal fixed modals & popovers to document.body to avoid drawer transform/compositing hit-test bugs on iOS
+    ['ledgerCatModalBackdrop', 'ledgerDatePopoverBackdrop', 'ledgerDatePopover'].forEach((pid) => {
+      const existingGlobal = document.getElementById(pid);
+      const localNode = mountEl.querySelector(`#${pid}`);
+      if (existingGlobal && existingGlobal !== localNode) {
+        existingGlobal.remove();
+      }
+      if (localNode) {
+        document.body.appendChild(localNode);
+      }
+    });
+
+    bindEvents();
+  }
+
+  function $(id) {
+    return (mountEl ? mountEl.querySelector(`#${id}`) : null) || document.getElementById(id);
+  }
+
+  function bindEvents() {
+    // Range tabs
+    mountEl.querySelectorAll('[data-lrange]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.range = btn.dataset.lrange;
+        refresh();
+      });
+    });
+
+    // Date navigation
+    $('btnLedgerPrev').addEventListener('click', () => {
+      state.anchorDate = shiftAnchorDate(getAnchor(), state.range, -1);
+      refresh();
+    });
+    $('btnLedgerNext').addEventListener('click', () => {
+      state.anchorDate = shiftAnchorDate(getAnchor(), state.range, 1);
+      refresh();
+    });
+    $('btnLedgerToday').addEventListener('click', () => {
+      if (state.range === 'all') state.range = 'daily';
+      state.anchorDate = getTodayStr();
+      refresh();
+    });
+    $('ledgerDatePickerWrap').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = $('ledgerDatePopover');
+      if (pop && !pop.classList.contains('hidden') && ledgerCalState.purpose === 'range') {
+        closeLedgerDatePopover();
+      } else {
+        openLedgerDatePopover('range', e.currentTarget);
+      }
+    });
+
+    // Desktop search & filters
+    $('ledgerSearchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => refresh(), 160);
+    });
+    mountEl.querySelectorAll('[data-lsearch-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.searchMode = btn.dataset.lsearchMode;
+        refresh();
+      });
+    });
+    $('ledgerTypeFilter').addEventListener('change', (e) => {
+      state.entryType = e.target.value;
+      refresh();
+    });
+    $('ledgerStatusFilter').addEventListener('change', (e) => {
+      state.status = e.target.value;
+      refresh();
+    });
+    $('ledgerCurrencyFilter').addEventListener('change', (e) => {
+      state.currency = e.target.value;
+      refresh();
+    });
+
+    $('ledgerCatAll').addEventListener('click', () => {
+      state.categoryIds = [];
+      refresh();
+    });
+    $('btnLedgerManageCats').addEventListener('click', () => openCategoryModal(state.entryType === 'income' ? 'income' : 'expense'));
+
+    // Mobile filter button & active filter clear
+    $('btnLedgerMobileFilter').addEventListener('click', openFilterSheet);
+    $('btnLedgerMobileClearFilters').addEventListener('click', clearAllFilters);
+
+    // Desktop Quick Add
+    mountEl.querySelectorAll('[data-qa-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.qaType = btn.dataset.qaType;
+        syncQuickAddControls();
+      });
+    });
+    mountEl.querySelectorAll('[data-qa-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.qaStatus = btn.dataset.qaStatus;
+        syncQuickAddControls();
+      });
+    });
+    $('qaLedgerCurrency').addEventListener('change', (e) => {
+      const customEl = $('qaLedgerCurrencyCustom');
+      if (e.target.value === '__custom__') {
+        customEl.classList.remove('hidden');
+        customEl.focus();
+      } else {
+        customEl.classList.add('hidden');
+      }
+    });
+    $('ledgerQuickAddForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rawAmt = $('qaLedgerAmount').value.trim();
+      const curSel = $('qaLedgerCurrency').value;
+      const currency = curSel === '__custom__' ? $('qaLedgerCurrencyCustom').value.trim() : curSel;
+      const catVal = $('qaLedgerCategory').value;
+      const entryDate = $('qaLedgerDate').value || getTodayStr();
+      const rawNote = $('qaLedgerNotes').value.trim();
+
+      // Auto-extract leading/inline #tags into refCode if user typed #tag in quick note
+      const tagMatches = rawNote.match(/#[^\s#]+/g);
+      const refCode = tagMatches ? tagMatches.join(' ') : null;
+
+      try {
+        await db.createLedgerEntry({
+          entryType: state.qaType,
+          status: state.qaStatus,
+          amount: rawAmt,
+          currency: currency || getDefaultCurrency(),
+          entryDate,
+          categoryId: catVal ? Number(catVal) : null,
+          refCode,
+          notes: rawNote
+        });
+        $('qaLedgerAmount').value = '';
+        $('qaLedgerNotes').value = '';
+        showToast('已新增收支紀錄 ✓');
+        await refresh();
+      } catch (err) {
+        showToast(err.message || '新增失敗');
+      }
+    });
+
+    // Mobile FAB
+    $('btnLedgerMobileFab').addEventListener('click', () => openDrawer(null));
+
+    // Drawer events (guard close button against iOS keyboard-collapse layout shift before click fires)
+    const closeBtn = $('btnCloseLedgerDrawer');
+    const handleCloseTap = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer();
+    };
+    closeBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    closeBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    }, { passive: false });
+    closeBtn.addEventListener('touchend', handleCloseTap, { passive: false });
+    closeBtn.addEventListener('click', handleCloseTap);
+    $('ledgerDrawerBackdrop').addEventListener('click', closeDrawer);
+    $('btnLdDateTrigger').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = $('ledgerDatePopover');
+      if (pop && !pop.classList.contains('hidden') && ledgerCalState.purpose === 'entry') {
+        closeLedgerDatePopover();
+      } else {
+        openLedgerDatePopover('entry', e.currentTarget);
+      }
+    });
+    const ledgerPopEl = $('ledgerDatePopover');
+    ledgerPopEl.addEventListener('click', (e) => {
+      if (Date.now() < ledgerCalSuppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+    ledgerPopEl.addEventListener('click', (e) => e.stopPropagation());
+    {
+      let lcSx = 0;
+      let lcSy = 0;
+      let lcSt = 0;
+      let lcSwipeValid = false;
+      ledgerPopEl.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) {
+          lcSwipeValid = false;
+          return;
+        }
+        const t = e.touches[0];
+        lcSx = t.clientX;
+        lcSy = t.clientY;
+        lcSt = Date.now();
+        lcSwipeValid = true;
+      }, { passive: true });
+      ledgerPopEl.addEventListener('touchend', (e) => {
+        if (!lcSwipeValid || !e.changedTouches || !e.changedTouches.length) return;
+        lcSwipeValid = false;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - lcSx;
+        const dy = t.clientY - lcSy;
+        const dt = Date.now() - lcSt;
+        if (dt < 600 && Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          ledgerCalSuppressClickUntil = Date.now() + 280;
+          shiftLedgerCalView(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+      ledgerPopEl.addEventListener('touchcancel', () => {
+        lcSwipeValid = false;
+      }, { passive: true });
+    }
+    $('ledgerDatePopoverBackdrop').addEventListener('click', closeLedgerDatePopover);
+    document.addEventListener('click', (e) => {
+      const pop = $('ledgerDatePopover');
+      const trigEntry = $('btnLdDateTrigger');
+      const trigRange = $('ledgerDatePickerWrap');
+      if (
+        pop
+        && !pop.classList.contains('hidden')
+        && !pop.contains(e.target)
+        && e.target !== trigEntry && !trigEntry?.contains(e.target)
+        && e.target !== trigRange && !trigRange?.contains(e.target)
+      ) {
+        closeLedgerDatePopover();
+      }
+    });
+
+    mountEl.querySelectorAll('[data-ld-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.drawerType = btn.dataset.ldType;
+        syncDrawerTypeUI();
+      });
+    });
+    mountEl.querySelectorAll('[data-ld-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.drawerStatus = btn.dataset.ldStatus === 'planned' ? 'planned' : 'actual';
+        syncDrawerStatusUI();
+        syncDrawerRepeatUI();
+      });
+    });
+    $('ldCurrency').addEventListener('change', (e) => {
+      const customEl = $('ldCurrencyCustom');
+      if (e.target.value === '__custom__') {
+        customEl.classList.remove('hidden');
+        customEl.focus();
+      } else {
+        customEl.classList.add('hidden');
+      }
+    });
+    $('ldRepeatRule').addEventListener('change', () => {
+      const rule = $('ldRepeatRule').value;
+      if (rule !== 'none' && !$('ldRepeatCurrentIndex').value.trim()) {
+        $('ldRepeatCurrentIndex').value = '1';
+      }
+      syncDrawerRepeatUI();
+      syncInstallmentTriggers();
+    });
+
+    $('ldRepeatMaxCount').addEventListener('input', syncInstallmentTriggers);
+    $('ldRepeatMaxCount').addEventListener('change', syncInstallmentTriggers);
+    $('ldRepeatCurrentIndex').addEventListener('input', syncInstallmentTriggers);
+    $('ldRepeatCurrentIndex').addEventListener('change', syncInstallmentTriggers);
+
+    // Tap + Long-press touch slide pickers for installment max count & current index
+    wireEstStyleTouchTrigger({
+      trigEl: $('ldRepeatMaxTrigger'),
+      inputEl: $('ldRepeatMaxCount'),
+      getOptions: () => {
+        const opts = [{ value: '', label: '無' }];
+        for (let i = 1; i <= 12; i++) opts.push({ value: String(i), label: `${i} 期` });
+        opts.push({ value: '__manual__', label: '手動輸入…' });
+        return opts;
+      },
+      onManualPrompt: () => {
+        const cur = $('ldRepeatMaxCount').value.trim();
+        const raw = window.prompt('請輸入分期總期數（1～999，留空為無上限）：', cur);
+        if (raw === null) return;
+        const t = raw.trim();
+        if (!t) {
+          $('ldRepeatMaxCount').value = '';
+        } else {
+          const n = Math.max(1, Math.min(999, Math.round(Number(t))));
+          if (Number.isFinite(n)) $('ldRepeatMaxCount').value = String(n);
+        }
+        syncInstallmentTriggers();
+      }
+    });
+    wireEstStyleTouchTrigger({
+      trigEl: $('ldRepeatCurTrigger'),
+      inputEl: $('ldRepeatCurrentIndex'),
+      getOptions: () => {
+        const maxRaw = Number($('ldRepeatMaxCount').value);
+        const upper = Number.isFinite(maxRaw) && maxRaw >= 1 ? Math.min(24, Math.round(maxRaw)) : 12;
+        const opts = [];
+        for (let i = 1; i <= upper; i++) opts.push({ value: String(i), label: `第 ${i} 期` });
+        return opts;
+      }
+    });
+
+    // Horizontal swipe on ledger list to switch prev/next range
+    wireListSwipeNav();
+    // Pull down to dismiss drawer on mobile
+    wireDrawerSwipeDismiss();
+
+    $('ldRefCode').addEventListener('input', syncTagSuggestionChipsActive);
+
+    $('btnLdToggleNotesMode').addEventListener('click', () => {
+      state.drawerNotesReadonly = !state.drawerNotesReadonly;
+      syncDrawerNotesMode();
+    });
+    $('btnLdCopyNotes').addEventListener('click', async () => {
+      const txt = $('ldNotes').value || '';
+      if (!txt) {
+        showToast('備註目前為空');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('已複製備註內容 ✓');
+      } catch (_) {
+        showToast('無法存取剪貼簿');
+      }
+    });
+    $('btnLdClearNotes').addEventListener('click', () => {
+      if (!$('ldNotes').value) return;
+      if (!window.confirm('是否清空備註？')) return;
+      $('ldNotes').value = '';
+      syncDrawerNotesMode();
+      showToast('已清空備註');
+    });
+
+    document.addEventListener('click', () => {
+      const dd = $('ldCatDropdown');
+      const menu = dd ? dd.querySelector('.custom-select-menu') : null;
+      if (menu) menu.classList.add('hidden');
+    });
+
+    $('ledgerDetailForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const curSel = $('ldCurrency').value;
+      const currency = curSel === '__custom__' ? $('ldCurrencyCustom').value.trim() : curSel;
+      const repeatRule = $('ldRepeatRule').value;
+      const payload = {
+        entryType: state.drawerType,
+        status: state.drawerStatus,
+        amount: $('ldAmount').value.trim(),
+        currency: currency || getDefaultCurrency(),
+        entryDate: $('ldDate').value || getTodayStr(),
+        categoryId: state.drawerCategoryId != null ? Number(state.drawerCategoryId) : null,
+        refCode: $('ldRefCode').value.trim() || null,
+        notes: $('ldNotes').value,
+        repeatRule,
+        repeatInterval: repeatRule === 'custom_days' ? Number($('ldRepeatInterval').value || 30) : 1,
+        repeatMaxCount: repeatRule !== 'none' && $('ldRepeatMaxCount').value ? Number($('ldRepeatMaxCount').value) : null,
+        repeatCurrentIndex: repeatRule !== 'none' && $('ldRepeatCurrentIndex').value ? Number($('ldRepeatCurrentIndex').value) : null,
+        remindDaysBefore: state.drawerStatus === 'planned' && $('ldRemindDays').value !== '' ? Number($('ldRemindDays').value) : null
+      };
+
+      try {
+        if (state.editingId) {
+          await db.updateLedgerEntry({ id: state.editingId, ...payload });
+          showToast('已更新收支紀錄 ✓');
+        } else {
+          await db.createLedgerEntry(payload);
+          showToast('已新增收支紀錄 ✓');
+        }
+        closeDrawer();
+        await refresh();
+      } catch (err) {
+        showToast(err.message || '儲存失敗');
+      }
+    });
+
+    $('btnLdCopy').addEventListener('click', () => {
+      state.editingId = null;
+      $('ledgerDrawerTitle').textContent = '另存新收支';
+      $('ldDate').value = getTodayStr();
+      syncDrawerDateDisplay();
+      $('btnLdSave').textContent = '新增收支';
+      $('btnLdCopy').classList.add('hidden');
+      $('btnLdDelete').classList.add('hidden');
+      $('btnLdMarkPaid').classList.add('hidden');
+      showToast('已切換為另存草稿，可修改後儲存');
+    });
+
+    $('btnLdDelete').addEventListener('click', async () => {
+      if (!state.editingId) return;
+      if (!window.confirm('確定要刪除此筆收支紀錄嗎？')) return;
+      await db.deleteLedgerEntry(state.editingId);
+      closeDrawer();
+      showToast('已刪除收支紀錄');
+      await refresh();
+    });
+
+    $('btnLdMarkPaid').addEventListener('click', async () => {
+      if (!state.editingId) return;
+      await handleMarkPaid(state.editingId);
+      closeDrawer();
+    });
+
+    // Mobile Filter Sheet
+    $('btnCloseLedgerFilterSheet').addEventListener('click', closeFilterSheet);
+    $('ledgerFilterSheetBackdrop').addEventListener('click', closeFilterSheet);
+    $('lmSearchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      $('btnClearLmSearch').classList.toggle('hidden', !state.search.trim());
+      syncFilterSheetUI();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => refresh(), 160);
+    });
+    $('btnClearLmSearch').addEventListener('click', () => {
+      state.search = '';
+      $('lmSearchInput').value = '';
+      $('btnClearLmSearch').classList.add('hidden');
+      syncFilterSheetUI();
+      refresh();
+    });
+    mountEl.querySelectorAll('[data-lmsearch-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.searchMode = btn.dataset.lmsearchMode;
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+    mountEl.querySelectorAll('[data-lm-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.entryType = btn.dataset.lmType;
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+    mountEl.querySelectorAll('[data-lm-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.status = btn.dataset.lmStatus;
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+    $('btnLmManageCats').addEventListener('click', () => {
+      closeFilterSheet();
+      openCategoryModal(state.entryType === 'income' ? 'income' : 'expense');
+    });
+    $('btnLmClearAll').addEventListener('click', () => {
+      clearAllFilters();
+      $('lmSearchInput').value = '';
+      $('btnClearLmSearch').classList.add('hidden');
+      syncFilterSheetUI();
+    });
+    $('btnLmApply').addEventListener('click', () => {
+      state.search = $('lmSearchInput').value;
+      closeFilterSheet();
+      refresh();
+    });
+
+    // Category Modal (guard X / 完成 / +新增 against iOS keyboard-collapse shift before click fires)
+    const catCloseBtn = $('btnCloseLedgerCatModal');
+    const handleCatCloseTap = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCategoryModal();
+    };
+    catCloseBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    catCloseBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    }, { passive: false });
+    catCloseBtn.addEventListener('touchend', handleCatCloseTap, { passive: false });
+    catCloseBtn.addEventListener('click', handleCatCloseTap);
+
+    const catFinishBtn = $('btnFinishLedgerCategories');
+    catFinishBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    catFinishBtn.addEventListener('click', async () => {
+      catFinishBtn.disabled = true;
+      try {
+        const result = await flushLedgerCategoryEdits({ skipRefresh: true });
+        if (!result || !result.ok) return;
+        closeCategoryModal();
+        if (result.updatedCount > 0) {
+          refresh();
+        }
+      } finally {
+        catFinishBtn.disabled = false;
+      }
+    });
+
+    $('ledgerCatModalBackdrop').addEventListener('click', (e) => {
+      if (e.target === $('ledgerCatModalBackdrop')) closeCategoryModal();
+    });
+
+    $('ledgerCatModalBackdrop').querySelectorAll('[data-lcat-kind]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (state.catModalKind === btn.dataset.lcatKind) return;
+        btn.disabled = true;
+        try {
+          const result = await flushLedgerCategoryEdits({ skipRefresh: true });
+          if (!result || !result.ok) return;
+          state.catModalKind = btn.dataset.lcatKind;
+          renderCategoryModalBody();
+          if (result.updatedCount > 0) refresh();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    let addingCat = false;
+    const handleAddLedgerCategory = async () => {
+      if (addingCat) return;
+      const nameInput = $('lCatNewName');
+      const submitBtn = $('btnAddLedgerCatSubmit');
+      const name = nameInput.value.trim();
+      const color = $('lCatNewColor').value || '#4a89dc';
+      const parentSyncId = $('lCatNewParent').value || null;
+      if (!name) {
+        showToast('請輸入分類名稱');
+        nameInput.focus();
+        return;
+      }
+      addingCat = true;
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        await db.createLedgerCategory({
+          name,
+          kind: state.catModalKind,
+          color,
+          parentSyncId
+        });
+        nameInput.value = '';
+        await reloadCategories();
+        renderCategoryModalBody();
+        if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+        showToast('已新增帳本分類 ✓');
+        refresh();
+      } catch (err) {
+        showToast(err.message || '新增分類失敗');
+      } finally {
+        addingCat = false;
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    };
+
+    const addCatBtn = $('btnAddLedgerCatSubmit');
+    addCatBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    addCatBtn.addEventListener('click', handleAddLedgerCategory);
+    $('lCatAddForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      handleAddLedgerCategory();
+    });
+  }
+
+  function clearAllFilters() {
+    state.entryType = 'all';
+    state.status = 'all';
+    state.currency = 'all';
+    state.categoryIds = [];
+    state.tags = [];
+    state.search = '';
+    refresh();
+  }
+
+  async function reloadCategories() {
+    state.categories = await db.listLedgerCategories();
+  }
+
+  function syncQuickAddControls() {
+    mountEl.querySelectorAll('[data-qa-type]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.qaType === state.qaType);
+    });
+    mountEl.querySelectorAll('[data-qa-status]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.qaStatus === state.qaStatus);
+    });
+    const catEl = $('qaLedgerCategory');
+    if (catEl) {
+      const prev = catEl.value;
+      catEl.innerHTML = buildCategoryOptionsHtml(state.qaType, prev);
+    }
+    const curEl = $('qaLedgerCurrency');
+    if (curEl) {
+      const prev = curEl.value || getDefaultCurrency();
+      const { html } = buildCurrencyOptionsHtml(prev === '__custom__' ? getDefaultCurrency() : prev, false);
+      curEl.innerHTML = html;
+    }
+    const dateEl = $('qaLedgerDate');
+    if (dateEl && !dateEl.value) {
+      dateEl.value = getTodayStr();
+    }
+  }
+
+  function syncDrawerTypeUI(selectedCatId = undefined) {
+    mountEl.querySelectorAll('[data-ld-type]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ldType === state.drawerType);
+    });
+    if (selectedCatId !== undefined) {
+      state.drawerCategoryId = (selectedCatId === null || selectedCatId === '') ? null : Number(selectedCatId);
+    }
+    // Reset category if current category belongs to the other kind
+    if (state.drawerCategoryId != null) {
+      const curCat = state.categories.find((c) => c.id === state.drawerCategoryId);
+      if (!curCat || curCat.kind !== state.drawerType) {
+        state.drawerCategoryId = null;
+      }
+    }
+    renderLedgerCategoryDropdown();
+  }
+
+  function syncDrawerStatusUI() {
+    mountEl.querySelectorAll('[data-ld-status]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ldStatus === state.drawerStatus);
+    });
+  }
+
+  function getOrderedKindCategories(kind) {
+    const cats = state.categories.filter((c) => c.kind === kind);
+    const parents = cats.filter((c) => !c.parentSyncId);
+    const parentSyncSet = new Set(parents.map((p) => p.syncId));
+    const childrenByParent = new Map();
+    for (const c of cats) {
+      if (c.parentSyncId && parentSyncSet.has(c.parentSyncId)) {
+        if (!childrenByParent.has(c.parentSyncId)) childrenByParent.set(c.parentSyncId, []);
+        childrenByParent.get(c.parentSyncId).push(c);
+      }
+    }
+    const ordered = [];
+    for (const p of parents) {
+      const kids = childrenByParent.get(p.syncId) || [];
+      ordered.push({ cat: p, isChild: false, parent: null, hasChildren: kids.length > 0 });
+      for (const k of kids) {
+        ordered.push({ cat: k, isChild: true, parent: p, hasChildren: false });
+      }
+    }
+    for (const c of cats) {
+      if (c.parentSyncId && !parentSyncSet.has(c.parentSyncId)) {
+        ordered.push({ cat: c, isChild: false, parent: null, hasChildren: false });
+      }
+    }
+    return ordered;
+  }
+
+  function renderLedgerCategoryDropdown() {
+    const containerEl = $('ldCatDropdown');
+    if (!containerEl) return;
+    const kind = state.drawerType;
+    const ordered = getOrderedKindCategories(kind);
+    const selectedId = state.drawerCategoryId;
+    const selectedCat = selectedId != null ? ordered.find((x) => x.cat.id === selectedId)?.cat || null : null;
+    const parentOfSelected = (selectedCat && selectedCat.parentSyncId)
+      ? state.categories.find((c) => c.syncId === selectedCat.parentSyncId)
+      : null;
+
+    const triggerDot = selectedCat
+      ? `<span class="color-dot" style="background:${escapeHtml(selectedCat.color || '#4a89dc')}"></span>`
+      : '';
+    const triggerLabel = selectedCat
+      ? escapeHtml(parentOfSelected ? `${parentOfSelected.name} › ${selectedCat.name}` : selectedCat.name)
+      : '無分類';
+
+    let optionsHtml = `
+      <div class="custom-select-option ${selectedId == null ? 'selected' : ''}" data-val="">
+        <span>無分類</span>
+      </div>
+    `;
+    for (const item of ordered) {
+      const c = item.cat;
+      const prefix = item.isChild ? '<span class="cs-child-prefix">↳</span>' : '';
+      optionsHtml += `
+        <div class="custom-select-option ${item.isChild ? 'is-child-opt' : 'is-root-opt'} ${selectedId === c.id ? 'selected' : ''}" data-val="${c.id}">
+          ${prefix}
+          <span class="color-dot" style="background:${escapeHtml(c.color || '#4a89dc')}"></span>
+          <span>${escapeHtml(c.name)}</span>
+        </div>
+      `;
+    }
+    optionsHtml += `
+      <div class="custom-select-option manage-opt" data-val="__manage__">
+        <span>+ 管理分類…</span>
+      </div>
+    `;
+
+    containerEl.innerHTML = `
+      <button type="button" class="custom-select-trigger">
+        ${triggerDot}
+        <span class="cs-label">${triggerLabel}</span>
+      </button>
+      <div class="custom-select-menu hidden">${optionsHtml}</div>
+    `;
+
+    const trigger = containerEl.querySelector('.custom-select-trigger');
+    const menu = containerEl.querySelector('.custom-select-menu');
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.classList.toggle('hidden');
+    });
+    menu.querySelectorAll('.custom-select-option').forEach((opt) => {
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.classList.add('hidden');
+        const raw = opt.dataset.val;
+        if (raw === '__manage__') {
+          openCategoryModal(state.drawerType);
+        } else {
+          state.drawerCategoryId = raw === '' ? null : Number(raw);
+          renderLedgerCategoryDropdown();
+        }
+      });
+    });
+  }
+
+  function syncInstallmentTriggers() {
+    const maxInput = $('ldRepeatMaxCount');
+    const maxText = $('ldRepeatMaxTriggerText');
+    if (maxInput && maxText) {
+      const rawMax = maxInput.value.trim();
+      maxText.textContent = rawMax ? `${rawMax} 期` : '無';
+    }
+    const curInput = $('ldRepeatCurrentIndex');
+    const curText = $('ldRepeatCurTriggerText');
+    if (curInput && curText) {
+      const rawCur = curInput.value.trim() || '1';
+      curText.textContent = `第 ${rawCur} 期`;
+    }
+  }
+
+  function syncDrawerRepeatUI() {
+    const rule = $('ldRepeatRule').value;
+    const isRepeat = rule !== 'none';
+    const isPlanned = state.drawerStatus === 'planned';
+    $('ldRepeatIntervalWrap').classList.toggle('hidden', rule !== 'custom_days');
+    $('ldInstallmentRow').classList.toggle('hidden', !isRepeat);
+    $('ldRemindWrap').classList.toggle('hidden', !isPlanned);
+  }
+
+  let isEntryDragging = false;
+  let suppressNextRowClick = false;
+
+  function wireEstStyleTouchTrigger({ trigEl, inputEl, getOptions, onManualPrompt }) {
+    if (!trigEl || !inputEl) return;
+    const popEl = $('ledgerNumTouchPopover');
+    if (!popEl) return;
+
+    let lpTimer = null;
+    let isLongPressDragging = false;
+    let suppressNextClick = false;
+    let startX = 0;
+    let startY = 0;
+    let currentHoverVal = null;
+
+    const closePop = () => {
+      popEl.classList.add('hidden');
+      popEl.classList.remove('anchored-fixed', 'drag-mode', 'open-up');
+      popEl.style.top = '';
+      popEl.style.left = '';
+      popEl.style.width = '';
+      popEl.innerHTML = '';
+      trigEl.setAttribute('aria-expanded', 'false');
+    };
+
+    const commitVal = (val) => {
+      closePop();
+      if (val === '__manual__' && typeof onManualPrompt === 'function') {
+        onManualPrompt();
+        return;
+      }
+      inputEl.value = val;
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+      syncInstallmentTriggers();
+    };
+
+    const openPop = (isDragMode = false) => {
+      const opts = getOptions();
+      const curVal = String(inputEl.value ?? '').trim();
+      currentHoverVal = curVal;
+      popEl.innerHTML = opts.map((o) => {
+        const isSel = o.value === curVal;
+        const isHov = isDragMode && isSel;
+        return `<button type="button" class="est-touch-opt${isSel ? ' selected' : ''}${isHov ? ' hover-active' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-est-val="${escapeHtml(o.value)}">${escapeHtml(o.label)}</button>`;
+      }).join('');
+
+      popEl.classList.remove('hidden', 'open-up');
+      popEl.classList.toggle('drag-mode', Boolean(isDragMode));
+      popEl.classList.add('anchored-fixed');
+      trigEl.setAttribute('aria-expanded', 'true');
+
+      const trigRect = trigEl.getBoundingClientRect();
+      const popW = Math.max(120, Math.round(trigRect.width));
+      popEl.style.width = `${popW}px`;
+      popEl.style.left = `${Math.max(8, Math.min(window.innerWidth - popW - 8, Math.round(trigRect.left)))}px`;
+
+      const selOpt = popEl.querySelector('.est-touch-opt.selected');
+      const popH = Math.min(248, popEl.scrollHeight || 220);
+      const margin = 12;
+
+      if (isDragMode && selOpt) {
+        const targetScroll = Math.max(0, selOpt.offsetTop - (popH - selOpt.offsetHeight) / 2);
+        popEl.scrollTop = targetScroll;
+        const optCenterInPop = (selOpt.offsetTop - popEl.scrollTop) + selOpt.offsetHeight / 2;
+        const trigCenterY = trigRect.top + trigRect.height / 2;
+        let desiredTop = trigCenterY - optCenterInPop;
+        desiredTop = Math.max(margin, Math.min(window.innerHeight - popH - margin, desiredTop));
+        popEl.style.top = `${Math.round(desiredTop)}px`;
+      } else {
+        const spaceBelow = window.innerHeight - trigRect.bottom - 16;
+        let desiredTop = trigRect.bottom + 4;
+        if (spaceBelow < popH && trigRect.top - 16 > spaceBelow) {
+          desiredTop = Math.max(margin, trigRect.top - popH - 4);
+        }
+        popEl.style.top = `${Math.round(desiredTop)}px`;
+        if (selOpt) selOpt.scrollIntoView({ block: 'nearest' });
+      }
+
+      if (!isDragMode) {
+        popEl.querySelectorAll('.est-touch-opt').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            commitVal(btn.dataset.estVal ?? '');
+          });
+        });
+      }
+    };
+
+    const highlightAtPoint = (clientX, clientY) => {
+      const el = document.elementFromPoint(clientX, clientY);
+      const opt = el ? el.closest('.est-touch-opt') : null;
+      if (!opt || !popEl.contains(opt)) return;
+      const nextVal = opt.dataset.estVal ?? '';
+      if (nextVal !== currentHoverVal) {
+        currentHoverVal = nextVal;
+        popEl.querySelectorAll('.est-touch-opt').forEach((n) => n.classList.toggle('hover-active', n === opt));
+      }
+    };
+
+    trigEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      const isHidden = popEl.classList.contains('hidden');
+      closePop();
+      if (isHidden) openPop(false);
+    });
+
+    trigEl.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      isLongPressDragging = false;
+      clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => {
+        isLongPressDragging = true;
+        suppressNextClick = true;
+        openPop(true);
+        if (navigator.vibrate) {
+          try { navigator.vibrate(14); } catch (_) {}
+        }
+      }, 220);
+    }, { passive: true });
+
+    trigEl.addEventListener('touchmove', (e) => {
+      if (!e.touches.length) return;
+      const t = e.touches[0];
+      if (!isLongPressDragging) {
+        if (Math.hypot(t.clientX - startX, t.clientY - startY) > 10) {
+          clearTimeout(lpTimer);
+        }
+        return;
+      }
+      e.preventDefault();
+      highlightAtPoint(t.clientX, t.clientY);
+    }, { passive: false });
+
+    const finishTouch = (commit) => {
+      clearTimeout(lpTimer);
+      if (isLongPressDragging) {
+        isLongPressDragging = false;
+        const val = currentHoverVal;
+        closePop();
+        if (commit && val !== null) commitVal(val);
+        setTimeout(() => { suppressNextClick = false; }, 220);
+      }
+    };
+
+    trigEl.addEventListener('touchend', () => finishTouch(true), { passive: true });
+    trigEl.addEventListener('touchcancel', () => finishTouch(false), { passive: true });
+
+    document.addEventListener('click', (e) => {
+      if (!popEl.classList.contains('hidden') && !popEl.contains(e.target) && e.target !== trigEl) {
+        closePop();
+      }
+    });
+  }
+
+  function wireDrawerSwipeDismiss() {
+    const drawerEl = $('ledgerDetailDrawer');
+    const backdropEl = $('ledgerDrawerBackdrop');
+    if (!drawerEl || !backdropEl) return;
+    const bodyEl = drawerEl.querySelector('.drawer-body');
+    let startY = 0;
+    let startX = 0;
+    let startTime = 0;
+    let lastY = 0;
+    let candidate = false;
+    let dragging = false;
+    let fromHeader = false;
+
+    drawerEl.addEventListener('touchstart', (e) => {
+      candidate = false;
+      dragging = false;
+      if (window.innerWidth > 900 || drawerEl.classList.contains('hidden')) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      if (e.target.closest('button, input, textarea, select')) return;
+      const t = e.touches[0];
+      fromHeader = Boolean(e.target.closest('#ledgerDrawerHandle, #ledgerDrawerHeader'));
+      const atTop = !bodyEl || bodyEl.scrollTop <= 0;
+      if (!fromHeader && !atTop) return;
+      startY = t.clientY;
+      startX = t.clientX;
+      lastY = t.clientY;
+      startTime = Date.now();
+      candidate = true;
+    }, { passive: true });
+
+    drawerEl.addEventListener('touchmove', (e) => {
+      if (!candidate || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - startY;
+      const dx = t.clientX - startX;
+      if (!dragging) {
+        if (dy < 0 || (!fromHeader && bodyEl && bodyEl.scrollTop > 0)) {
+          candidate = false;
+          return;
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > dy) {
+          candidate = false;
+          return;
+        }
+        if (dy > 8) {
+          dragging = true;
+          drawerEl.classList.add('sheet-dragging');
+        }
+      }
+      if (dragging) {
+        if (e.cancelable) e.preventDefault();
+        lastY = t.clientY;
+        const offset = Math.max(0, dy);
+        drawerEl.style.transform = `translateY(${offset}px)`;
+        backdropEl.style.opacity = String(Math.max(0.15, 1 - offset / 420));
+      }
+    }, { passive: false });
+
+    const finish = () => {
+      if (!dragging) {
+        candidate = false;
+        return;
+      }
+      const dy = Math.max(0, lastY - startY);
+      const dt = Math.max(1, Date.now() - startTime);
+      drawerEl.classList.remove('sheet-dragging');
+      candidate = false;
+      dragging = false;
+      if (dy > 110 || (dy > 45 && dy / dt > 0.45)) {
+        drawerEl.style.transform = 'translateY(100%)';
+        backdropEl.style.opacity = '0';
+        setTimeout(() => closeDrawer(), 180);
+      } else {
+        drawerEl.style.transform = '';
+        backdropEl.style.opacity = '';
+      }
+    };
+
+    drawerEl.addEventListener('touchend', finish, { passive: true });
+    drawerEl.addEventListener('touchcancel', finish, { passive: true });
+  }
+
+  function wireListSwipeNav() {
+    const scroller = mountEl.querySelector('.ledger-pane');
+    if (!scroller) return;
+    let sx = 0;
+    let sy = 0;
+    let st = 0;
+    let valid = false;
+
+    scroller.addEventListener('touchstart', (e) => {
+      if (isEntryDragging || state.range === 'all' || e.touches.length !== 1) {
+        valid = false;
+        return;
+      }
+      const t = e.touches[0];
+      if (t.clientX < 28 || t.clientX > window.innerWidth - 28) {
+        valid = false;
+        return;
+      }
+      if (e.target && e.target.closest('input, select, textarea, button')) {
+        valid = false;
+        return;
+      }
+      sx = t.clientX;
+      sy = t.clientY;
+      st = Date.now();
+      valid = true;
+    }, { passive: true });
+
+    scroller.addEventListener('touchend', (e) => {
+      if (!valid || isEntryDragging || !e.changedTouches.length) return;
+      valid = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      const dt = Date.now() - st;
+      if (dt < 550 && Math.abs(dx) >= 64 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+        const delta = dx < 0 ? 1 : -1;
+        state.anchorDate = shiftAnchorDate(getAnchor(), state.range, delta);
+        refresh();
+      }
+    }, { passive: true });
+  }
+
+  function wireEntryLongPressDrag(listMount) {
+    const groups = listMount.querySelectorAll('.ledger-date-group-items');
+    groups.forEach((container) => {
+      const rows = [...container.querySelectorAll('.ledger-row')];
+      if (rows.length < 2) return;
+
+      rows.forEach((row) => {
+        let lpTimer = null;
+        let dragActive = false;
+        let startX = 0;
+        let startY = 0;
+
+        const cleanup = async (commit) => {
+          clearTimeout(lpTimer);
+          if (!dragActive) return;
+          dragActive = false;
+          isEntryDragging = false;
+          document.body.classList.remove('is-dragging-ledger');
+          row.classList.remove('ledger-row-dragging');
+          suppressNextRowClick = true;
+          setTimeout(() => { suppressNextRowClick = false; }, 220);
+
+          if (commit) {
+            const orderedIds = [...container.querySelectorAll('.ledger-row')]
+              .map((el) => Number(el.dataset.entryId))
+              .filter((id) => Number.isFinite(id));
+            if (orderedIds.length > 0) {
+              await db.reorderLedgerEntries(orderedIds);
+              await refresh();
+            }
+          }
+        };
+
+        row.addEventListener('contextmenu', (e) => {
+          if (window.innerWidth <= 900) e.preventDefault();
+        });
+
+        row.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) return;
+          if (e.target && e.target.closest('button')) return;
+          const t = e.touches[0];
+          startX = t.clientX;
+          startY = t.clientY;
+          clearTimeout(lpTimer);
+          lpTimer = setTimeout(() => {
+            dragActive = true;
+            isEntryDragging = true;
+            document.body.classList.add('is-dragging-ledger');
+            row.classList.add('ledger-row-dragging');
+            if (navigator.vibrate) {
+              try { navigator.vibrate(18); } catch (_) {}
+            }
+          }, 280);
+        }, { passive: true });
+
+        row.addEventListener('touchmove', (e) => {
+          if (!e.touches.length) return;
+          const t = e.touches[0];
+          if (!dragActive) {
+            if (Math.hypot(t.clientX - startX, t.clientY - startY) > 10) {
+              clearTimeout(lpTimer);
+            }
+            return;
+          }
+          e.preventDefault();
+          const siblings = [...container.querySelectorAll('.ledger-row:not(.ledger-row-dragging)')];
+          let inserted = false;
+          for (const sib of siblings) {
+            const rect = sib.getBoundingClientRect();
+            if (t.clientY < rect.top + rect.height / 2) {
+              container.insertBefore(row, sib);
+              inserted = true;
+              break;
+            }
+          }
+          if (!inserted) container.appendChild(row);
+        }, { passive: false });
+
+        row.addEventListener('touchend', () => { cleanup(true); }, { passive: true });
+        row.addEventListener('touchcancel', () => { cleanup(false); }, { passive: true });
+      });
+    });
+  }
+
+  function syncDrawerNotesMode() {
+    const ta = $('ldNotes');
+    const ro = $('ldNotesReadonly');
+    const btn = $('btnLdToggleNotesMode');
+    if (state.drawerNotesReadonly) {
+      ro.innerHTML = linkifyNotesHtml(ta.value, escapeHtml) || '（無備註）';
+      ta.classList.add('hidden');
+      ro.classList.remove('hidden');
+      btn.textContent = '[回編輯]';
+      btn.classList.add('is-readonly');
+    } else {
+      ta.classList.remove('hidden');
+      ro.classList.add('hidden');
+      btn.textContent = '[轉唯讀]';
+      btn.classList.remove('is-readonly');
+    }
+  }
+
+  function syncTagSuggestionChipsActive() {
+    const row = $('ldTagSuggestRow');
+    const input = $('ldRefCode');
+    if (!row || !input) return;
+    const raw = input.value || '';
+    const existingKeys = new Set(
+      (raw.match(/#[^\s#]+/g) || []).map((t) => t.toLowerCase())
+    );
+    row.querySelectorAll('.ref-tag-chip').forEach((chip) => {
+      const tagLower = (chip.dataset.insertTag || '').toLowerCase();
+      chip.classList.toggle('active', Boolean(tagLower && existingKeys.has(tagLower)));
+    });
+  }
+
+  function renderDrawerTagSuggestions() {
+    const row = $('ldTagSuggestRow');
+    const topTags = state.lastResult?.topTags || [];
+    if (topTags.length === 0) {
+      row.innerHTML = '';
+      row.classList.add('hidden');
+      return;
+    }
+    row.classList.remove('hidden');
+    row.innerHTML = topTags
+      .map((t) => `<button type="button" class="ref-tag-chip" data-insert-tag="${escapeHtml(t.tag)}">${escapeHtml(t.tag)}</button>`)
+      .join('');
+    row.querySelectorAll('[data-insert-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = $('ldRefCode');
+        const tag = btn.dataset.insertTag;
+        const raw = (input.value || '').trim();
+        const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+        const tagLower = tag.toLowerCase();
+        const hasTag = tokens.some((tok) => tok.toLowerCase() === tagLower);
+        if (hasTag) {
+          input.value = tokens.filter((tok) => tok.toLowerCase() !== tagLower).join(' ');
+        } else {
+          input.value = raw ? `${raw} ${tag}`.slice(0, 64) : tag;
+        }
+        syncTagSuggestionChipsActive();
+      });
+    });
+    syncTagSuggestionChipsActive();
+  }
+
+  function openDrawer(entry) {
+    state.drawerOpen = true;
+    state.editingId = entry ? entry.id : null;
+    state.drawerType = entry ? entry.entryType : 'expense';
+    state.drawerStatus = entry ? entry.status : 'actual';
+    state.drawerNotesReadonly = false;
+
+    const drawerEl = $('ledgerDetailDrawer');
+    const backdropEl = $('ledgerDrawerBackdrop');
+    if (drawerEl) {
+      drawerEl.style.transform = '';
+      drawerEl.classList.remove('sheet-dragging');
+    }
+    if (backdropEl) backdropEl.style.opacity = '';
+
+    $('ledgerDrawerTitle').textContent = entry ? '收支詳情' : '新增收支';
+    $('btnLdSave').textContent = entry ? '儲存變更' : '新增收支';
+    $('ldAmount').value = entry ? String(entry.amount) : '';
+
+    const curVal = entry ? entry.currency : getDefaultCurrency();
+    const { html, isCustom } = buildCurrencyOptionsHtml(curVal, false);
+    $('ldCurrency').innerHTML = html;
+    const customCur = $('ldCurrencyCustom');
+    if (isCustom) {
+      customCur.value = curVal;
+      customCur.classList.remove('hidden');
+    } else {
+      customCur.value = '';
+      customCur.classList.add('hidden');
+    }
+
+    $('ldDate').value = entry ? entry.entryDate : getTodayStr();
+    syncDrawerDateDisplay();
+    $('ldRefCode').value = entry ? (entry.refCode || '') : '';
+    $('ldNotes').value = entry ? (entry.notes || '') : '';
+
+    syncDrawerStatusUI();
+
+    $('ldRepeatRule').value = entry ? (entry.repeatRule || 'none') : 'none';
+    $('ldRepeatInterval').value = entry ? (entry.repeatInterval || 30) : 30;
+    $('ldRepeatMaxCount').value = entry && entry.repeatMaxCount != null ? String(entry.repeatMaxCount) : '';
+    $('ldRepeatCurrentIndex').value = entry && entry.repeatCurrentIndex != null ? String(entry.repeatCurrentIndex) : '';
+    $('ldRemindDays').value = entry && entry.remindDaysBefore != null ? String(entry.remindDaysBefore) : '';
+
+    syncDrawerTypeUI(entry ? (entry.categoryId ?? null) : null);
+    syncDrawerRepeatUI();
+    syncInstallmentTriggers();
+    syncDrawerNotesMode();
+    renderDrawerTagSuggestions();
+
+    $('btnLdCopy').classList.toggle('hidden', !entry);
+    $('btnLdDelete').classList.toggle('hidden', !entry);
+    $('btnLdMarkPaid').classList.toggle('hidden', !(entry && entry.status === 'planned'));
+
+    backdropEl.classList.remove('hidden');
+    drawerEl.classList.remove('hidden');
+
+    if (!entry) {
+      setTimeout(() => {
+        const amtInput = $('ldAmount');
+        if (amtInput) amtInput.focus();
+      }, 60);
+    }
+  }
+
+  function syncDrawerDateDisplay() {
+    const dateEl = $('ldDate');
+    const dispEl = $('ldDateDisplayText');
+    if (dateEl && dispEl) {
+      dispEl.textContent = dateEl.value || getTodayStr();
+    }
+  }
+
+  function closeLedgerDatePopover() {
+    const pop = $('ledgerDatePopover');
+    const backdrop = $('ledgerDatePopoverBackdrop');
+    const trig = $('btnLdDateTrigger');
+    if (pop) pop.classList.add('hidden');
+    if (backdrop) backdrop.classList.add('hidden');
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+  }
+
+  function shiftLedgerCalView(delta) {
+    const isDayOrWeek = ledgerCalState.purpose === 'entry' || ledgerCalState.mode === 'day' || ledgerCalState.mode === 'week';
+    if (isDayOrWeek) {
+      ledgerCalState.viewMonth += delta;
+      if (ledgerCalState.viewMonth < 0) {
+        ledgerCalState.viewMonth = 11;
+        ledgerCalState.viewYear -= 1;
+      } else if (ledgerCalState.viewMonth > 11) {
+        ledgerCalState.viewMonth = 0;
+        ledgerCalState.viewYear += 1;
+      }
+    } else if (ledgerCalState.mode === 'month') {
+      ledgerCalState.viewYear += delta;
+    } else if (ledgerCalState.mode === 'year') {
+      ledgerCalState.viewYear += delta * 12;
+    }
+    renderLedgerDatePopover();
+  }
+
+  function renderLedgerDatePopover() {
+    const pop = $('ledgerDatePopover');
+    if (!pop) return;
+    const today = getTodayStr();
+    const thisMonday = mondayOfYmd(today);
+    const isRangeMode = ledgerCalState.purpose === 'range';
+    const mode = isRangeMode ? ledgerCalState.mode : 'day';
+    const { viewYear, viewMonth } = ledgerCalState;
+    const anchor = getAnchor();
+    const entrySelectedDate = $('ldDate')?.value || today;
+
+    let html = '';
+    if (isRangeMode) {
+      const isAllActive = state.range === 'all';
+      html += `
+        <div class="sp-modes">
+          <button type="button" class="sp-mode-btn ${!isAllActive && mode === 'day' ? 'active' : ''}" data-lcal-mode="day">日</button>
+          <button type="button" class="sp-mode-btn ${!isAllActive && mode === 'week' ? 'active' : ''}" data-lcal-mode="week">週</button>
+          <button type="button" class="sp-mode-btn ${!isAllActive && mode === 'month' ? 'active' : ''}" data-lcal-mode="month">月</button>
+          <button type="button" class="sp-mode-btn ${!isAllActive && mode === 'year' ? 'active' : ''}" data-lcal-mode="year">年</button>
+          <button type="button" class="sp-mode-btn ${isAllActive ? 'active' : ''}" data-lcal-mode="all">全部</button>
+        </div>
+      `;
+    }
+
+    if (mode === 'day' || mode === 'week') {
+      html += `
+        <div class="sp-nav">
+          <button type="button" class="btn sm" id="ldCalPrev">◀</button>
+          <span class="sp-nav-title">${viewYear} 年 ${viewMonth + 1} 月</span>
+          <button type="button" class="btn sm" id="ldCalNext">▶</button>
+        </div>
+        <div class="sp-weekdays">
+          <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+        </div>
+        <div class="sp-days-grid ${mode === 'week' ? 'week-mode' : 'day-mode'}">
+      `;
+
+      const firstOfMonth = new Date(viewYear, viewMonth, 1);
+      const firstDayOffset = (firstOfMonth.getDay() + 6) % 7;
+      const gridStart = new Date(viewYear, viewMonth, 1 - firstDayOffset);
+      const curRangeMon = mondayOfYmd(anchor);
+
+      for (let w = 0; w < 6; w++) {
+        const weekMonDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + w * 7);
+        const wmY = weekMonDate.getFullYear();
+        const wmM = String(weekMonDate.getMonth() + 1).padStart(2, '0');
+        const wmD = String(weekMonDate.getDate()).padStart(2, '0');
+        const weekMonYmd = `${wmY}-${wmM}-${wmD}`;
+        const isSelWeek = isRangeMode && mode === 'week' && state.range === 'weekly' && weekMonYmd === curRangeMon;
+
+        html += `<div class="cal-week-row ${isSelWeek ? 'selected-week' : ''}" data-lcal-monday="${weekMonYmd}">`;
+        for (let i = 0; i < 7; i++) {
+          const cellDate = new Date(weekMonDate.getFullYear(), weekMonDate.getMonth(), weekMonDate.getDate() + i);
+          const y = cellDate.getFullYear();
+          const m = String(cellDate.getMonth() + 1).padStart(2, '0');
+          const d = String(cellDate.getDate()).padStart(2, '0');
+          const cellYmd = `${y}-${m}-${d}`;
+          const isOther = cellDate.getMonth() !== viewMonth;
+          const isToday = cellYmd === today;
+          const isSelDay = mode === 'day' && (
+            isRangeMode ? (state.range === 'daily' && cellYmd === anchor) : (cellYmd === entrySelectedDate)
+          );
+          html += `<div class="cal-day ${isOther ? 'other-month' : ''} ${isToday ? 'today' : ''} ${isSelDay ? 'selected-day' : ''}" data-ld-day="${cellYmd}">${cellDate.getDate()}</div>`;
+        }
+        html += `</div>`;
+      }
+
+      html += `
+        </div>
+        <div class="sp-footer">
+          <button type="button" class="btn sm" id="ldCalToday">${mode === 'week' ? '選擇本週' : '選擇今天'}</button>
+          ${isRangeMode ? '<button type="button" class="btn sm" id="ldCalShowAll">顯示全部</button>' : ''}
+        </div>
+      `;
+    } else if (mode === 'month') {
+      const selectedYm = state.range === 'monthly' ? anchor.slice(0, 7) : '';
+      html += `
+        <div class="sp-nav">
+          <button type="button" class="btn sm" id="ldCalPrev">◀</button>
+          <span class="sp-nav-title">${viewYear} 年</span>
+          <button type="button" class="btn sm" id="ldCalNext">▶</button>
+        </div>
+        <div class="sp-grid-4">
+      `;
+      for (let m = 1; m <= 12; m++) {
+        const ym = `${viewYear}-${String(m).padStart(2, '0')}`;
+        const isSel = ym === selectedYm;
+        html += `<button type="button" class="sp-cell-btn ${isSel ? 'selected' : ''}" data-lcal-month="${ym}">${m} 月</button>`;
+      }
+      html += `
+        </div>
+        <div class="sp-footer">
+          <button type="button" class="btn sm" id="ldCalToday">選擇本月</button>
+          <button type="button" class="btn sm" id="ldCalShowAll">顯示全部</button>
+        </div>
+      `;
+    } else if (mode === 'year') {
+      const startY = Math.floor(viewYear / 12) * 12;
+      const selectedYear = state.range === 'yearly' ? anchor.slice(0, 4) : '';
+      html += `
+        <div class="sp-nav">
+          <button type="button" class="btn sm" id="ldCalPrev">◀</button>
+          <span class="sp-nav-title">${startY} ～ ${startY + 11}</span>
+          <button type="button" class="btn sm" id="ldCalNext">▶</button>
+        </div>
+        <div class="sp-grid-4">
+      `;
+      for (let y = startY; y < startY + 12; y++) {
+        const ys = String(y);
+        const isSel = ys === selectedYear;
+        html += `<button type="button" class="sp-cell-btn ${isSel ? 'selected' : ''}" data-lcal-year="${ys}">${y}</button>`;
+      }
+      html += `
+        </div>
+        <div class="sp-footer">
+          <button type="button" class="btn sm" id="ldCalToday">選擇今年</button>
+          <button type="button" class="btn sm" id="ldCalShowAll">顯示全部</button>
+        </div>
+      `;
+    }
+
+    pop.innerHTML = html;
+
+    if (isRangeMode) {
+      pop.querySelectorAll('.sp-mode-btn[data-lcal-mode]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const nextMode = btn.dataset.lcalMode;
+          if (nextMode === 'all') {
+            state.range = 'all';
+            closeLedgerDatePopover();
+            refresh();
+            return;
+          }
+          ledgerCalState.mode = nextMode;
+          renderLedgerDatePopover();
+        });
+      });
+    }
+
+    pop.querySelector('#ldCalPrev')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      shiftLedgerCalView(-1);
+    });
+
+    pop.querySelector('#ldCalNext')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      shiftLedgerCalView(1);
+    });
+
+    if (mode === 'day') {
+      pop.querySelectorAll('.cal-day[data-ld-day]').forEach((cell) => {
+        cell.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pickedYmd = cell.dataset.ldDay;
+          if (isRangeMode) {
+            state.range = 'daily';
+            state.anchorDate = pickedYmd;
+            closeLedgerDatePopover();
+            refresh();
+          } else {
+            $('ldDate').value = pickedYmd;
+            syncDrawerDateDisplay();
+            closeLedgerDatePopover();
+          }
+        });
+      });
+    } else if (mode === 'week') {
+      pop.querySelectorAll('.cal-week-row[data-lcal-monday]').forEach((row) => {
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.range = 'weekly';
+          state.anchorDate = row.dataset.lcalMonday;
+          closeLedgerDatePopover();
+          refresh();
+        });
+      });
+    } else if (mode === 'month') {
+      pop.querySelectorAll('.sp-cell-btn[data-lcal-month]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.range = 'monthly';
+          state.anchorDate = `${btn.dataset.lcalMonth}-01`;
+          closeLedgerDatePopover();
+          refresh();
+        });
+      });
+    } else if (mode === 'year') {
+      pop.querySelectorAll('.sp-cell-btn[data-lcal-year]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.range = 'yearly';
+          state.anchorDate = `${btn.dataset.lcalYear}-01-01`;
+          closeLedgerDatePopover();
+          refresh();
+        });
+      });
+    }
+
+    pop.querySelector('#ldCalToday')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!isRangeMode) {
+        $('ldDate').value = today;
+        syncDrawerDateDisplay();
+        closeLedgerDatePopover();
+        return;
+      }
+      if (mode === 'day') {
+        state.range = 'daily';
+        state.anchorDate = today;
+      } else if (mode === 'week') {
+        state.range = 'weekly';
+        state.anchorDate = thisMonday;
+      } else if (mode === 'month') {
+        state.range = 'monthly';
+        state.anchorDate = `${today.slice(0, 7)}-01`;
+      } else if (mode === 'year') {
+        state.range = 'yearly';
+        state.anchorDate = `${today.slice(0, 4)}-01-01`;
+      }
+      closeLedgerDatePopover();
+      refresh();
+    });
+
+    pop.querySelector('#ldCalShowAll')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.range = 'all';
+      closeLedgerDatePopover();
+      refresh();
+    });
+  }
+
+  function openLedgerDatePopover(purpose = 'entry', triggerEl = null) {
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    const pop = $('ledgerDatePopover');
+    const backdrop = $('ledgerDatePopoverBackdrop');
+    const trig = triggerEl || (purpose === 'range' ? $('ledgerDatePickerWrap') : $('btnLdDateTrigger'));
+    if (!pop || !trig) return;
+
+    ledgerCalState.purpose = purpose;
+    if (purpose === 'range') {
+      const rangeToMode = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', all: 'day' };
+      ledgerCalState.mode = rangeToMode[state.range] || 'month';
+      const cur = getAnchor();
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cur);
+      if (m) {
+        ledgerCalState.viewYear = Number(m[1]);
+        ledgerCalState.viewMonth = Number(m[2]) - 1;
+      } else {
+        const now = new Date();
+        ledgerCalState.viewYear = now.getFullYear();
+        ledgerCalState.viewMonth = now.getMonth();
+      }
+    } else {
+      ledgerCalState.mode = 'day';
+      const cur = $('ldDate')?.value || getTodayStr();
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cur);
+      if (m) {
+        ledgerCalState.viewYear = Number(m[1]);
+        ledgerCalState.viewMonth = Number(m[2]) - 1;
+      } else {
+        const now = new Date();
+        ledgerCalState.viewYear = now.getFullYear();
+        ledgerCalState.viewMonth = now.getMonth();
+      }
+    }
+
+    renderLedgerDatePopover();
+    pop.classList.remove('hidden');
+    if (purpose === 'entry') {
+      $('btnLdDateTrigger')?.setAttribute('aria-expanded', 'true');
+    }
+
+    if (window.innerWidth <= 900) {
+      if (backdrop) backdrop.classList.remove('hidden');
+      pop.style.left = '';
+      pop.style.top = '';
+    } else {
+      if (backdrop) backdrop.classList.add('hidden');
+      const rect = trig.getBoundingClientRect();
+      const popW = pop.offsetWidth || 280;
+      const popH = pop.offsetHeight || 310;
+      const left = Math.max(8, Math.min(window.innerWidth - popW - 8, Math.round(rect.left)));
+      let top = Math.round(rect.bottom + 6);
+      if (top + popH > window.innerHeight - 10) {
+        top = Math.max(8, Math.round(rect.top - popH - 6));
+      }
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    }
+  }
+
+  function closeDrawer() {
+    closeLedgerDatePopover();
+    if (!state.drawerOpen) return;
+    state.drawerOpen = false;
+    const drawerEl = $('ledgerDetailDrawer');
+    const backdropEl = $('ledgerDrawerBackdrop');
+    if (drawerEl) {
+      drawerEl.style.transform = '';
+      drawerEl.classList.remove('sheet-dragging');
+      drawerEl.classList.add('hidden');
+    }
+    if (backdropEl) {
+      backdropEl.style.opacity = '';
+      backdropEl.classList.add('hidden');
+    }
+    if (document.activeElement && drawerEl && drawerEl.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+
+  async function handleMarkPaid(id) {
+    try {
+      const today = getTodayStr();
+      const { nextEntry } = await db.markLedgerEntryPaid(id, today);
+      if (nextEntry) {
+        const idxText = nextEntry.repeatMaxCount
+          ? `（第 ${nextEntry.repeatCurrentIndex}/${nextEntry.repeatMaxCount} 期）`
+          : '';
+        showToast(`已標記為已繳費 ✓ 並自動產生下一期 ${nextEntry.entryDate}${idxText}`);
+      } else {
+        showToast('已標記為已實收支 ✓');
+      }
+      await refresh();
+    } catch (err) {
+      showToast(err.message || '操作失敗');
+    }
+  }
+
+  function openFilterSheet() {
+    state.filterSheetOpen = true;
+    $('lmSearchInput').value = state.search;
+    $('btnClearLmSearch').classList.toggle('hidden', !state.search.trim());
+    syncFilterSheetUI();
+    $('ledgerFilterSheetBackdrop').classList.remove('hidden');
+    $('ledgerFilterSheet').classList.remove('hidden');
+  }
+
+  function closeFilterSheet() {
+    state.filterSheetOpen = false;
+    $('ledgerFilterSheetBackdrop').classList.add('hidden');
+    $('ledgerFilterSheet').classList.add('hidden');
+  }
+
+  function syncFilterSheetUI() {
+    $('btnLmClearAll').classList.toggle('hidden', countActiveFilters() === 0);
+    mountEl.querySelectorAll('[data-lmsearch-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lmsearchMode === state.searchMode);
+    });
+    mountEl.querySelectorAll('[data-lm-type]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lmType === state.entryType);
+    });
+    mountEl.querySelectorAll('[data-lm-status]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lmStatus === state.status);
+    });
+
+    // Tags
+    const tagBox = $('lmTagChips');
+    const topTags = state.lastResult?.topTags || [];
+    $('lmTagField').classList.toggle('hidden', topTags.length === 0);
+    tagBox.innerHTML = topTags.map((t) => {
+      const active = state.tags.includes(t.key);
+      return `<button type="button" class="chip${active ? ' active' : ''}" data-lm-tag="${escapeHtml(t.key)}">${escapeHtml(t.tag)} <span class="tag-count">${t.count}</span></button>`;
+    }).join('');
+    tagBox.querySelectorAll('[data-lm-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.lmTag;
+        if (state.tags.includes(key)) state.tags = state.tags.filter((x) => x !== key);
+        else state.tags = [...state.tags, key];
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+
+    // Currency pills
+    const curBox = $('lmCurrencyPills');
+    const curList = [...new Set([getDefaultCurrency(), ...PRESET_CURRENCIES, ...(state.lastResult?.availableCurrencies || [])])];
+    curBox.innerHTML = [
+      `<button type="button" class="chip${state.currency === 'all' ? ' active' : ''}" data-lm-cur="all">全部幣別</button>`,
+      ...curList.map((c) => `<button type="button" class="chip${state.currency === c ? ' active' : ''}" data-lm-cur="${escapeHtml(c)}">${escapeHtml(c)}</button>`)
+    ].join('');
+    curBox.querySelectorAll('[data-lm-cur]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.currency = btn.dataset.lmCur;
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+
+    // Categories
+    const catBox = $('lmCategoryChips');
+    const visibleCats = state.categories.filter((c) => !c.isHidden && (state.entryType === 'all' || c.kind === state.entryType));
+    const chips = [
+      `<button type="button" class="chip${state.categoryIds.length === 0 ? ' active' : ''}" data-lm-cat="all">全部</button>`,
+      `<button type="button" class="chip${state.categoryIds.includes(-1) ? ' active' : ''}" data-lm-cat="-1">未分類</button>`
+    ];
+    for (const c of visibleCats) {
+      const active = state.categoryIds.includes(c.id);
+      const disp = getCategoryDisplay(c.id);
+      chips.push(
+        `<button type="button" class="chip${active ? ' active' : ''}" data-lm-cat="${c.id}"><span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>${escapeHtml(disp.fullName)}</button>`
+      );
+    }
+    catBox.innerHTML = chips.join('');
+    catBox.querySelectorAll('[data-lm-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const raw = btn.dataset.lmCat;
+        if (raw === 'all') {
+          state.categoryIds = [];
+        } else {
+          const cid = Number(raw);
+          if (state.categoryIds.includes(cid)) state.categoryIds = state.categoryIds.filter((x) => x !== cid);
+          else state.categoryIds = [...state.categoryIds, cid];
+        }
+        syncFilterSheetUI();
+        refresh();
+      });
+    });
+
+    const total = state.lastResult?.entries?.length ?? 0;
+    $('btnLmApply').textContent = `查看結果（${total} 筆）`;
+  }
+
+  async function flushLedgerCategoryEdits({ skipRefresh = false } = {}) {
+    const listEl = $('lCatList');
+    if (!listEl) return { ok: true, updatedCount: 0 };
+    const rows = listEl.querySelectorAll('.cat-manage-row[data-cat-id]');
+    let updatedCount = 0;
+    for (const row of rows) {
+      const id = Number(row.dataset.catId);
+      const origName = row.dataset.origName || '';
+      const origColor = (row.dataset.origColor || '').toLowerCase();
+      const origHidden = row.dataset.origHidden === '1';
+      const origParent = row.dataset.origParent || '';
+      const name = row.querySelector('.edit-cat-name').value.trim();
+      const color = row.querySelector('.edit-cat-color').value.toLowerCase();
+      const isHidden = row.querySelector('.edit-cat-hidden').checked;
+      const parentSelect = row.querySelector('.edit-cat-parent');
+      const parentSyncId = parentSelect && !parentSelect.disabled ? (parentSelect.value || '') : origParent;
+      if (!name) {
+        showToast('分類名稱不可空白');
+        return { ok: false, updatedCount: 0 };
+      }
+      if (name !== origName || color !== origColor || isHidden !== origHidden || parentSyncId !== origParent) {
+        try {
+          await db.updateLedgerCategory({
+            id,
+            name,
+            color,
+            isHidden,
+            parentSyncId: parentSyncId || null
+          });
+          row.dataset.origName = name;
+          row.dataset.origColor = color;
+          row.dataset.origHidden = isHidden ? '1' : '0';
+          row.dataset.origParent = parentSyncId;
+          updatedCount += 1;
+        } catch (err) {
+          showToast(String(err.message || err));
+          return { ok: false, updatedCount: 0 };
+        }
+      }
+    }
+    if (updatedCount > 0) {
+      await reloadCategories();
+      if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+      if (!skipRefresh) await refresh();
+      showToast('分類設定已更新 ✓');
+    }
+    return { ok: true, updatedCount };
+  }
+
+  function openCategoryModal(kind = 'expense') {
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    closeLedgerDatePopover();
+    state.catModalOpen = true;
+    state.catModalKind = kind === 'income' ? 'income' : 'expense';
+    const drawerEl = $('ledgerDetailDrawer');
+    if (drawerEl) drawerEl.classList.add('modal-obscured');
+    const backdropEl = $('ledgerCatModalBackdrop');
+    renderCategoryModalBody();
+    if (backdropEl) {
+      backdropEl.classList.remove('hidden');
+      const bodyEl = backdropEl.querySelector('.modal-body');
+      if (bodyEl) bodyEl.scrollTop = 0;
+    }
+  }
+
+  function closeCategoryModal() {
+    state.catModalOpen = false;
+    const backdropEl = $('ledgerCatModalBackdrop');
+    if (backdropEl) {
+      if (document.activeElement && backdropEl.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      backdropEl.classList.add('hidden');
+    }
+    const drawerEl = $('ledgerDetailDrawer');
+    if (drawerEl) drawerEl.classList.remove('modal-obscured');
+  }
+
+  function renderCategoryModalBody() {
+    const catBackdrop = $('ledgerCatModalBackdrop');
+    catBackdrop?.querySelectorAll('[data-lcat-kind]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lcatKind === state.catModalKind);
+    });
+
+    const newColorEl = $('lCatNewColor');
+    if (newColorEl) {
+      newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
+    }
+
+    const ordered = getOrderedKindCategories(state.catModalKind);
+    const topRoots = ordered.filter((x) => !x.isChild).map((x) => x.cat);
+
+    // Sync "Add new category" parent selector (matching Task #newCatParent)
+    const parentSel = $('lCatNewParent');
+    if (parentSel) {
+      const prevVal = parentSel.value;
+      parentSel.innerHTML = `<option value="">設為大類</option>` + topRoots
+        .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name)}</option>`)
+        .join('');
+      if (prevVal && topRoots.some((r) => r.syncId === prevVal)) {
+        parentSel.value = prevVal;
+      }
+    }
+
+    const listEl = $('lCatList');
+    if (!ordered.length) {
+      listEl.innerHTML = `<div style="color:#646e82;font-size:12px;">尚無${state.catModalKind === 'income' ? '收入' : '支出'}分類</div>`;
+      return;
+    }
+
+    let rootSeen = 0;
+    const childSeenByParent = new Map();
+
+    listEl.innerHTML = ordered.map(({ cat: c, isChild, hasChildren }) => {
+      const origParent = c.parentSyncId || '';
+      let isFirstInGroup = false;
+      if (isChild) {
+        const cnt = childSeenByParent.get(origParent) || 0;
+        isFirstInGroup = cnt === 0;
+        childSeenByParent.set(origParent, cnt + 1);
+      } else {
+        isFirstInGroup = rootSeen === 0;
+        rootSeen += 1;
+      }
+
+      let parentSelectHtml = '';
+      if (hasChildren) {
+        parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類</option></select>`;
+      } else {
+        const opts = `<option value="">大類</option>` + topRoots
+          .filter((r) => r.id !== c.id)
+          .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name)}</option>`)
+          .join('');
+        parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
+      }
+
+      return `
+        <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color || '#4a89dc')}" data-orig-hidden="${c.isHidden ? '1' : '0'}" data-orig-parent="${escapeHtml(origParent)}">
+          <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
+          <label class="cat-hide-label" title="勾選後此分類的紀錄將隱藏不顯示於帳本清單中">
+            <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
+          </label>
+          <input type="color" class="edit-cat-color" value="${escapeHtml(c.color || '#4a89dc')}">
+          <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
+          ${parentSelectHtml}
+          <button type="button" class="del-cat-btn" title="刪除分類" aria-label="刪除分類">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
+      const id = Number(row.dataset.catId);
+      const upBtn = row.querySelector('.cat-move-up-btn');
+      if (upBtn && !upBtn.disabled) {
+        upBtn.addEventListener('click', async () => {
+          upBtn.disabled = true;
+          try {
+            const result = await flushLedgerCategoryEdits({ skipRefresh: true });
+            if (!result || !result.ok) return;
+            const moved = await db.moveLedgerCategoryUp(id);
+            if (moved) {
+              await reloadCategories();
+              renderCategoryModalBody();
+              if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+              refresh();
+            }
+          } catch (err) {
+            showToast(String(err.message || err));
+          } finally {
+            upBtn.disabled = false;
+          }
+        });
+      }
+
+      // Persist color & hidden immediately in-place so no extra re-render or delay on 完成
+      const colorInput = row.querySelector('.edit-cat-color');
+      const hiddenCheck = row.querySelector('.edit-cat-hidden');
+      const saveColorOrHidden = async () => {
+        const name = row.querySelector('.edit-cat-name').value.trim();
+        const color = colorInput.value.toLowerCase();
+        const isHidden = hiddenCheck.checked;
+        if (!name) return;
+        try {
+          await db.updateLedgerCategory({ id, color, isHidden });
+          row.dataset.origColor = color;
+          row.dataset.origHidden = isHidden ? '1' : '0';
+          await reloadCategories();
+          if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+          refresh();
+        } catch (err) {
+          showToast(String(err.message || err));
+        }
+      };
+      colorInput?.addEventListener('change', saveColorOrHidden);
+      hiddenCheck?.addEventListener('change', saveColorOrHidden);
+
+      const parentSel = row.querySelector('.edit-cat-parent');
+      if (parentSel && !parentSel.disabled) {
+        parentSel.addEventListener('change', async () => {
+          const name = row.querySelector('.edit-cat-name').value.trim();
+          const color = row.querySelector('.edit-cat-color').value;
+          const isHidden = row.querySelector('.edit-cat-hidden').checked;
+          const nextParent = parentSel.value || null;
+          if (!name) {
+            showToast('分類名稱不可空白');
+            renderCategoryModalBody();
+            return;
+          }
+          try {
+            await db.updateLedgerCategory({ id, name, color, isHidden, parentSyncId: nextParent });
+            await reloadCategories();
+            renderCategoryModalBody();
+            if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+            await refresh();
+          } catch (err) {
+            showToast(String(err.message || err));
+            renderCategoryModalBody();
+          }
+        });
+      }
+
+      const delBtn = row.querySelector('.del-cat-btn');
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        try {
+          await db.deleteLedgerCategory(id);
+          state.categoryIds = state.categoryIds.filter((x) => x !== id);
+          if (state.drawerCategoryId === id) state.drawerCategoryId = null;
+          await reloadCategories();
+          renderCategoryModalBody();
+          if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
+          await refresh();
+          showToast('已刪除分類（子分類已升格、原屬紀錄已歸回未分類）');
+        } catch (err) {
+          showToast(String(err.message || err));
+        } finally {
+          delBtn.disabled = false;
+        }
+      });
+    });
+  }
+
+  function renderSummaryText(summaryByCurrency) {
+    if (!summaryByCurrency || summaryByCurrency.length === 0) {
+      return '本區間尚無紀錄';
+    }
+    return summaryByCurrency.map((s) => {
+      const pfx = currencyPrefix(s.currency);
+      const parts = [];
+      if (s.actualExpense > 0) parts.push(`支 ${pfx}${formatAmount(s.actualExpense)}`);
+      if (s.actualIncome > 0) parts.push(`收 ${pfx}${formatAmount(s.actualIncome)}`);
+      const netSign = s.actualNet >= 0 ? '+' : '-';
+      if (s.actualExpense > 0 || s.actualIncome > 0) {
+        parts.push(`結餘 ${netSign}${pfx}${formatAmount(Math.abs(s.actualNet))}`);
+      }
+      if (s.plannedExpense > 0 || s.plannedIncome > 0) {
+        const pTotal = s.plannedIncome - s.plannedExpense;
+        const pSign = pTotal >= 0 ? '+' : '-';
+        parts.push(`預約 ${pSign}${pfx}${formatAmount(Math.abs(pTotal))}`);
+      }
+      return `${s.currency}：${parts.join(' · ')}`;
+    }).join(' ｜ ');
+  }
+
+  function renderCategoryBar() {
+    $('ledgerCatAll').classList.toggle('active', state.categoryIds.length === 0);
+    const chipsEl = $('ledgerCategoryChips');
+    const visibleCats = state.categories.filter((c) => !c.isHidden && (state.entryType === 'all' || c.kind === state.entryType));
+    const items = [
+      `<button type="button" class="chip${state.categoryIds.includes(-1) ? ' active' : ''}" data-lcat-chip="-1">未分類</button>`
+    ];
+    for (const c of visibleCats) {
+      const active = state.categoryIds.includes(c.id);
+      const disp = getCategoryDisplay(c.id);
+      items.push(
+        `<button type="button" class="chip${active ? ' active' : ''}" data-lcat-chip="${c.id}"><span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>${escapeHtml(disp.fullName)}</button>`
+      );
+    }
+    chipsEl.innerHTML = items.join('');
+    chipsEl.querySelectorAll('[data-lcat-chip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = Number(btn.dataset.lcatChip);
+        if (state.categoryIds.includes(cid)) state.categoryIds = state.categoryIds.filter((x) => x !== cid);
+        else state.categoryIds = [...state.categoryIds, cid];
+        refresh();
+      });
+    });
+  }
+
+  function renderMobileActiveFilters() {
+    const strip = $('ledgerMobileActiveFilters');
+    const chipsBox = $('ledgerMobileActiveFilterChips');
+    const pills = [];
+    if (state.entryType !== 'all') pills.push(state.entryType === 'income' ? '收入' : '支出');
+    if (state.status !== 'all') pills.push(state.status === 'planned' ? '預約收支' : '已實收支');
+    if (state.currency !== 'all') pills.push(state.currency);
+    if (state.categoryIds.length > 0) pills.push(`${state.categoryIds.length} 個分類`);
+    if (state.tags.length > 0) pills.push(state.tags.map((t) => `#${t}`).join(' '));
+    if (state.search.trim()) pills.push(`「${state.search.trim()}」`);
+
+    if (pills.length === 0) {
+      strip.classList.add('hidden');
+      chipsBox.innerHTML = '';
+    } else {
+      strip.classList.remove('hidden');
+      chipsBox.innerHTML = pills.map((p) => `<span class="mobile-active-pill">${escapeHtml(p)}</span>`).join('');
+    }
+
+    const badge = $('ledgerMobileFilterBadge');
+    const count = countActiveFilters();
+    badge.classList.toggle('hidden', count === 0);
+    badge.textContent = count > 0 ? String(count) : '';
+    $('btnLedgerMobileFilter').classList.toggle('has-filters', count > 0);
+  }
+
+  function renderReminders(dueReminders, todayStr) {
+    const box = $('ledgerRemindersBox');
+    if (!dueReminders || dueReminders.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    box.classList.remove('hidden');
+    const rowsHtml = state.remindersExpanded
+      ? `<div class="ledger-reminders-list">${dueReminders.map((e) => {
+          const disp = getCategoryDisplay(e.categoryId);
+          const diff = diffDaysYmd(e.entryDate, todayStr);
+          const dueBadge = diff < 0
+            ? `<span class="ledger-due-badge overdue">逾期 ${Math.abs(diff)} 天</span>`
+            : (diff === 0
+              ? `<span class="ledger-due-badge today">今日到期</span>`
+              : `<span class="ledger-due-badge soon">${diff} 天後到期</span>`);
+          const instBadge = e.repeatMaxCount
+            ? `<span class="ledger-meta-tag">${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期</span>`
+            : '';
+          const notePreview = (e.notes || '').split('\n')[0].trim();
+          const sign = e.entryType === 'income' ? '+' : '-';
+          return `
+            <div class="ledger-reminder-row" data-open-entry="${e.id}">
+              <div class="ledger-reminder-info">
+                <span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>
+                <strong>${escapeHtml(disp.fullName)}</strong>
+                ${dueBadge}
+                ${instBadge}
+                <span class="ledger-reminder-date">${escapeHtml(e.entryDate)}</span>
+                ${notePreview ? `<span class="ledger-reminder-note">${escapeHtml(notePreview)}</span>` : ''}
+              </div>
+              <div class="ledger-reminder-right">
+                <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
+                <button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">✓ 已繳費</button>
+              </div>
+            </div>
+          `;
+        }).join('')}</div>`
+      : '';
+
+    box.innerHTML = `
+      <div class="ledger-reminders-head" id="btnToggleLedgerReminders">
+        <span>🔔 待繳／即將到期預約收支（${dueReminders.length} 筆）</span>
+        <span class="caret">${state.remindersExpanded ? '▾' : '▸'}</span>
+      </div>
+      ${rowsHtml}
+    `;
+
+    $('btnToggleLedgerReminders').addEventListener('click', () => {
+      state.remindersExpanded = !state.remindersExpanded;
+      renderReminders(dueReminders, todayStr);
+    });
+    box.querySelectorAll('[data-mark-paid]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        handleMarkPaid(Number(btn.dataset.markPaid));
+      });
+    });
+    box.querySelectorAll('[data-open-entry]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = Number(row.dataset.openEntry);
+        const found = dueReminders.find((x) => x.id === id);
+        if (found) openDrawer(found);
+      });
+    });
+  }
+
+  function renderEntriesList(res) {
+    const listMount = $('ledgerListMount');
+    if (state.range === 'yearly') {
+      const yearNum = getAnchor().slice(0, 4);
+      listMount.innerHTML = `
+        <div class="year-grid ledger-year-grid">
+          ${res.monthSummaries.map((ms) => {
+            const sumText = ms.summaryByCurrency.length > 0
+              ? ms.summaryByCurrency.map((s) => {
+                  const pfx = currencyPrefix(s.currency);
+                  const netSign = s.actualNet >= 0 ? '+' : '-';
+                  return `<div class="ledger-month-cur"><span>${escapeHtml(s.currency)}</span><span>支 ${pfx}${formatAmount(s.actualExpense)} / 收 ${pfx}${formatAmount(s.actualIncome)}</span><strong>${netSign}${pfx}${formatAmount(Math.abs(s.actualNet))}</strong></div>`;
+                }).join('')
+              : '<div class="muted">無紀錄</div>';
+            return `
+              <div class="month-card ledger-month-card" data-jump-month="${yearNum}-${String(ms.month).padStart(2, '0')}-01">
+                <div class="month-card-head">
+                  <strong>${ms.month} 月</strong>
+                  <span>${ms.count} 筆</span>
+                </div>
+                <div class="ledger-month-body">${sumText}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      listMount.querySelectorAll('[data-jump-month]').forEach((card) => {
+        card.addEventListener('click', () => {
+          state.range = 'monthly';
+          state.anchorDate = card.dataset.jumpMonth;
+          refresh();
+        });
+      });
+      return;
+    }
+
+    if (!res.entries || res.entries.length === 0) {
+      listMount.innerHTML = `
+        <div class="empty-state ledger-empty">
+          <div class="empty-title">此區間尚無收支紀錄</div>
+          <div class="empty-sub">在上方快速輸入金額，或點右下角「＋」開始記帳</div>
+        </div>
+      `;
+      return;
+    }
+
+    // Group entries by entryDate
+    const groups = [];
+    const groupMap = new Map();
+    for (const e of res.entries) {
+      const d = e.entryDate || '未知日期';
+      if (!groupMap.has(d)) {
+        const g = { date: d, items: [] };
+        groupMap.set(d, g);
+        groups.push(g);
+      }
+      groupMap.get(d).items.push(e);
+    }
+
+    listMount.innerHTML = groups.map((g) => {
+      // Per-day subtotal by currency
+      const dayCur = new Map();
+      for (const e of g.items) {
+        if (e.status === 'planned') continue;
+        const c = e.currency || 'NTD';
+        const prev = dayCur.get(c) || 0;
+        dayCur.set(c, prev + (e.entryType === 'income' ? Number(e.amount) : -Number(e.amount)));
+      }
+      const daySub = [...dayCur.entries()].map(([cur, net]) => {
+        const sign = net >= 0 ? '+' : '-';
+        return `${sign}${currencyPrefix(cur)}${formatAmount(Math.abs(net))}`;
+      }).join(' · ');
+
+      return `
+        <div class="ledger-date-group">
+          <div class="ledger-date-group-head">
+            <span class="ledger-date-group-title">${escapeHtml(g.date)}</span>
+            <span class="ledger-date-group-sub">${escapeHtml(daySub)}</span>
+          </div>
+          <div class="ledger-date-group-items">
+            ${g.items.map((e) => {
+              const disp = getCategoryDisplay(e.categoryId);
+              const firstNote = (e.notes || '').split('\n')[0].trim();
+              const sign = e.entryType === 'income' ? '+' : '-';
+              const isPlanned = e.status === 'planned';
+              const repeatText = e.repeatRule && e.repeatRule !== 'none'
+                ? `${REPEAT_LABELS[e.repeatRule] || e.repeatRule}${e.repeatMaxCount ? ` ${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期` : ''}`
+                : '';
+              return `
+                <div class="ledger-row${isPlanned ? ' is-planned' : ''}" data-entry-id="${e.id}">
+                  <div class="ledger-row-left">
+                    <div class="ledger-row-main">
+                      <div class="ledger-row-top">
+                        <span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>
+                        <span class="ledger-row-cat">${escapeHtml(disp.fullName)}</span>
+                        ${isPlanned ? '<span class="ledger-status-badge planned">預約</span>' : ''}
+                        ${repeatText ? `<span class="ledger-meta-tag">${escapeHtml(repeatText)}</span>` : ''}
+                      </div>
+                      ${(firstNote || e.refCode) ? `
+                        <div class="ledger-row-sub">
+                          ${firstNote ? `<span class="ledger-row-note">${escapeHtml(firstNote)}</span>` : ''}
+                          ${e.refCode ? `<span class="ledger-row-ref">${escapeHtml(e.refCode)}</span>` : ''}
+                        </div>
+                      ` : ''}
+                    </div>
+                  </div>
+                  <div class="ledger-row-right">
+                    ${isPlanned ? `<button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">✓ 已繳費</button>` : ''}
+                    <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listMount.querySelectorAll('[data-mark-paid]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        handleMarkPaid(Number(btn.dataset.markPaid));
+      });
+    });
+    listMount.querySelectorAll('[data-entry-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        if (suppressNextRowClick) return;
+        const id = Number(row.dataset.entryId);
+        const found = res.entries.find((x) => x.id === id);
+        if (found) openDrawer(found);
+      });
+    });
+    wireEntryLongPressDrag(listMount);
+  }
+
+  async function refresh() {
+    if (!state.initialized) return;
+    await reloadCategories();
+    const res = await db.queryLedgerEntries({
+      range: state.range,
+      anchorDate: getAnchor(),
+      entryType: state.entryType,
+      status: state.status,
+      currency: state.currency,
+      categoryIds: state.categoryIds,
+      tags: state.tags,
+      search: state.search,
+      searchMode: state.searchMode
+    }, getDayStartHour());
+    state.lastResult = res;
+
+    // Update range tab active & counts
+    mountEl.querySelectorAll('[data-lrange]').forEach((btn) => {
+      const r = btn.dataset.lrange;
+      btn.classList.toggle('active', r === state.range);
+    });
+
+    // Update date label & nav visibility
+    $('ledgerDateLabel').textContent = formatRangeLabel(res);
+    $('ledgerDateNav').classList.toggle('all-mode', state.range === 'all');
+
+    // Sync desktop filter controls
+    if ($('ledgerSearchInput').value !== state.search) $('ledgerSearchInput').value = state.search;
+    mountEl.querySelectorAll('[data-lsearch-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lsearchMode === state.searchMode);
+    });
+    $('ledgerTypeFilter').value = state.entryType;
+    $('ledgerStatusFilter').value = state.status;
+    const { html: curFilterHtml } = buildCurrencyOptionsHtml(state.currency, true);
+    $('ledgerCurrencyFilter').innerHTML = curFilterHtml;
+
+    // Summary pills (controlled by Settings -> showLedgerSummaryBar)
+    const showSummary = !(getSettings && getSettings()?.showLedgerSummaryBar === false);
+    const sumText = renderSummaryText(res.summaryByCurrency);
+    const desktopPill = $('ledgerSummaryPill');
+    const mobileBar = $('ledgerMobileSummaryBar');
+    if (desktopPill) {
+      desktopPill.textContent = sumText;
+      desktopPill.classList.toggle('hidden', !showSummary);
+    }
+    if (mobileBar) {
+      mobileBar.textContent = sumText;
+      mobileBar.classList.toggle('hidden', !showSummary);
+    }
+
+    syncQuickAddControls();
+    renderCategoryBar();
+    renderMobileActiveFilters();
+    renderReminders(res.dueReminders, res.todayStr);
+    renderEntriesList(res);
+    if (state.filterSheetOpen) syncFilterSheetUI();
+  }
+
+  async function init(targetEl) {
+    mountEl = targetEl;
+    if (!state.initialized) {
+      await db.ensureDefaultLedgerCategories();
+      renderShell();
+      state.initialized = true;
+    }
+    await refresh();
+  }
+
+  async function activate(targetEl) {
+    state.active = true;
+    await init(targetEl);
+  }
+
+  function deactivate() {
+    state.active = false;
+    closeLedgerDatePopover();
+    if (state.drawerOpen) closeDrawer();
+    if (state.filterSheetOpen) closeFilterSheet();
+    if (state.catModalOpen) closeCategoryModal();
+  }
+
+  return {
+    activate,
+    deactivate,
+    refresh: async () => {
+      if (state.initialized) await refresh();
+    },
+    isActive: () => state.active,
+    isInitialized: () => state.initialized,
+    openNewEntry: () => {
+      if (state.initialized) openDrawer(null);
+    }
+  };
+}

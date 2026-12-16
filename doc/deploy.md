@@ -6,12 +6,18 @@
 
 ## 1. 手動部署（已斷開 Git 自動建置）
 
-> ⚠️ **`v2.1.0`（Phase 5.2 兩層分類階層）首次上線前必做**：
-> 請先於 Cloudflare D1 Console（或 CLI）為既有的 `categories` 資料表補上 `parent_sync_id` 欄位：
-> ```bash
-> npx wrangler d1 execute pomodoro-task-web-db --remote --command="ALTER TABLE categories ADD COLUMN parent_sync_id TEXT NULL;"
-> ```
-> *(新建資料庫執行 `schema.sql` 已內含此欄位，無須重複執行。)*
+> ⚠️ **既有遠端 D1 資料庫增量遷移指令（若資料庫為早期版本建立，上線對應版本前需執行）**：
+> * **`v2.1.0`（Phase 5.2 兩層分類階層）**：
+>   ```powershell
+>   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0001_add_parent_sync_id.sql"
+>   ```
+>   *(若該表尚未含 `parent_sync_id`，執行 `ALTER TABLE categories ADD COLUMN parent_sync_id TEXT NULL;`。)*
+> * **Phase 6.1（獨立記帳本資料表 ＋ 白名單欄位）**：
+>   ```powershell
+>   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0002_ledger.sql"
+>   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0003_ledger_whitelist.sql"
+>   ```
+> *(全新資料庫直接套用最新版 `schema.sql` 即可，無須重複執行上述遷移。)*
 
 改完程式碼並測試確認後，在 `D:\seika\AI\Projects\PomodoroTaskWeb` 執行：
 
@@ -47,6 +53,7 @@
   ```
 * **自助變更密碼**：登入後點「☁ 同步 → 🔑 變更密碼」。
 * **朋友忘記密碼**：管理員登入後點「☁ 同步 → 🛠 管理員重設朋友密碼」，設定臨時密碼給朋友登入後再自行變更。
+* **記帳雲端同步白名單**：管理員登入後點「☁ 同步 → 📒 記帳同步白名單」，可將指定成員 Email 加入或移出記帳同步白名單；未在白名單內的一般帳號仍可正常同步任務與專注紀錄，記帳資料僅安全保存於本機 IndexedDB。
 
 ---
 

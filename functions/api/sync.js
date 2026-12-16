@@ -35,11 +35,24 @@ function cleanNullableInt(val) {
   return Number.isFinite(n) ? Math.round(n) : null;
 }
 
+function cleanAmount(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(n * 10000) / 10000;
+}
+
+function cleanCurrency(val) {
+  if (typeof val !== 'string') return 'NTD';
+  const cleaned = val.trim().toUpperCase().replace(/[^A-Z0-9$€£¥]/g, '').slice(0, 8);
+  return cleaned || 'NTD';
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
   const auth = await requireAuth(request, env);
   if (auth.error) return auth.error;
   const userId = auth.user.id;
+  const canSyncLedger = auth.user.role === 'admin' || Boolean(auth.user.ledgerSyncEnabled);
 
   let body;
   try {
@@ -53,8 +66,10 @@ export async function onRequestPost(context) {
   const inCats = Array.isArray(changes.categories) ? changes.categories : [];
   const inTasks = Array.isArray(changes.tasks) ? changes.tasks : [];
   const inSessions = Array.isArray(changes.sessions) ? changes.sessions : [];
+  const inLedgerCats = canSyncLedger && Array.isArray(changes.ledgerCategories) ? changes.ledgerCategories : [];
+  const inLedgerEntries = canSyncLedger && Array.isArray(changes.ledgerEntries) ? changes.ledgerEntries : [];
 
-  if (inCats.length + inTasks.length + inSessions.length > MAX_TOTAL_RECORDS) {
+  if (inCats.length + inTasks.length + inSessions.length + inLedgerCats.length + inLedgerEntries.length > MAX_TOTAL_RECORDS) {
     return errorResponse(`單次同步筆數不可超過 ${MAX_TOTAL_RECORDS} 筆`, 413);
   }
 
@@ -63,51 +78,96 @@ export async function onRequestPost(context) {
   let remoteCatsRes;
   let remoteTasksRes;
   let remoteSessionsRes;
+  let remoteLedgerCatsRes = { results: [] };
+  let remoteLedgerEntriesRes = { results: [] };
 
-  if (lastSyncAt) {
-    [remoteCatsRes, remoteTasksRes, remoteSessionsRes] = await env.DB.batch([
-      env.DB.prepare(
-        `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
-         FROM categories
-         WHERE user_id = ? AND server_updated_at > ?`
-      ).bind(userId, lastSyncAt),
-      env.DB.prepare(
-        `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
-                estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
-                sort_order, repeat_rule, repeat_interval, repeat_generated,
-                work_minutes, ref_code, created_at, updated_at, deleted_at
-         FROM tasks
-         WHERE user_id = ? AND server_updated_at > ?`
-      ).bind(userId, lastSyncAt),
-      env.DB.prepare(
-        `SELECT sync_id, task_sync_id, task_title, phase, duration_seconds,
-                started_at, ended_at, focus_quality, updated_at, deleted_at
-         FROM sessions
-         WHERE user_id = ? AND server_updated_at > ?`
-      ).bind(userId, lastSyncAt)
-    ]);
-  } else {
-    [remoteCatsRes, remoteTasksRes, remoteSessionsRes] = await env.DB.batch([
-      env.DB.prepare(
-        `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
-         FROM categories
-         WHERE user_id = ?`
-      ).bind(userId),
-      env.DB.prepare(
-        `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
-                estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
-                sort_order, repeat_rule, repeat_interval, repeat_generated,
-                work_minutes, ref_code, created_at, updated_at, deleted_at
-         FROM tasks
-         WHERE user_id = ?`
-      ).bind(userId),
-      env.DB.prepare(
-        `SELECT sync_id, task_sync_id, task_title, phase, duration_seconds,
-                started_at, ended_at, focus_quality, updated_at, deleted_at
-         FROM sessions
-         WHERE user_id = ?`
-      ).bind(userId)
-    ]);
+  const pullQueries = lastSyncAt
+    ? [
+        env.DB.prepare(
+          `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
+           FROM categories
+           WHERE user_id = ? AND server_updated_at > ?`
+        ).bind(userId, lastSyncAt),
+        env.DB.prepare(
+          `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
+                  estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
+                  sort_order, repeat_rule, repeat_interval, repeat_generated,
+                  work_minutes, ref_code, created_at, updated_at, deleted_at
+           FROM tasks
+           WHERE user_id = ? AND server_updated_at > ?`
+        ).bind(userId, lastSyncAt),
+        env.DB.prepare(
+          `SELECT sync_id, task_sync_id, task_title, phase, duration_seconds,
+                  started_at, ended_at, focus_quality, updated_at, deleted_at
+           FROM sessions
+           WHERE user_id = ? AND server_updated_at > ?`
+        ).bind(userId, lastSyncAt)
+      ]
+    : [
+        env.DB.prepare(
+          `SELECT sync_id, name, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
+           FROM categories
+           WHERE user_id = ?`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
+                  estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
+                  sort_order, repeat_rule, repeat_interval, repeat_generated,
+                  work_minutes, ref_code, created_at, updated_at, deleted_at
+           FROM tasks
+           WHERE user_id = ?`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT sync_id, task_sync_id, task_title, phase, duration_seconds,
+                  started_at, ended_at, focus_quality, updated_at, deleted_at
+           FROM sessions
+           WHERE user_id = ?`
+        ).bind(userId)
+      ];
+
+  if (canSyncLedger) {
+    if (lastSyncAt) {
+      pullQueries.push(
+        env.DB.prepare(
+          `SELECT sync_id, name, kind, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
+           FROM ledger_categories
+           WHERE user_id = ? AND server_updated_at > ?`
+        ).bind(userId, lastSyncAt),
+        env.DB.prepare(
+          `SELECT sync_id, entry_type, status, amount, currency, entry_date, category_sync_id,
+                  ref_code, notes, sort_order, repeat_rule, repeat_interval, repeat_max_count,
+                  repeat_current_index, repeat_series_id, repeat_generated, remind_days_before,
+                  created_at, updated_at, deleted_at
+           FROM ledger_entries
+           WHERE user_id = ? AND server_updated_at > ?`
+        ).bind(userId, lastSyncAt)
+      );
+    } else {
+      pullQueries.push(
+        env.DB.prepare(
+          `SELECT sync_id, name, kind, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at
+           FROM ledger_categories
+           WHERE user_id = ?`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT sync_id, entry_type, status, amount, currency, entry_date, category_sync_id,
+                  ref_code, notes, sort_order, repeat_rule, repeat_interval, repeat_max_count,
+                  repeat_current_index, repeat_series_id, repeat_generated, remind_days_before,
+                  created_at, updated_at, deleted_at
+           FROM ledger_entries
+           WHERE user_id = ?`
+        ).bind(userId)
+      );
+    }
+  }
+
+  const pullResults = await env.DB.batch(pullQueries);
+  remoteCatsRes = pullResults[0];
+  remoteTasksRes = pullResults[1];
+  remoteSessionsRes = pullResults[2];
+  if (canSyncLedger) {
+    remoteLedgerCatsRes = pullResults[3];
+    remoteLedgerEntriesRes = pullResults[4];
   }
 
   // 2. Push client changes with LWW upsert (excluded.updated_at >= existing.updated_at)
@@ -255,6 +315,117 @@ export async function onRequestPost(context) {
     );
   }
 
+  for (const lc of inLedgerCats) {
+    if (!lc || typeof lc !== 'object') continue;
+    const syncId = cleanStr(lc.syncId, 64).trim();
+    const updatedAt = cleanStr(lc.updatedAt, 32).trim();
+    if (!syncId || !updatedAt) continue;
+
+    const parentSyncId = cleanNullableStr(lc.parentSyncId, 64);
+    const safeParentSyncId = parentSyncId && parentSyncId !== syncId ? parentSyncId : null;
+    const kind = lc.kind === 'income' ? 'income' : 'expense';
+
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO ledger_categories (
+           user_id, sync_id, name, kind, color, sort_order, is_hidden, parent_sync_id, updated_at, deleted_at, server_updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, sync_id) DO UPDATE SET
+           name = excluded.name,
+           kind = excluded.kind,
+           color = excluded.color,
+           sort_order = excluded.sort_order,
+           is_hidden = excluded.is_hidden,
+           parent_sync_id = excluded.parent_sync_id,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at,
+           server_updated_at = excluded.server_updated_at
+         WHERE excluded.updated_at >= ledger_categories.updated_at`
+      ).bind(
+        userId,
+        syncId,
+        cleanStr(lc.name, 100, '未命名分類'),
+        kind,
+        cleanStr(lc.color, 20, '#4a89dc'),
+        cleanInt(lc.sortOrder, 0),
+        lc.isHidden ? 1 : 0,
+        safeParentSyncId,
+        updatedAt,
+        cleanNullableStr(lc.deletedAt, 32),
+        serverTime
+      )
+    );
+  }
+
+  for (const le of inLedgerEntries) {
+    if (!le || typeof le !== 'object') continue;
+    const syncId = cleanStr(le.syncId, 64).trim();
+    const updatedAt = cleanStr(le.updatedAt, 32).trim();
+    if (!syncId || !updatedAt) continue;
+
+    const entryType = le.entryType === 'income' ? 'income' : 'expense';
+    const status = le.status === 'planned' ? 'planned' : 'actual';
+    const repeatMax = cleanNullableInt(le.repeatMaxCount);
+    const repeatIdx = cleanNullableInt(le.repeatCurrentIndex);
+    const remindDays = cleanNullableInt(le.remindDaysBefore);
+
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO ledger_entries (
+           user_id, sync_id, entry_type, status, amount, currency, entry_date, category_sync_id,
+           ref_code, notes, sort_order, repeat_rule, repeat_interval, repeat_max_count,
+           repeat_current_index, repeat_series_id, repeat_generated, remind_days_before,
+           created_at, updated_at, deleted_at, server_updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, sync_id) DO UPDATE SET
+           entry_type = excluded.entry_type,
+           status = excluded.status,
+           amount = excluded.amount,
+           currency = excluded.currency,
+           entry_date = excluded.entry_date,
+           category_sync_id = excluded.category_sync_id,
+           ref_code = excluded.ref_code,
+           notes = excluded.notes,
+           sort_order = excluded.sort_order,
+           repeat_rule = excluded.repeat_rule,
+           repeat_interval = excluded.repeat_interval,
+           repeat_max_count = excluded.repeat_max_count,
+           repeat_current_index = excluded.repeat_current_index,
+           repeat_series_id = excluded.repeat_series_id,
+           repeat_generated = excluded.repeat_generated,
+           remind_days_before = excluded.remind_days_before,
+           created_at = excluded.created_at,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at,
+           server_updated_at = excluded.server_updated_at
+         WHERE excluded.updated_at >= ledger_entries.updated_at`
+      ).bind(
+        userId,
+        syncId,
+        entryType,
+        status,
+        cleanAmount(le.amount),
+        cleanCurrency(le.currency),
+        cleanStr(le.entryDate, 20, updatedAt.slice(0, 10)),
+        cleanNullableStr(le.categorySyncId, 64),
+        cleanNullableStr(le.refCode, 64),
+        cleanStr(le.notes, 20000, ''),
+        cleanInt(le.sortOrder, 0),
+        cleanStr(le.repeatRule, 20, 'none'),
+        Math.max(1, Math.min(365, cleanInt(le.repeatInterval, 1))),
+        repeatMax != null ? Math.max(1, Math.min(999, repeatMax)) : null,
+        repeatIdx != null ? Math.max(1, Math.min(999, repeatIdx)) : null,
+        cleanNullableStr(le.repeatSeriesId, 64),
+        le.repeatGenerated ? 1 : 0,
+        remindDays != null ? Math.max(0, Math.min(365, remindDays)) : null,
+        cleanStr(le.createdAt, 32, updatedAt),
+        updatedAt,
+        cleanNullableStr(le.deletedAt, 32),
+        serverTime
+      )
+    );
+  }
+
   for (let i = 0; i < stmts.length; i += BATCH_CHUNK_SIZE) {
     await env.DB.batch(stmts.slice(i, i + BATCH_CHUNK_SIZE));
   }
@@ -306,9 +477,45 @@ export async function onRequestPost(context) {
     deletedAt: r.deleted_at || null
   }));
 
+  const ledgerCategories = (remoteLedgerCatsRes.results || []).map((r) => ({
+    syncId: r.sync_id,
+    name: r.name,
+    kind: r.kind === 'income' ? 'income' : 'expense',
+    color: r.color || '#4a89dc',
+    sortOrder: r.sort_order || 0,
+    isHidden: Boolean(r.is_hidden),
+    parentSyncId: r.parent_sync_id || null,
+    updatedAt: r.updated_at,
+    deletedAt: r.deleted_at || null
+  }));
+
+  const ledgerEntries = (remoteLedgerEntriesRes.results || []).map((r) => ({
+    syncId: r.sync_id,
+    entryType: r.entry_type === 'income' ? 'income' : 'expense',
+    status: r.status === 'planned' ? 'planned' : 'actual',
+    amount: Number(r.amount) || 0,
+    currency: r.currency || 'NTD',
+    entryDate: r.entry_date,
+    categorySyncId: r.category_sync_id || null,
+    refCode: r.ref_code || null,
+    notes: r.notes || '',
+    sortOrder: r.sort_order || 0,
+    repeatRule: r.repeat_rule || 'none',
+    repeatInterval: r.repeat_interval || 1,
+    repeatMaxCount: r.repeat_max_count ?? null,
+    repeatCurrentIndex: r.repeat_current_index ?? null,
+    repeatSeriesId: r.repeat_series_id || null,
+    repeatGenerated: Boolean(r.repeat_generated),
+    remindDaysBefore: r.remind_days_before ?? null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    deletedAt: r.deleted_at || null
+  }));
+
   return jsonResponse({
     serverTime,
     pushedCount: stmts.length,
-    changes: { categories, tasks, sessions }
+    ledgerSyncAllowed: canSyncLedger,
+    changes: { categories, tasks, sessions, ledgerCategories, ledgerEntries }
   });
 }

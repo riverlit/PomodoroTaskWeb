@@ -27,10 +27,12 @@ export class SyncClient {
     this.meta = await db.getSyncMeta();
     this._emitStatus();
 
-    db.onLocalDataMutated(() => {
-      if (this.isLoggedIn()) {
-        this.schedulePush();
+    db.onLocalDataMutated((reason) => {
+      if (!this.isLoggedIn()) return;
+      if (typeof reason === 'string' && reason.startsWith('ledger_') && !this.canSyncLedger()) {
+        return;
       }
+      this.schedulePush();
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -57,11 +59,19 @@ export class SyncClient {
     return Boolean(this.meta && this.meta.token && this.meta.user);
   }
 
+  canSyncLedger() {
+    if (!this.isLoggedIn()) return false;
+    if (this.meta?.user?.role === 'admin') return true;
+    if (typeof this.meta?.ledgerSyncAllowed === 'boolean') return this.meta.ledgerSyncAllowed;
+    return Boolean(this.meta?.user?.ledgerSyncEnabled);
+  }
+
   getState() {
     return {
       loggedIn: this.isLoggedIn(),
       user: this.meta?.user || null,
       lastSyncAt: this.meta?.lastSyncAt || null,
+      ledgerSyncAllowed: this.canSyncLedger(),
       status: this.status,
       lastError: this.lastError
     };
@@ -179,6 +189,21 @@ export class SyncClient {
     });
   }
 
+  async getLedgerWhitelist() {
+    return this._apiRequest('/api/auth/admin-ledger-whitelist', {
+      method: 'GET',
+      auth: true
+    });
+  }
+
+  async setLedgerWhitelist({ email, enabled }) {
+    return this._apiRequest('/api/auth/admin-ledger-whitelist', {
+      method: 'POST',
+      auth: true,
+      body: { email, enabled: Boolean(enabled) }
+    });
+  }
+
   schedulePush() {
     if (!this.isLoggedIn()) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -211,8 +236,16 @@ export class SyncClient {
       const isFirstSync = !this.meta.lastSyncAt;
 
       let totalPushed = 0;
-      let totalAppliedObj = { categoriesApplied: 0, tasksApplied: 0, sessionsApplied: 0 };
+      let totalAppliedObj = {
+        categoriesApplied: 0,
+        tasksApplied: 0,
+        sessionsApplied: 0,
+        ledgerCategoriesApplied: 0,
+        ledgerEntriesApplied: 0
+      };
       let finalServerTime = this.meta.lastSyncAt;
+      const prevLedgerAllowed = this.canSyncLedger();
+      let serverLedgerAllowed = prevLedgerAllowed;
 
       if (isFirstSync) {
         // First sync: pull remote state first so we adopt remote syncIds and prune unused default categories
@@ -222,23 +255,37 @@ export class SyncClient {
           auth: true,
           body: {
             lastSyncAt: null,
-            changes: { categories: [], tasks: [], sessions: [] }
+            changes: { categories: [], tasks: [], sessions: [], ledgerCategories: [], ledgerEntries: [] }
           }
         });
+        if (typeof pullRes?.ledgerSyncAllowed === 'boolean') {
+          serverLedgerAllowed = pullRes.ledgerSyncAllowed;
+        }
         if (pullRes?.changes?.categories?.length > 0) {
           await db.pruneUnusedDefaultCategories(pullRes.changes.categories);
         }
+        if (serverLedgerAllowed && pullRes?.changes?.ledgerCategories?.length > 0) {
+          await db.pruneUnusedDefaultLedgerCategories(pullRes.changes.ledgerCategories);
+        }
         const pullApplied = await db.applyRemoteChanges(pullRes.changes);
-        totalAppliedObj.categoriesApplied += pullApplied.categoriesApplied;
-        totalAppliedObj.tasksApplied += pullApplied.tasksApplied;
-        totalAppliedObj.sessionsApplied += pullApplied.sessionsApplied;
+        totalAppliedObj.categoriesApplied += pullApplied.categoriesApplied || 0;
+        totalAppliedObj.tasksApplied += pullApplied.tasksApplied || 0;
+        totalAppliedObj.sessionsApplied += pullApplied.sessionsApplied || 0;
+        totalAppliedObj.ledgerCategoriesApplied += pullApplied.ledgerCategoriesApplied || 0;
+        totalAppliedObj.ledgerEntriesApplied += pullApplied.ledgerEntriesApplied || 0;
         finalServerTime = pullRes.serverTime || new Date().toISOString();
 
         const localChanges = await db.collectLocalChangesSince(null);
+        if (!serverLedgerAllowed) {
+          localChanges.ledgerCategories = [];
+          localChanges.ledgerEntries = [];
+        }
         const hasLocal =
           localChanges.categories.length > 0 ||
           localChanges.tasks.length > 0 ||
-          localChanges.sessions.length > 0;
+          localChanges.sessions.length > 0 ||
+          (localChanges.ledgerCategories && localChanges.ledgerCategories.length > 0) ||
+          (localChanges.ledgerEntries && localChanges.ledgerEntries.length > 0);
         if (hasLocal) {
           const pushRes = await this._apiRequest('/api/sync', {
             method: 'POST',
@@ -248,15 +295,24 @@ export class SyncClient {
               changes: localChanges
             }
           });
+          if (typeof pushRes?.ledgerSyncAllowed === 'boolean') {
+            serverLedgerAllowed = pushRes.ledgerSyncAllowed;
+          }
           totalPushed += pushRes.pushedCount || 0;
           const pushApplied = await db.applyRemoteChanges(pushRes.changes);
-          totalAppliedObj.categoriesApplied += pushApplied.categoriesApplied;
-          totalAppliedObj.tasksApplied += pushApplied.tasksApplied;
-          totalAppliedObj.sessionsApplied += pushApplied.sessionsApplied;
+          totalAppliedObj.categoriesApplied += pushApplied.categoriesApplied || 0;
+          totalAppliedObj.tasksApplied += pushApplied.tasksApplied || 0;
+          totalAppliedObj.sessionsApplied += pushApplied.sessionsApplied || 0;
+          totalAppliedObj.ledgerCategoriesApplied += pushApplied.ledgerCategoriesApplied || 0;
+          totalAppliedObj.ledgerEntriesApplied += pushApplied.ledgerEntriesApplied || 0;
           if (pushRes.serverTime) finalServerTime = pushRes.serverTime;
         }
       } else {
         const localChanges = await db.collectLocalChangesSince(this.meta.lastLocalSyncAt);
+        if (!prevLedgerAllowed) {
+          localChanges.ledgerCategories = [];
+          localChanges.ledgerEntries = [];
+        }
         const res = await this._apiRequest('/api/sync', {
           method: 'POST',
           auth: true,
@@ -265,16 +321,49 @@ export class SyncClient {
             changes: localChanges
           }
         });
+        if (typeof res?.ledgerSyncAllowed === 'boolean') {
+          serverLedgerAllowed = res.ledgerSyncAllowed;
+        }
         totalPushed += res.pushedCount || 0;
         const applied = await db.applyRemoteChanges(res.changes);
         totalAppliedObj = applied;
         finalServerTime = res.serverTime || new Date().toISOString();
+
+        // If user was newly whitelisted for ledger sync, push all existing local ledger records once
+        if (!prevLedgerAllowed && serverLedgerAllowed) {
+          const fullLocal = await db.collectLocalChangesSince(null);
+          if ((fullLocal.ledgerCategories?.length || 0) > 0 || (fullLocal.ledgerEntries?.length || 0) > 0) {
+            const backfillRes = await this._apiRequest('/api/sync', {
+              method: 'POST',
+              auth: true,
+              body: {
+                lastSyncAt: null,
+                changes: {
+                  categories: [],
+                  tasks: [],
+                  sessions: [],
+                  ledgerCategories: fullLocal.ledgerCategories || [],
+                  ledgerEntries: fullLocal.ledgerEntries || []
+                }
+              }
+            });
+            totalPushed += backfillRes.pushedCount || 0;
+            const bfApplied = await db.applyRemoteChanges({
+              ledgerCategories: backfillRes.changes?.ledgerCategories || [],
+              ledgerEntries: backfillRes.changes?.ledgerEntries || []
+            });
+            totalAppliedObj.ledgerCategoriesApplied = (totalAppliedObj.ledgerCategoriesApplied || 0) + (bfApplied.ledgerCategoriesApplied || 0);
+            totalAppliedObj.ledgerEntriesApplied = (totalAppliedObj.ledgerEntriesApplied || 0) + (bfApplied.ledgerEntriesApplied || 0);
+            if (backfillRes.serverTime) finalServerTime = backfillRes.serverTime;
+          }
+        }
       }
 
       this.meta = {
         ...this.meta,
         lastSyncAt: finalServerTime || new Date().toISOString(),
-        lastLocalSyncAt: syncStartLocal
+        lastLocalSyncAt: syncStartLocal,
+        ledgerSyncAllowed: serverLedgerAllowed
       };
       await db.saveSyncMeta(this.meta);
 
@@ -283,9 +372,11 @@ export class SyncClient {
       this._emitStatus();
 
       const totalApplied =
-        totalAppliedObj.categoriesApplied +
-        totalAppliedObj.tasksApplied +
-        totalAppliedObj.sessionsApplied;
+        (totalAppliedObj.categoriesApplied || 0) +
+        (totalAppliedObj.tasksApplied || 0) +
+        (totalAppliedObj.sessionsApplied || 0) +
+        (totalAppliedObj.ledgerCategoriesApplied || 0) +
+        (totalAppliedObj.ledgerEntriesApplied || 0);
       if (totalApplied > 0) {
         await this.onRemoteApplied(totalAppliedObj);
       }

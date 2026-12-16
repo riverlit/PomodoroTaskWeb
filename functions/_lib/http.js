@@ -85,7 +85,7 @@ export async function requireAuth(request, env) {
   }
 
   const user = await env.DB.prepare(
-    'SELECT id, email, role, is_active, token_version FROM users WHERE id = ?'
+    'SELECT id, email, role, is_active, token_version, ledger_sync_enabled FROM users WHERE id = ?'
   )
     .bind(payload.sub)
     .first();
@@ -106,6 +106,7 @@ export async function requireAuth(request, env) {
       id: user.id,
       email: user.email,
       role: user.role,
+      ledgerSyncEnabled: user.role === 'admin' || Boolean(user.ledger_sync_enabled),
       tokenVersion: dbTokenVersion
     }
   };

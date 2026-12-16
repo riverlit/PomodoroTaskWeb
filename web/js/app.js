@@ -10,6 +10,7 @@ import { playSoundSlot, stopSound, unlockAudio } from './sound.js';
 import { requestNotificationPermission } from './mobile-bridge.js';
 import * as statsCharts from './stats-charts.js';
 import { createStatsUI } from './stats-ui.js';
+import { createLedgerUI } from './ledger-ui.js';
 
 // ---------- Unified 2D Flat Minimalist SVG Icons ----------
 const UI_ICONS = {
@@ -55,8 +56,11 @@ let popoverState = {
   viewYear: new Date().getFullYear(),
   viewMonth: new Date().getMonth(),
   selectedType: 'day',
-  selectedDate: anchorDate
+  selectedDate: anchorDate,
+  noneLabel: '未排期',
+  footerNoneLabel: '設為未排期'
 };
+let spSuppressClickUntil = 0;
 let overdueExpanded = true;
 let toastTimer = null;
 const DISMISSED_QUALITY_KEY = 'ptw_dismissed_quality_sid';
@@ -302,7 +306,7 @@ function closeSchedulePopover() {
   activePopoverCallback = null;
 }
 
-function openSchedulePopover(anchorBtn, currentSched, onApply) {
+function openSchedulePopover(anchorBtn, currentSched, onApply, options = {}) {
   closeAllCustomDropdowns();
   const pop = document.getElementById('schedulePopover');
   const backdrop = document.getElementById('popoverBackdrop');
@@ -323,7 +327,9 @@ function openSchedulePopover(anchorBtn, currentSched, onApply) {
     viewYear: d.getFullYear(),
     viewMonth: d.getMonth(),
     selectedType: currentSched.type,
-    selectedDate: currentSched.date
+    selectedDate: currentSched.date,
+    noneLabel: options.noneLabel || '未排期',
+    footerNoneLabel: options.footerNoneLabel || '設為未排期'
   };
 
   renderSchedulePopover();
@@ -351,11 +357,32 @@ function openSchedulePopover(anchorBtn, currentSched, onApply) {
   }
 }
 
+function shiftSchedulePopoverView(delta) {
+  const mode = popoverState.mode;
+  if (mode === 'day' || mode === 'week') {
+    popoverState.viewMonth += delta;
+    if (popoverState.viewMonth < 0) {
+      popoverState.viewMonth = 11;
+      popoverState.viewYear -= 1;
+    } else if (popoverState.viewMonth > 11) {
+      popoverState.viewMonth = 0;
+      popoverState.viewYear += 1;
+    }
+  } else if (mode === 'month') {
+    popoverState.viewYear += delta;
+  } else if (mode === 'year') {
+    popoverState.viewYear += delta * 12;
+  }
+  renderSchedulePopover();
+}
+
 function renderSchedulePopover() {
   const pop = document.getElementById('schedulePopover');
   if (!pop) return;
 
   const { mode, viewYear, viewMonth, selectedType, selectedDate } = popoverState;
+  const noneLabel = escapeHtml(popoverState.noneLabel || '未排期');
+  const footerNoneLabel = escapeHtml(popoverState.footerNoneLabel || '設為未排期');
   const today = todayStr();
   const thisMonday = mondayOfYmd(today);
 
@@ -365,7 +392,7 @@ function renderSchedulePopover() {
       <button type="button" class="sp-mode-btn ${mode === 'week' ? 'active' : ''}" data-sp-mode="week">週</button>
       <button type="button" class="sp-mode-btn ${mode === 'month' ? 'active' : ''}" data-sp-mode="month">月</button>
       <button type="button" class="sp-mode-btn ${mode === 'year' ? 'active' : ''}" data-sp-mode="year">年</button>
-      <button type="button" class="sp-mode-btn ${selectedType === 'none' ? 'active' : ''}" data-sp-mode="none">未排期</button>
+      <button type="button" class="sp-mode-btn ${selectedType === 'none' ? 'active' : ''}" data-sp-mode="none">${noneLabel}</button>
     </div>
   `;
 
@@ -411,7 +438,7 @@ function renderSchedulePopover() {
     html += `
       <div class="sp-footer">
         <button type="button" class="btn sm" id="spQuickNow">${mode === 'week' ? '選擇本週' : '選擇今天'}</button>
-        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+        <button type="button" class="btn sm" id="spSetNone">${footerNoneLabel}</button>
       </div>
     `;
   } else if (mode === 'month') {
@@ -432,7 +459,7 @@ function renderSchedulePopover() {
       </div>
       <div class="sp-footer">
         <button type="button" class="btn sm" id="spQuickNow">選擇本月</button>
-        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+        <button type="button" class="btn sm" id="spSetNone">${footerNoneLabel}</button>
       </div>
     `;
   } else if (mode === 'year') {
@@ -454,7 +481,7 @@ function renderSchedulePopover() {
       </div>
       <div class="sp-footer">
         <button type="button" class="btn sm" id="spQuickNow">選擇今年</button>
-        <button type="button" class="btn sm" id="spSetNone">設為未排期</button>
+        <button type="button" class="btn sm" id="spSetNone">${footerNoneLabel}</button>
       </div>
     `;
   }
@@ -480,35 +507,13 @@ function renderSchedulePopover() {
   if (prevBtn) {
     prevBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (mode === 'day' || mode === 'week') {
-        popoverState.viewMonth -= 1;
-        if (popoverState.viewMonth < 0) {
-          popoverState.viewMonth = 11;
-          popoverState.viewYear -= 1;
-        }
-      } else if (mode === 'month') {
-        popoverState.viewYear -= 1;
-      } else if (mode === 'year') {
-        popoverState.viewYear -= 12;
-      }
-      renderSchedulePopover();
+      shiftSchedulePopoverView(-1);
     });
   }
   if (nextBtn) {
     nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (mode === 'day' || mode === 'week') {
-        popoverState.viewMonth += 1;
-        if (popoverState.viewMonth > 11) {
-          popoverState.viewMonth = 0;
-          popoverState.viewYear += 1;
-        }
-      } else if (mode === 'month') {
-        popoverState.viewYear += 1;
-      } else if (mode === 'year') {
-        popoverState.viewYear += 12;
-      }
-      renderSchedulePopover();
+      shiftSchedulePopoverView(1);
     });
   }
 
@@ -1096,14 +1101,15 @@ function shiftAnchor(delta) {
 function renderDateNav() {
   const navEl = document.getElementById('dateNav');
   const labelEl = document.getElementById('dateRangeLabel');
-  const jumpEl = document.getElementById('dateJumpPicker');
+
+  if (!navEl || !labelEl) return;
+  navEl.classList.remove('hidden');
+  navEl.classList.toggle('all-mode', currentRange === 'all');
 
   if (currentRange === 'all') {
-    navEl.classList.add('hidden');
+    labelEl.textContent = '全部任務';
     return;
   }
-  navEl.classList.remove('hidden');
-  jumpEl.value = anchorDate;
 
   const d = parseYmdSafe(anchorDate);
   if (currentRange === 'daily') {
@@ -2204,6 +2210,25 @@ function syncSettingsModalFields() {
   document.getElementById('setStatsModeFocus').checked = !isCycle;
   document.getElementById('setDayStartHour').value = String(pomoSettings.dayStartHour || 0);
 
+  // Ledger settings
+  const showSumEl = document.getElementById('setShowLedgerSummaryBar');
+  if (showSumEl) showSumEl.checked = pomoSettings.showLedgerSummaryBar !== false;
+  const defCur = (pomoSettings.defaultCurrency || 'NTD').toUpperCase();
+  const defCurSel = document.getElementById('setDefaultCurrency');
+  const defCurCustom = document.getElementById('setDefaultCurrencyCustom');
+  if (defCurSel && defCurCustom) {
+    const presetSet = new Set(db.LEDGER_PRESET_CURRENCIES || ['NTD', 'JPY', 'USD', 'CNY', 'EUR', 'HKD']);
+    if (presetSet.has(defCur)) {
+      defCurSel.value = defCur;
+      defCurCustom.value = '';
+      defCurCustom.classList.add('hidden');
+    } else {
+      defCurSel.value = '__custom__';
+      defCurCustom.value = defCur;
+      defCurCustom.classList.remove('hidden');
+    }
+  }
+
   // Mobile helpers
   document.getElementById('setWakeLockEnabled').checked = pomoSettings.wakeLockEnabled !== false;
   document.getElementById('setVibrateEnabled').checked = pomoSettings.vibrateEnabled !== false;
@@ -2257,6 +2282,16 @@ function collectSettingsFromModal() {
     notificationsEnabled: document.getElementById('setNotificationsEnabled').checked,
     statsTimeMode: document.getElementById('setStatsModeCycle').checked ? 'cycle' : 'focus',
     dayStartHour: Math.max(0, Math.min(6, Number(document.getElementById('setDayStartHour').value) || 0)),
+    showLedgerSummaryBar: document.getElementById('setShowLedgerSummaryBar')
+      ? document.getElementById('setShowLedgerSummaryBar').checked
+      : (pomoSettings.showLedgerSummaryBar !== false),
+    defaultCurrency: (() => {
+      const sel = document.getElementById('setDefaultCurrency');
+      const custom = document.getElementById('setDefaultCurrencyCustom');
+      if (!sel) return pomoSettings.defaultCurrency || 'NTD';
+      const raw = sel.value === '__custom__' ? (custom?.value || '') : sel.value;
+      return db.normalizeCurrencyCode(raw, 'NTD');
+    })(),
     wakeLockEnabled: document.getElementById('setWakeLockEnabled').checked,
     vibrateEnabled: document.getElementById('setVibrateEnabled').checked,
     iosShortcutEnabled: document.getElementById('setIosShortcutEnabled').checked,
@@ -2518,6 +2553,7 @@ function renderMobileActiveFilters() {
 
   const dot = document.getElementById('mobileFilterTabDot');
   if (dot) dot.classList.toggle('hidden', !anyFilter);
+  document.getElementById('btnMobileFilterTab')?.classList.toggle('has-filters', anyFilter);
 
   const resetBtn = document.getElementById('btnResetMobileFilters');
   if (resetBtn) resetBtn.classList.toggle('hidden', !anyFilter);
@@ -2700,40 +2736,76 @@ function wireEvents() {
   // Pomodoro controls
   document.getElementById('btnPomoToggle').addEventListener('click', () => timer.toggle());
 
-  // Mobile 3-tab bottom navigation (Tasks / Filter bottom sheet / Timer) & running mini-bar
+  // Mobile 3-tab bottom navigation (Tasks / Ledger / Timer) & desktop Ledger toggle
   const appShellEl = document.getElementById('appShell');
   const filterTabBtn = document.getElementById('btnMobileFilterTab');
+  const btnToggleLedger = document.getElementById('btnToggleLedger');
+  const ledgerBtnLabel = document.getElementById('ledgerBtnLabel');
+  const ledgerViewMount = document.getElementById('ledgerViewMount');
+  const taskNavBar = document.getElementById('navBar');
+  const taskMainBody = document.querySelector('#appShell > main.main-body');
 
   const setFiltersOpen = (open) => {
     if (open) openMobileFilterDrawer();
     else closeMobileFilterDrawer();
   };
 
-  const setMobileTab = (tab) => {
+  const applyWorkspaceView = async (view) => {
+    const isLedger = view === 'ledger';
+    if (appShellEl) appShellEl.dataset.workspaceView = isLedger ? 'ledger' : 'tasks';
+    if (btnToggleLedger) btnToggleLedger.classList.toggle('active', isLedger);
+    if (ledgerBtnLabel) ledgerBtnLabel.textContent = isLedger ? '任務' : '記帳';
+    if (taskNavBar) taskNavBar.classList.toggle('workspace-hidden', isLedger);
+    if (taskMainBody) taskMainBody.classList.toggle('workspace-hidden', isLedger);
+    if (ledgerViewMount) ledgerViewMount.classList.toggle('hidden', !isLedger);
+    if (isLedger) {
+      setFiltersOpen(false);
+      await ledgerUI.activate(ledgerViewMount);
+    } else {
+      ledgerUI.deactivate();
+    }
+  };
+
+  const setMobileTab = async (tab) => {
     if (!appShellEl) return;
     const prevTab = appShellEl.dataset.mobileTab;
     appShellEl.dataset.mobileTab = tab;
     document.querySelectorAll('#mobileBottomNav .mobile-tab-btn[data-mobile-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mobileTab === tab);
     });
-    if (tab === 'timer') {
-      setFiltersOpen(false);
-    } else if (tab === 'tasks' && prevTab === 'tasks' && isMobileFilterDrawerOpen()) {
+    if (tab === 'ledger') {
+      await applyWorkspaceView('ledger');
+    } else if (tab === 'tasks') {
+      await applyWorkspaceView('tasks');
+      if (prevTab === 'tasks' && isMobileFilterDrawerOpen()) {
+        setFiltersOpen(false);
+      }
+    } else if (tab === 'timer') {
       setFiltersOpen(false);
     }
   };
+
+  btnToggleLedger?.addEventListener('click', () => {
+    const nextView = ledgerUI.isActive() ? 'tasks' : 'ledger';
+    setMobileTab(nextView);
+  });
 
   document.querySelectorAll('#mobileBottomNav .mobile-tab-btn[data-mobile-tab]').forEach((btn) => {
     btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab));
   });
 
   filterTabBtn?.addEventListener('click', () => {
-    const onTimer = appShellEl?.dataset.mobileTab === 'timer';
-    if (onTimer) {
-      setMobileTab('tasks');
-      setFiltersOpen(true);
+    setFiltersOpen(!isMobileFilterDrawerOpen());
+  });
+
+  document.getElementById('setDefaultCurrency')?.addEventListener('change', (e) => {
+    const custom = document.getElementById('setDefaultCurrencyCustom');
+    if (!custom) return;
+    if (e.target.value === '__custom__') {
+      custom.classList.remove('hidden');
+      custom.focus();
     } else {
-      setFiltersOpen(!isMobileFilterDrawerOpen());
+      custom.classList.add('hidden');
     }
   });
 
@@ -2918,20 +2990,40 @@ function wireEvents() {
     syncQuickAddDateDefault();
     refreshTasks();
   });
-  document.getElementById('btnDateJump').addEventListener('click', () => {
-    const picker = document.getElementById('dateJumpPicker');
-    if (typeof picker.showPicker === 'function') picker.showPicker();
-    else {
-      picker.focus();
-      picker.click();
-    }
-  });
-  document.getElementById('dateJumpPicker').addEventListener('change', (e) => {
-    if (e.target.value) {
-      anchorDate = e.target.value;
-      syncQuickAddDateDefault();
-      refreshTasks();
-    }
+  document.getElementById('datePickerWrap')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    let currentSched;
+    if (currentRange === 'daily') currentSched = { type: 'day', date: anchorDate };
+    else if (currentRange === 'weekly') currentSched = { type: 'week', date: mondayOfYmd(anchorDate) };
+    else if (currentRange === 'monthly') currentSched = { type: 'month', date: anchorDate.slice(0, 7) };
+    else if (currentRange === 'yearly') currentSched = { type: 'year', date: anchorDate.slice(0, 4) };
+    else currentSched = { type: 'none', date: null };
+
+    openSchedulePopover(
+      e.currentTarget,
+      currentSched,
+      (picked) => {
+        if (picked.type === 'day') {
+          currentRange = 'daily';
+          anchorDate = picked.date;
+        } else if (picked.type === 'week') {
+          currentRange = 'weekly';
+          anchorDate = picked.date;
+        } else if (picked.type === 'month') {
+          currentRange = 'monthly';
+          anchorDate = `${picked.date}-01`;
+        } else if (picked.type === 'year') {
+          currentRange = 'yearly';
+          anchorDate = `${picked.date}-01-01`;
+        } else {
+          currentRange = 'all';
+        }
+        syncRangeTabsUI();
+        syncQuickAddDateDefault();
+        refreshTasks();
+      },
+      { noneLabel: '全部', footerNoneLabel: '顯示全部' }
+    );
   });
 
   // Click outside closes dropdowns & popover
@@ -2939,7 +3031,46 @@ function wireEvents() {
     closeAllCustomDropdowns();
     closeSchedulePopover();
   });
-  document.getElementById('schedulePopover').addEventListener('click', (e) => e.stopPropagation());
+  const schedulePopoverEl = document.getElementById('schedulePopover');
+  schedulePopoverEl.addEventListener('click', (e) => {
+    if (Date.now() < spSuppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  schedulePopoverEl.addEventListener('click', (e) => e.stopPropagation());
+  {
+    let spSx = 0;
+    let spSy = 0;
+    let spSt = 0;
+    let spSwipeValid = false;
+    schedulePopoverEl.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) {
+        spSwipeValid = false;
+        return;
+      }
+      const t = e.touches[0];
+      spSx = t.clientX;
+      spSy = t.clientY;
+      spSt = Date.now();
+      spSwipeValid = true;
+    }, { passive: true });
+    schedulePopoverEl.addEventListener('touchend', (e) => {
+      if (!spSwipeValid || !e.changedTouches || !e.changedTouches.length) return;
+      spSwipeValid = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - spSx;
+      const dy = t.clientY - spSy;
+      const dt = Date.now() - spSt;
+      if (dt < 600 && Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        spSuppressClickUntil = Date.now() + 280;
+        shiftSchedulePopoverView(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+    schedulePopoverEl.addEventListener('touchcancel', () => {
+      spSwipeValid = false;
+    }, { passive: true });
+  }
   document.getElementById('popoverBackdrop').addEventListener('click', closeSchedulePopover);
   document.getElementById('drawerBackdrop').addEventListener('click', closeDetailDrawer);
 
@@ -3359,6 +3490,8 @@ function wireEvents() {
     pomoSettings = await db.getSettings();
     syncSettingsModalFields();
     document.getElementById('settingsModal').classList.remove('hidden');
+    const bodyEl = document.querySelector('#settingsModal .modal-body');
+    if (bodyEl) bodyEl.scrollTop = 0;
   });
 
   document.getElementById('btnOpenExport').addEventListener('click', () => {
@@ -3454,6 +3587,7 @@ function wireEvents() {
     document.getElementById('settingsModal').classList.add('hidden');
     stopSound();
     await refreshTasks();
+    await ledgerUI.refresh();
     renderPomodoro();
     showToast('已儲存設定');
   });
@@ -3555,7 +3689,19 @@ function wireEvents() {
       const fname = `pomodoro-tasks-web_${dateSuffix()}.csv`;
       downloadBlob(csv, fname, 'text/csv;charset=utf-8');
       document.getElementById('exportModal').classList.add('hidden');
-      showToast('已匯出 CSV：' + fname);
+      showToast('已匯出任務 CSV：' + fname);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+
+  document.getElementById('btnExportLedgerCsv')?.addEventListener('click', async () => {
+    try {
+      const csv = await db.buildLedgerCsvExport();
+      const fname = `pomodoro-ledger-web_${dateSuffix()}.csv`;
+      downloadBlob(csv, fname, 'text/csv;charset=utf-8');
+      document.getElementById('exportModal').classList.add('hidden');
+      showToast('已匯出記帳本 CSV：' + fname);
     } catch (err) {
       showToast(String(err.message || err));
     }
@@ -3615,9 +3761,13 @@ function wireEvents() {
       }
       await refreshCategories();
       await refreshTasks();
+      await ledgerUI.refresh();
       document.getElementById('exportModal').classList.add('hidden');
       const modeLabel = pendingImportMode === 'overwrite' ? '覆蓋還原' : '合併匯入';
-      showToast(`${modeLabel}完成：新增 ${res.categoriesAdded} 分類、${res.tasksAdded} 任務、${res.sessionsAdded} 筆紀錄`, { duration: 4500 });
+      const ledgerPart = (res.ledgerEntriesAdded || res.ledgerCategoriesAdded)
+        ? `、${res.ledgerEntriesAdded || 0} 筆帳本明細`
+        : '';
+      showToast(`${modeLabel}完成：新增 ${res.categoriesAdded} 分類、${res.tasksAdded} 任務、${res.sessionsAdded} 筆紀錄${ledgerPart}`, { duration: 4500 });
     } catch (err) {
       showToast('匯入失敗：' + String(err.message || err));
     }
@@ -3660,6 +3810,16 @@ function wireEvents() {
       const adminBox = document.getElementById('syncAdminResetDetails');
       if (adminBox) {
         adminBox.classList.toggle('hidden', state.user.role !== 'admin');
+      }
+      const adminWlBox = document.getElementById('syncAdminLedgerWhitelistDetails');
+      if (adminWlBox) {
+        adminWlBox.classList.toggle('hidden', state.user.role !== 'admin');
+      }
+      const scopeEl = document.getElementById('syncLedgerScopeLine');
+      if (scopeEl) {
+        scopeEl.textContent = state.ledgerSyncAllowed
+          ? '同步範圍：任務、專注紀錄、記帳本'
+          : '同步範圍：任務與專注紀錄（記帳本僅存於本機）';
       }
       const lastEl = document.getElementById('syncLastTime');
       if (lastEl) {
@@ -3893,7 +4053,87 @@ function wireEvents() {
     }
   });
 
-  // Task list horizontal swipe to navigate prev/next day (or week/month/year)
+  // Admin: Ledger sync whitelist management
+  async function loadAdminLedgerWhitelist() {
+    const listEl = document.getElementById('syncAdminWhitelistList');
+    const errBox = document.getElementById('syncAdminWhitelistError');
+    if (!listEl || !syncClient?.isLoggedIn() || syncClient.getState().user?.role !== 'admin') return;
+    if (errBox) errBox.classList.add('hidden');
+    listEl.innerHTML = '<div class="snapshot-empty">載入中…</div>';
+    try {
+      const data = await syncClient.getLedgerWhitelist();
+      const users = Array.isArray(data?.users) ? data.users : [];
+      if (!users.length) {
+        listEl.innerHTML = '<div class="snapshot-empty">尚無白名單帳號</div>';
+        return;
+      }
+      listEl.innerHTML = users.map((u) => `
+        <div class="sync-whitelist-row">
+          <div class="sync-whitelist-info">
+            <span class="sync-whitelist-email">${escapeHtml(u.email)}</span>
+            <span class="cat-badge">${u.role === 'admin' ? '管理員' : '白名單'}</span>
+          </div>
+          ${u.role === 'admin'
+            ? '<span class="muted" style="font-size:11.5px;">永久啟用</span>'
+            : `<button type="button" class="btn sm danger" data-wl-remove="${escapeHtml(u.email)}">移除</button>`}
+        </div>
+      `).join('');
+      listEl.querySelectorAll('[data-wl-remove]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const email = btn.dataset.wlRemove;
+          btn.disabled = true;
+          try {
+            await syncClient.setLedgerWhitelist({ email, enabled: false });
+            showToast(`已移除 ${email} 的記帳同步權限`);
+            await loadAdminLedgerWhitelist();
+          } catch (err) {
+            if (errBox) {
+              errBox.textContent = String(err.message || err);
+              errBox.classList.remove('hidden');
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      listEl.innerHTML = '';
+      if (errBox) {
+        errBox.textContent = String(err.message || err);
+        errBox.classList.remove('hidden');
+      }
+    }
+  }
+
+  document.getElementById('syncAdminLedgerWhitelistDetails')?.addEventListener('toggle', (e) => {
+    if (e.currentTarget.open) {
+      loadAdminLedgerWhitelist();
+    }
+  });
+
+  document.getElementById('syncAdminWhitelistForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('syncAdminWhitelistError');
+    const submitBtn = document.getElementById('btnSyncAdminWhitelistAdd');
+    const emailInput = document.getElementById('syncAdminWhitelistEmail');
+    if (errBox) errBox.classList.add('hidden');
+    const email = emailInput.value.trim();
+    if (!email) return;
+    submitBtn.disabled = true;
+    try {
+      await syncClient.setLedgerWhitelist({ email, enabled: true });
+      emailInput.value = '';
+      showToast(`已將 ${email} 加入記帳同步白名單 ✓`);
+      await loadAdminLedgerWhitelist();
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = String(err.message || err);
+        errBox.classList.remove('hidden');
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
   const taskScrollEl = document.getElementById('taskListContainer');
   if (taskScrollEl) {
     let swipeStartX = 0;
@@ -3903,7 +4143,7 @@ function wireEvents() {
 
     taskScrollEl.addEventListener('touchstart', (e) => {
       swipeValid = false;
-      if (isTaskDragging || !e.touches || e.touches.length !== 1) return;
+      if (isTaskDragging || currentRange === 'all' || !e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
       // Avoid iOS Safari edge back/forward swipe zone
       if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
@@ -4051,6 +4291,15 @@ const statsUI = createStatsUI({
   getAnchorDate: () => anchorDate,
   getTodayStr: () => todayStr(),
   getDayStartHour: () => (pomoSettings ? pomoSettings.dayStartHour : 0),
+  escapeHtml,
+  showToast
+});
+
+// ---------- Phase 6.1: Independent Ledger UI (extracted to ledger-ui.js) ----------
+const ledgerUI = createLedgerUI({
+  db,
+  getSettings: () => pomoSettings,
+  getTodayStr: () => todayStr(),
   escapeHtml,
   showToast
 });
@@ -4219,6 +4468,7 @@ async function init() {
     onRemoteApplied: async () => {
       await refreshCategories();
       await refreshTasks();
+      await ledgerUI.refresh();
     },
     onToast: (msg, opts) => showToast(msg, opts)
   });
