@@ -1,6 +1,6 @@
 # PomodoroTaskWeb — 技術與功能規格書（v2.2 實作版）
 
-本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.2.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–5.3**（截至 2026-12-16，SW `ptw-app-shell-v44`）實際落地之系統架構、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.2.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–5.3**（截至 2026-12-16，SW `ptw-app-shell-v46`）實際落地之系統架構、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
 
 ---
 
@@ -59,7 +59,8 @@ PomodoroTaskWeb/
     └── js/
         ├── app.js              # UI 互動與畫面渲染（零 Tauri IPC）
         ├── storage-idb.js      # IndexedDB 資料層、兩層分類、桌面相容匯出入、增量同步與安全快照
-        ├── stats-charts.js     # 純原生 SVG 統計圖表引擎（分類圓餅／#標籤圓餅／趨勢折線與下鑽）
+        ├── stats-charts.js     # 純原生 SVG 統計圖表與自訂分析聚合引擎（總覽／自訂交叉／OR・AND・CMB／多線趨勢）
+        ├── stats-ui.js         # 統計報表與自訂分析獨立 UI 控制器（createStatsUI 工廠介面）
         ├── timer-engine.js     # endAtMs 時間戳防漂移番茄鐘狀態機與離線結算
         ├── sound.js            # Web Audio 柔和合成音 + 本機自訂音檔（IndexedDB）
         ├── mobile-bridge.js    # iOS 捷徑計時器連動、Wake Lock、通知／震動、Android Deep Link
