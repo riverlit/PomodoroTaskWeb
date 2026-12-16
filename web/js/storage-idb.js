@@ -1044,25 +1044,65 @@ function matchesRange(t, range, start, end, monthKey, yearKey, monthWeekMin) {
   return true; // 'all'
 }
 
-function matchesCommonFilters(t, hiddenCatIds, categoryId, kwLower, allowedCatIds = null) {
+function matchesCommonFilters(t, hiddenCatIds, categoryFilterSet, kwTokens, selectedTagKeysLower = null, searchMode = 'or') {
   if (t.deletedAt) return false;
   if (t.categoryId !== null && hiddenCatIds.has(t.categoryId)) return false;
 
-  if (categoryId !== null && categoryId !== undefined) {
-    if (categoryId === -1) {
-      if (t.categoryId !== null) return false;
-    } else if (allowedCatIds) {
-      if (!allowedCatIds.has(t.categoryId)) return false;
-    } else if (t.categoryId !== categoryId) {
-      return false;
-    }
+  if (categoryFilterSet && categoryFilterSet.size > 0) {
+    const taskCatKey = t.categoryId === null || t.categoryId === undefined ? -1 : t.categoryId;
+    if (!categoryFilterSet.has(taskCatKey)) return false;
   }
 
-  if (kwLower) {
-    const inTitle = (t.title || '').toLowerCase().includes(kwLower);
-    const inNotes = (t.notes || '').toLowerCase().includes(kwLower);
-    const inRef = (t.refCode || '').toLowerCase().includes(kwLower);
-    if (!inTitle && !inNotes && !inRef) return false;
+  const hasTags = Boolean(selectedTagKeysLower && selectedTagKeysLower.size > 0);
+  const hasTokens = Boolean(kwTokens && kwTokens.length > 0);
+
+  if (hasTags || hasTokens) {
+    const ref = (t.refCode || '').trim();
+    let taskTagSet = null;
+    if (hasTags && ref && ref.includes('#')) {
+      taskTagSet = new Set();
+      for (const m of ref.matchAll(/#([^\s,，、;；#]+)/g)) {
+        const k = (m[1] || '').trim().toLowerCase();
+        if (k) taskTagSet.add(k);
+      }
+    }
+    const titleL = hasTokens ? (t.title || '').toLowerCase() : '';
+    const notesL = hasTokens ? (t.notes || '').toLowerCase() : '';
+    const refL = hasTokens ? ref.toLowerCase() : '';
+
+    if (searchMode === 'and') {
+      if (hasTags) {
+        if (!taskTagSet) return false;
+        for (const reqTag of selectedTagKeysLower) {
+          if (!taskTagSet.has(reqTag)) return false;
+        }
+      }
+      if (hasTokens) {
+        for (const tok of kwTokens) {
+          if (!titleL.includes(tok) && !notesL.includes(tok) && !refL.includes(tok)) return false;
+        }
+      }
+    } else {
+      // OR mode (default): matches if ANY selected tag OR ANY keyword token matches
+      let hit = false;
+      if (hasTags && taskTagSet) {
+        for (const reqTag of selectedTagKeysLower) {
+          if (taskTagSet.has(reqTag)) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && hasTokens) {
+        for (const tok of kwTokens) {
+          if (titleL.includes(tok) || notesL.includes(tok) || refL.includes(tok)) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) return false;
+    }
   }
 
   return true;
@@ -1147,20 +1187,35 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
       .filter((c) => c.isHidden || (c.parentSyncId && hiddenSyncIds.has(c.parentSyncId)))
       .map((c) => c.id)
   );
+  // Support multi-category selection (q.categoryIds array, fallback to legacy q.categoryId)
   // When filtering by a parent category, automatically include its child categories
-  let allowedCatIds = null;
-  if (q.categoryId !== null && q.categoryId !== undefined && q.categoryId > 0) {
-    const selectedCat = allCats.find((c) => c.id === q.categoryId);
-    if (selectedCat && !selectedCat.parentSyncId && selectedCat.syncId) {
-      allowedCatIds = new Set([selectedCat.id]);
-      for (const c of allCats) {
-        if (c.parentSyncId === selectedCat.syncId) allowedCatIds.add(c.id);
+  let categoryFilterSet = null;
+  const rawCatIds = Array.isArray(q.categoryIds)
+    ? q.categoryIds
+    : (q.categoryId !== null && q.categoryId !== undefined ? [q.categoryId] : []);
+  if (rawCatIds.length > 0) {
+    categoryFilterSet = new Set();
+    for (const cid of rawCatIds) {
+      if (cid === -1) {
+        categoryFilterSet.add(-1);
+      } else if (cid > 0) {
+        categoryFilterSet.add(cid);
+        const selectedCat = allCats.find((c) => c.id === cid);
+        if (selectedCat && !selectedCat.parentSyncId && selectedCat.syncId) {
+          for (const c of allCats) {
+            if (c.parentSyncId === selectedCat.syncId) categoryFilterSet.add(c.id);
+          }
+        }
       }
     }
   }
-  const kwLower = (q.search || '').trim().toLowerCase();
+  const selectedTagKeysLower = Array.isArray(q.tags) && q.tags.length > 0
+    ? new Set(q.tags.map((tg) => String(tg).replace(/^#+/, '').trim().toLowerCase()).filter(Boolean))
+    : null;
+  const kwTokens = (q.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searchMode = q.searchMode === 'and' ? 'and' : 'or';
   const baseTasks = allTasksRaw.filter((t) =>
-    matchesCommonFilters(t, hiddenCatIds, q.categoryId, kwLower, allowedCatIds)
+    matchesCommonFilters(t, hiddenCatIds, categoryFilterSet, kwTokens, selectedTagKeysLower, searchMode)
   );
 
   const rangeCounts = {
@@ -2036,5 +2091,7 @@ export async function clearAllLocalData() {
   try {
     localStorage.removeItem('ptw_timer_state_v1');
     localStorage.removeItem('ptw_dismissed_quality_sid');
+    localStorage.removeItem('ptw_custom_stats_presets_v1');
+    localStorage.removeItem('ptw_custom_stats_state_v1');
   } catch (_) {}
 }

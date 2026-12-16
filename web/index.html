@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=41">
+  <link rel="stylesheet" href="./css/app.css?v=44">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -127,7 +127,11 @@
         </div>
 
         <div class="search-controls">
-          <input type="text" id="searchInput" placeholder="🔍 搜尋任務或備註...">
+          <input type="text" id="searchInput" placeholder="🔍 搜尋任務、備註或 #標籤...">
+          <div class="search-mode-pills" id="desktopSearchModePills" title="多關鍵字與 #標籤 搜尋邏輯（OR 任一 / AND 同時）">
+            <button type="button" class="search-mode-btn active" data-search-mode="or">OR</button>
+            <button type="button" class="search-mode-btn" data-search-mode="and">AND</button>
+          </div>
           <select id="statusFilter">
             <option value="all">全部狀態</option>
             <option value="active">進行中</option>
@@ -317,12 +321,25 @@
         </div>
         <div class="filter-drawer-body" id="filterDrawerBody">
           <div class="filter-section">
-            <label class="filter-section-label" for="mobileSearchInput">關鍵字搜尋</label>
+            <div class="filter-section-head">
+              <label class="filter-section-label" for="mobileSearchInput">關鍵字 / #標籤搜尋</label>
+              <div class="search-mode-pills mobile-search-mode-pills" id="mobileSearchModePills">
+                <button type="button" class="search-mode-btn active" data-search-mode="or">任一(OR)</button>
+                <button type="button" class="search-mode-btn" data-search-mode="and">同時(AND)</button>
+              </div>
+            </div>
             <div class="mobile-search-input-wrap">
               <svg class="mobile-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
-              <input type="text" id="mobileSearchInput" placeholder="搜尋任務或備註...">
+              <input type="text" id="mobileSearchInput" placeholder="搜尋任務、備註或 #標籤...">
               <button type="button" class="mobile-search-clear hidden" id="btnClearMobileSearch" aria-label="清除搜尋">×</button>
             </div>
+          </div>
+
+          <div class="filter-section hidden" id="mobileFilterTagSection">
+            <div class="filter-section-head">
+              <span class="filter-section-label">常用 #標籤（可複選）</span>
+            </div>
+            <div class="mobile-filter-tag-chips" id="mobileFilterTagChips"></div>
           </div>
 
           <div class="filter-section">
@@ -336,7 +353,7 @@
 
           <div class="filter-section">
             <div class="filter-section-head">
-              <span class="filter-section-label">任務分類</span>
+              <span class="filter-section-label">任務分類（可複選）</span>
               <button type="button" class="filter-manage-link" id="btnManageCatsDrawer">管理分類</button>
             </div>
             <div class="filter-category-chips" id="mobileFilterCategoryChips"></div>
@@ -897,12 +914,16 @@
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           統計報表
         </h3>
+        <div class="stats-main-tabs" id="statsMainTabs" role="tablist" aria-label="報表檢視模式">
+          <button type="button" class="stats-main-tab active" data-stats-section="overview" role="tab" aria-selected="true">總覽</button>
+          <button type="button" class="stats-main-tab" data-stats-section="custom" role="tab" aria-selected="false">自訂分析</button>
+        </div>
         <button type="button" class="icon-close-btn" id="btnCloseStats" aria-label="關閉統計報表" title="關閉">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="stats-modal-body" id="statsModalBody">
-        <!-- Range & Date Controls -->
+        <!-- Range & Date Controls (shared between Overview & Custom Analysis) -->
         <div class="stats-toolbar">
           <div class="stats-range-tabs" id="statsRangeTabs">
             <button type="button" class="stats-seg-btn" data-stats-range="daily">日</button>
@@ -919,66 +940,209 @@
           </div>
         </div>
 
-        <!-- KPI Strip -->
-        <div class="stats-kpi-grid" id="statsKpiGrid"></div>
+        <!-- Overview Section (v2.1.0 unchanged) -->
+        <div class="stats-overview-section" id="statsOverviewSection">
+          <!-- KPI Strip -->
+          <div class="stats-kpi-grid" id="statsKpiGrid"></div>
 
-        <!-- Mobile-only Chart View Tabs (<= 900px) -->
-        <div class="stats-mobile-tabs" id="statsMobileTabs">
-          <button type="button" class="stats-mobile-tab active" data-stats-tab="category">分類</button>
-          <button type="button" class="stats-mobile-tab" data-stats-tab="tag">#標籤</button>
-          <button type="button" class="stats-mobile-tab" data-stats-tab="trend">趨勢</button>
-        </div>
-
-        <!-- Shared Donut Metric Switcher (Focus Time / Completed / All Tasks) -->
-        <div class="stats-donut-toolbar" id="statsDonutToolbar">
-          <span class="stats-section-hint">圓餅統計依據</span>
-          <div class="stats-metric-pills" id="statsDonutMetricPills">
-            <button type="button" class="stats-pill-btn active" data-donut-metric="focus">投入時間</button>
-            <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
-            <button type="button" class="stats-pill-btn" data-donut-metric="total">全部任務</button>
+          <!-- Mobile-only Chart View Tabs (<= 900px) -->
+          <div class="stats-mobile-tabs" id="statsMobileTabs">
+            <button type="button" class="stats-mobile-tab active" data-stats-tab="category">分類</button>
+            <button type="button" class="stats-mobile-tab" data-stats-tab="tag">#標籤</button>
+            <button type="button" class="stats-mobile-tab" data-stats-tab="trend">趨勢</button>
           </div>
-        </div>
 
-        <!-- Upper Row: 2 Donut Cards side by side on desktop -->
-        <div class="stats-donuts-grid" id="statsDonutsGrid">
-          <section class="stats-card" id="statsCatCard" data-mobile-panel="category">
-            <div class="stats-card-head">
-              <h4>任務分類</h4>
-              <label class="stats-uncat-toggle" title="是否將未分類的任務與自由專注計入統計">
-                <input type="checkbox" id="statsIncludeUncat" checked>
-                <span>未分類</span>
-              </label>
-              <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
-                <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
-                <button type="button" class="stats-pill-btn" data-cat-mode="flat">全部細項</button>
+          <!-- Shared Donut Metric Switcher (Focus Time / Completed / All Tasks) -->
+          <div class="stats-donut-toolbar" id="statsDonutToolbar">
+            <span class="stats-section-hint">圓餅統計依據</span>
+            <div class="stats-metric-pills" id="statsDonutMetricPills">
+              <button type="button" class="stats-pill-btn active" data-donut-metric="focus">投入時間</button>
+              <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
+              <button type="button" class="stats-pill-btn" data-donut-metric="total">全部任務</button>
+            </div>
+          </div>
+
+          <!-- Upper Row: 2 Donut Cards side by side on desktop -->
+          <div class="stats-donuts-grid" id="statsDonutsGrid">
+            <section class="stats-card" id="statsCatCard" data-mobile-panel="category">
+              <div class="stats-card-head">
+                <h4>任務分類</h4>
+                <label class="stats-uncat-toggle" title="是否將未分類的任務與自由專注計入統計">
+                  <input type="checkbox" id="statsIncludeUncat" checked>
+                  <span>未分類</span>
+                </label>
+                <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
+                  <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
+                  <button type="button" class="stats-pill-btn" data-cat-mode="flat">全部細項</button>
+                </div>
+              </div>
+              <div class="stats-drill-bar hidden" id="statsCatDrillBar"></div>
+              <div id="statsCatChartMount"></div>
+            </section>
+
+            <section class="stats-card" id="statsTagCard" data-mobile-panel="tag">
+              <div class="stats-card-head">
+                <h4>#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
+              </div>
+              <div id="statsTagChartMount"></div>
+            </section>
+          </div>
+
+          <!-- Lower Row: Full-width Trend Line Chart -->
+          <section class="stats-card stats-trend-card" id="statsTrendCard" data-mobile-panel="trend">
+            <div class="stats-card-head stats-trend-head">
+              <div>
+                <h4>趨勢折線圖</h4>
+                <span class="stats-card-sub" id="statsTrendSubtitle"></span>
+              </div>
+              <div class="stats-metric-pills" id="statsTrendMetricPills">
+                <button type="button" class="stats-pill-btn active" data-trend-metric="focus">投入時間</button>
+                <button type="button" class="stats-pill-btn" data-trend-metric="completed">完成任務數</button>
               </div>
             </div>
-            <div class="stats-drill-bar hidden" id="statsCatDrillBar"></div>
-            <div id="statsCatChartMount"></div>
-          </section>
-
-          <section class="stats-card" id="statsTagCard" data-mobile-panel="tag">
-            <div class="stats-card-head">
-              <h4>#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
-            </div>
-            <div id="statsTagChartMount"></div>
+            <div id="statsTrendChartMount"></div>
           </section>
         </div>
 
-        <!-- Lower Row: Full-width Trend Line Chart -->
-        <section class="stats-card stats-trend-card" id="statsTrendCard" data-mobile-panel="trend">
-          <div class="stats-card-head stats-trend-head">
-            <div>
-              <h4>趨勢折線圖</h4>
-              <span class="stats-card-sub" id="statsTrendSubtitle"></span>
-            </div>
-            <div class="stats-metric-pills" id="statsTrendMetricPills">
-              <button type="button" class="stats-pill-btn active" data-trend-metric="focus">投入時間</button>
-              <button type="button" class="stats-pill-btn" data-trend-metric="completed">完成任務數</button>
-            </div>
+        <!-- Custom Cross-Category & `#Tag` Analysis Section (v2.2.0) -->
+        <div class="stats-custom-section hidden" id="statsCustomSection" data-custom-donut-tab="category">
+          <!-- Saved Presets Bar (localStorage) -->
+          <div class="custom-preset-bar" id="customPresetBar">
+            <span class="custom-preset-label">常用條件</span>
+            <div class="custom-preset-chips" id="customPresetChips"></div>
+            <button type="button" class="btn sm custom-save-preset-btn" id="btnToggleSavePreset" title="將目前的分類與 #標籤 條件存為常用條件">＋ 儲存條件</button>
           </div>
-          <div id="statsTrendChartMount"></div>
-        </section>
+          <div class="custom-preset-save-row hidden" id="customPresetSaveRow">
+            <input type="text" id="customPresetNameInput" maxlength="30" placeholder="輸入條件名稱（例如：跨專案開發、客戶追蹤）">
+            <button type="button" class="btn sm primary" id="btnConfirmSavePreset">儲存</button>
+            <button type="button" class="btn sm" id="btnCancelSavePreset">取消</button>
+          </div>
+
+          <!-- Collapsible Filter Card -->
+          <section class="stats-card custom-filter-card" id="customFilterCard">
+            <div class="custom-filter-head">
+              <button type="button" class="custom-filter-toggle" id="btnToggleCustomFilter" aria-expanded="true">
+                <svg class="ui-icon custom-filter-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span class="custom-filter-title">篩選</span>
+                <span class="custom-filter-summary" id="customFilterSummary">未選</span>
+              </button>
+              <button type="button" class="custom-clear-btn hidden" id="btnClearCustomFilter">清除條件</button>
+            </div>
+
+            <div class="custom-filter-body" id="customFilterBody">
+              <!-- Category / Subcategory 2-level Checkbox Tree (collapsible) -->
+              <div class="custom-filter-block" id="customCatFilterBlock">
+                <div class="custom-block-head">
+                  <button type="button" class="custom-sub-toggle" id="btnToggleCustomCatBlock" aria-expanded="true">
+                    <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span class="custom-block-label">任務分類 / 細項 <span class="stats-card-sub">（可跨大類多選）</span></span>
+                  </button>
+                  <div class="custom-block-actions">
+                    <button type="button" class="custom-mini-link" id="btnCustomCatSelectAll">全選</button>
+                    <button type="button" class="custom-mini-link" id="btnCustomCatClear">清除</button>
+                  </div>
+                </div>
+                <div class="custom-cat-tree" id="customCatTreeMount"></div>
+              </div>
+
+              <!-- `#Tag` Single-Row Scrollable Picker + Self Input + OR/AND/CMB (collapsible) -->
+              <div class="custom-filter-block" id="customTagFilterBlock">
+                <div class="custom-block-head">
+                  <button type="button" class="custom-sub-toggle" id="btnToggleCustomTagBlock" aria-expanded="true">
+                    <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span class="custom-block-label">#標籤</span>
+                  </button>
+                  <div class="stats-metric-pills custom-tag-mode-pills" id="customTagModePills">
+                    <button type="button" class="stats-pill-btn active" data-tag-mode="or">任一(OR)</button>
+                    <button type="button" class="stats-pill-btn" data-tag-mode="and">同時(AND)</button>
+                    <button type="button" class="stats-pill-btn" data-tag-mode="cmb">組合(CMB)</button>
+                  </div>
+                </div>
+                <div class="custom-tag-block-body" id="customTagBlockBody">
+                  <!-- CMB Group Builder (shown only when tagMode === 'cmb') -->
+                  <div class="custom-cmb-wrap hidden" id="customCmbWrap">
+                    <div class="custom-cmb-groups" id="customCmbGroupsMount"></div>
+                    <div class="custom-cmb-footer">
+                      <button type="button" class="btn sm" id="btnAddCmbGroup">＋ 新增群組</button>
+                      <span class="custom-cmb-hint">點選某組後，由下方輸入或點選常用標籤加入該組</span>
+                    </div>
+                  </div>
+                  <div class="custom-tag-input-row">
+                    <input type="text" id="customTagInput" maxlength="32" placeholder="輸入 #標籤 後按 Enter 加入（如 #專案A 或 專案A）">
+                    <button type="button" class="btn sm" id="btnAddCustomTag" title="加入 #標籤">＋ 加入</button>
+                  </div>
+                  <div class="custom-tag-chips-row" id="customTagChipsMount"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Empty Guide when no filter selected -->
+          <div class="stats-card custom-empty-guide" id="customStatsEmptyGuide">
+            <div class="stats-empty-title">選擇分類細項或 #標籤，開始交叉分析</div>
+            <div class="stats-empty-hint">例如：跨大類勾選多個子分類對比工時、或輸入特定 #標籤 查看各分類投入與多線趨勢，並可儲存為常用組合一鍵切換。</div>
+          </div>
+
+          <!-- Custom Analysis Results -->
+          <div class="custom-results-wrap hidden" id="customStatsResultsWrap">
+            <div class="stats-kpi-grid" id="customStatsKpiGrid"></div>
+
+            <div class="stats-donut-toolbar custom-donut-toolbar">
+              <span class="stats-section-hint">圓餅統計依據</span>
+              <div class="stats-metric-pills" id="customDonutMetricPills">
+                <button type="button" class="stats-pill-btn active" data-custom-donut-metric="focus">投入時間</button>
+                <button type="button" class="stats-pill-btn" data-custom-donut-metric="completed">已完成</button>
+                <button type="button" class="stats-pill-btn" data-custom-donut-metric="total">全部任務</button>
+              </div>
+            </div>
+
+            <!-- Mobile-only Donut Dimension Switcher -->
+            <div class="stats-mobile-tabs custom-mobile-donut-tabs" id="customMobileDonutTabs">
+              <button type="button" class="stats-mobile-tab active" data-custom-donut-tab="category">分類佔比</button>
+              <button type="button" class="stats-mobile-tab" data-custom-donut-tab="tag">#標籤佔比</button>
+            </div>
+
+            <div class="stats-donuts-grid custom-donuts-grid" id="customDonutsGrid">
+              <section class="stats-card" id="customCatCard" data-custom-panel="category">
+                <div class="stats-card-head">
+                  <h4>分類 / 細項佔比 <span class="stats-card-sub" id="customCatChartSub"></span></h4>
+                </div>
+                <div id="customCatChartMount"></div>
+              </section>
+
+              <section class="stats-card" id="customTagCard" data-custom-panel="tag">
+                <div class="stats-card-head">
+                  <h4>#標籤佔比 <span class="stats-card-sub" id="customTagChartSub"></span></h4>
+                </div>
+                <div id="customTagChartMount"></div>
+              </section>
+            </div>
+
+            <section class="stats-card stats-trend-card" id="customTrendCard">
+              <div class="stats-card-head stats-trend-head custom-trend-head">
+                <div>
+                  <h4>趨勢對比</h4>
+                  <span class="stats-card-sub" id="customTrendSubtitle"></span>
+                </div>
+                <div class="custom-trend-controls">
+                  <div class="stats-metric-pills" id="customTrendViewPills">
+                    <button type="button" class="stats-pill-btn active" data-custom-trend-view="total">合計</button>
+                    <button type="button" class="stats-pill-btn" data-custom-trend-view="multi">多線</button>
+                  </div>
+                  <div class="stats-metric-pills hidden" id="customTrendDimPills">
+                    <button type="button" class="stats-pill-btn active" data-custom-trend-dim="category">依分類</button>
+                    <button type="button" class="stats-pill-btn" data-custom-trend-dim="tag">依#標籤</button>
+                  </div>
+                  <div class="stats-metric-pills" id="customTrendMetricPills">
+                    <button type="button" class="stats-pill-btn active" data-custom-trend-metric="focus">投入時間</button>
+                    <button type="button" class="stats-pill-btn" data-custom-trend-metric="completed">完成任務數</button>
+                  </div>
+                </div>
+              </div>
+              <div id="customTrendChartMount"></div>
+            </section>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1009,10 +1173,23 @@
     </div>
   </div>
 
+  <!-- Confirm Delete Custom Stats Preset Modal -->
+  <div class="modal-backdrop hidden confirm-top-modal" id="confirmDeletePresetModal">
+    <div class="modal confirm-modal-card">
+      <div class="confirm-modal-body">
+        <p class="confirm-modal-message" id="confirmDeletePresetMessage">是否刪除此常用條件？</p>
+        <div class="confirm-modal-actions">
+          <button type="button" class="btn" id="btnCancelDeletePreset">取消</button>
+          <button type="button" class="btn danger" id="btnConfirmDeletePreset">刪除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="popover-backdrop hidden" id="popoverBackdrop"></div>
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=41"></script>
+  <script type="module" src="./js/app.js?v=44"></script>
 </body>
 </html>

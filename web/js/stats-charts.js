@@ -75,10 +75,14 @@ function mondayOfLocal(d) {
  * Pure codes without `#` (e.g. `RM-12345`) are ignored.
  * Deduplicates case-insensitively while preserving first-seen casing.
  */
+const _tagParseCache = new Map();
+
 export function extractHashTags(refCode) {
   if (!refCode || typeof refCode !== 'string') return [];
   const raw = refCode.trim();
   if (!raw || !raw.includes('#')) return [];
+  const cached = _tagParseCache.get(raw);
+  if (cached) return cached;
   const matches = raw.matchAll(/#([^\s,，、;；#]+)/g);
   const seen = new Set();
   const tags = [];
@@ -91,17 +95,41 @@ export function extractHashTags(refCode) {
       tags.push(token);
     }
   }
+  if (_tagParseCache.size > 4000) _tagParseCache.clear();
+  _tagParseCache.set(raw, tags);
   return tags;
 }
 
 /**
- * Collect distinct `#tags` across all tasks sorted by most recently used desc,
- * then frequency desc, then name asc.
+ * Compute Set of hidden category IDs (including children of hidden parent categories).
  */
-export function collectRecentHashTags(tasks, limit = 8) {
+export function buildHiddenCategoryIdSet(categories = []) {
+  const active = (categories || []).filter((c) => c && !c.deletedAt);
+  const hiddenSyncIds = new Set(active.filter((c) => c.isHidden && c.syncId).map((c) => c.syncId));
+  const hiddenParentIds = new Set(active.filter((c) => c.isHidden && c.id != null).map((c) => c.id));
+  const hiddenIds = new Set();
+  for (const c of active) {
+    if (
+      c.isHidden ||
+      (c.parentSyncId && hiddenSyncIds.has(c.parentSyncId)) ||
+      (c.parentId != null && hiddenParentIds.has(c.parentId))
+    ) {
+      hiddenIds.add(c.id);
+    }
+  }
+  return hiddenIds;
+}
+
+/**
+ * Collect distinct `#tags` across all tasks (excluding hidden categories) sorted by
+ * most recently used desc, then frequency desc, then name asc.
+ */
+export function collectRecentHashTags(tasks, limit = 8, categories = null) {
+  const hiddenCatIds = categories ? buildHiddenCategoryIdSet(categories) : null;
   const meta = new Map();
   for (const t of tasks || []) {
     if (!t || t.deletedAt || !t.refCode) continue;
+    if (hiddenCatIds && t.categoryId != null && hiddenCatIds.has(t.categoryId)) continue;
     const tags = extractHashTags(t.refCode);
     if (!tags.length) continue;
     const ts = String(t.updatedAt || t.createdAt || t.scheduledDate || '');
@@ -325,9 +353,23 @@ export function computeStatsData({
   includeUncat = true
 }) {
   const win = getRangeWindow(range, anchorDate);
-  const activeCats = (categories || []).filter((c) => c && !c.deletedAt);
-  const activeTasks = (tasks || []).filter((t) => t && !t.deletedAt);
-  const activeSessions = (sessions || []).filter((s) => s && !s.deletedAt);
+  const hiddenCatIds = buildHiddenCategoryIdSet(categories);
+  const activeCats = (categories || []).filter((c) => c && !c.deletedAt && !hiddenCatIds.has(c.id));
+  const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
+  const activeTasks = rawActiveTasks.filter((t) => t.categoryId == null || !hiddenCatIds.has(t.categoryId));
+
+  const rawTaskById = new Map();
+  const rawTaskBySyncId = new Map();
+  for (const t of rawActiveTasks) {
+    if (t.id != null) rawTaskById.set(t.id, t);
+    if (t.syncId) rawTaskBySyncId.set(t.syncId, t);
+  }
+  const activeSessions = (sessions || []).filter((s) => {
+    if (!s || s.deletedAt) return false;
+    const t = (s.taskId != null && rawTaskById.get(s.taskId)) || (s.taskSyncId && rawTaskBySyncId.get(s.taskSyncId)) || null;
+    if (t && t.categoryId != null && hiddenCatIds.has(t.categoryId)) return false;
+    return true;
+  });
 
   const catById = new Map();
   const catBySyncId = new Map();
@@ -1187,4 +1229,1027 @@ export function renderMiniStackedBarHTML(items = [], total = 0) {
     return `<span class="mini-stacked-seg" style="width:${pct.toFixed(2)}%;background:${escapeHtml(it.color)}" title="${escapeHtml(it.name)} ${it.percent}%"></span>`;
   }).join('');
   return `<div class="mini-stacked-bar">${segs}</div>`;
+}
+
+// ================================================================
+// v2.2.0: Custom Cross-Category & `#Tag` Analysis Engine
+// ================================================================
+
+export const CUSTOM_STATS_PRESETS_KEY = 'ptw_custom_stats_presets_v1';
+export const CUSTOM_STATS_STATE_KEY = 'ptw_custom_stats_state_v1';
+
+export function getCatFilterKey(cat) {
+  if (!cat) return 'uncat';
+  if (cat.syncId) return String(cat.syncId);
+  return `id:${cat.id}`;
+}
+
+export function normalizeTagInput(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/^#+/, '').replace(/[\s,，、;；#]+/g, '');
+  return cleaned.slice(0, 32);
+}
+
+export function normalizeTagGroups(rawGroups) {
+  if (!Array.isArray(rawGroups)) return [];
+  return rawGroups
+    .filter((g) => g && typeof g === 'object')
+    .map((g, idx) => {
+      const seen = new Set();
+      const tags = [];
+      for (const raw of Array.isArray(g.tags) ? g.tags : []) {
+        const clean = normalizeTagInput(raw);
+        if (!clean) continue;
+        const k = clean.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          tags.push(clean);
+        }
+      }
+      return {
+        id: String(g.id || `grp_${idx + 1}`),
+        name: typeof g.name === 'string' ? g.name.trim().slice(0, 24) : '',
+        logic: g.logic === 'and' ? 'and' : 'or',
+        tags
+      };
+    });
+}
+
+export function getTagGroupDisplayName(group, fallbackIndex = 0) {
+  if (group?.name && group.name.trim()) return group.name.trim();
+  const tags = Array.isArray(group?.tags) ? group.tags : [];
+  if (tags.length > 0) {
+    const sep = group.logic === 'and' ? ' & ' : ' + ';
+    return tags.map((t) => `#${t}`).join(sep);
+  }
+  return `組別 ${fallbackIndex + 1}`;
+}
+
+function normalizeTagMode(raw) {
+  if (raw === 'and' || raw === 'cmb') return raw;
+  return 'or';
+}
+
+export function loadCustomStatsPresets() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_STATS_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p) => p && typeof p.name === 'string' && p.name.trim())
+      .map((p) => ({
+        id: String(p.id || `preset_${Date.now()}`),
+        name: p.name.trim().slice(0, 30),
+        categoryKeys: Array.isArray(p.categoryKeys) ? p.categoryKeys.map(String) : [],
+        tags: Array.isArray(p.tags) ? p.tags.map(String).filter(Boolean) : [],
+        tagMode: normalizeTagMode(p.tagMode),
+        tagGroups: normalizeTagGroups(p.tagGroups),
+        createdAt: String(p.createdAt || '')
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomStatsPresets(presets) {
+  try {
+    localStorage.setItem(CUSTOM_STATS_PRESETS_KEY, JSON.stringify(presets || []));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadCustomStatsFilterState() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_STATS_STATE_KEY);
+    if (!raw) return { categoryKeys: [], tags: [], tagMode: 'or', tagGroups: [] };
+    const p = JSON.parse(raw);
+    return {
+      categoryKeys: Array.isArray(p?.categoryKeys) ? p.categoryKeys.map(String) : [],
+      tags: Array.isArray(p?.tags) ? p.tags.map(String).filter(Boolean) : [],
+      tagMode: normalizeTagMode(p?.tagMode),
+      tagGroups: normalizeTagGroups(p?.tagGroups)
+    };
+  } catch {
+    return { categoryKeys: [], tags: [], tagMode: 'or', tagGroups: [] };
+  }
+}
+
+export function saveCustomStatsFilterState(state) {
+  try {
+    localStorage.setItem(
+      CUSTOM_STATS_STATE_KEY,
+      JSON.stringify({
+        categoryKeys: Array.isArray(state?.categoryKeys) ? state.categoryKeys : [],
+        tags: Array.isArray(state?.tags) ? state.tags : [],
+        tagMode: normalizeTagMode(state?.tagMode),
+        tagGroups: normalizeTagGroups(state?.tagGroups)
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function buildHierarchyMaps(activeCats) {
+  const catById = new Map();
+  const catBySyncId = new Map();
+  const catByKey = new Map();
+  for (const c of activeCats) {
+    catById.set(c.id, c);
+    if (c.syncId) catBySyncId.set(c.syncId, c);
+    catByKey.set(getCatFilterKey(c), c);
+  }
+
+  function getValidParentCat(cat) {
+    if (!cat) return null;
+    if (cat.parentSyncId) {
+      const p = catBySyncId.get(cat.parentSyncId);
+      if (p && p.syncId !== cat.syncId && !p.parentSyncId) return p;
+    }
+    if (cat.parentId != null) {
+      const p = catById.get(cat.parentId);
+      if (p && p.id !== cat.id && p.parentId == null) return p;
+    }
+    return null;
+  }
+
+  const childrenByParentKey = new Map();
+  for (const c of activeCats) {
+    const parent = getValidParentCat(c);
+    if (parent) {
+      const pKey = getCatFilterKey(parent);
+      if (!childrenByParentKey.has(pKey)) childrenByParentKey.set(pKey, []);
+      childrenByParentKey.get(pKey).push(c);
+    }
+  }
+  for (const kids of childrenByParentKey.values()) {
+    kids.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name));
+  }
+
+  return { catById, catBySyncId, catByKey, getValidParentCat, childrenByParentKey };
+}
+
+/**
+ * Build 2-level category tree for custom analysis checkbox picker.
+ */
+export function buildCustomCategoryTree(categories = [], tasks = [], selectedCategoryKeys = []) {
+  const hiddenCatIds = buildHiddenCategoryIdSet(categories);
+  const activeCats = (categories || []).filter((c) => c && !c.deletedAt && !hiddenCatIds.has(c.id));
+  const { catById, getValidParentCat, childrenByParentKey } = buildHierarchyMaps(activeCats);
+  const selectedSet = new Set(selectedCategoryKeys || []);
+
+  // Track which parent categories have direct tasks assigned
+  const directTaskCatKeys = new Set();
+  for (const t of tasks || []) {
+    if (!t || t.deletedAt || t.categoryId == null) continue;
+    const cat = catById.get(t.categoryId);
+    if (cat) directTaskCatKeys.add(getCatFilterKey(cat));
+  }
+
+  const topLevel = activeCats
+    .filter((c) => !getValidParentCat(c))
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name));
+
+  const groups = topLevel.map((parent) => {
+    const pKey = getCatFilterKey(parent);
+    const kids = childrenByParentKey.get(pKey) || [];
+    if (kids.length === 0) {
+      return {
+        key: pKey,
+        name: parent.name,
+        color: parent.color || '#4a89dc',
+        hasChildren: false,
+        children: []
+      };
+    }
+    const childNodes = kids.map((ch) => ({
+      key: getCatFilterKey(ch),
+      name: ch.name,
+      color: ch.color || '#4a89dc',
+      isParentDirect: false
+    }));
+    // If parent itself has direct tasks (or its own key is selected), expose "<Parent>(其他)"
+    if (directTaskCatKeys.has(pKey) || selectedSet.has(pKey)) {
+      childNodes.push({
+        key: pKey,
+        name: `${parent.name}(其他)`,
+        color: parent.color || '#4a89dc',
+        isParentDirect: true
+      });
+    }
+    return {
+      key: pKey,
+      name: parent.name,
+      color: parent.color || '#4a89dc',
+      hasChildren: true,
+      children: childNodes
+    };
+  });
+
+  // Always include "未分類" at bottom
+  groups.push({
+    key: 'uncat',
+    name: '未分類',
+    color: UNCAT_COLOR,
+    hasChildren: false,
+    isUncat: true,
+    children: []
+  });
+
+  return groups;
+}
+
+/**
+ * Collect top `#tags` used within the current date window (max `limit`, default 10).
+ */
+export function collectRangeTopHashTags({
+  categories = [],
+  tasks = [],
+  sessions = [],
+  range = 'weekly',
+  anchorDate,
+  dayStartHour = 0,
+  limit = 10
+}) {
+  const win = getRangeWindow(range, anchorDate);
+  const hiddenCatIds = buildHiddenCategoryIdSet(categories);
+  const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
+  const activeTasks = rawActiveTasks.filter((t) => t.categoryId == null || !hiddenCatIds.has(t.categoryId));
+  const activeSessions = (sessions || []).filter((s) => s && !s.deletedAt);
+
+  const taskById = new Map();
+  const taskBySyncId = new Map();
+  for (const t of activeTasks) {
+    if (t.id != null) taskById.set(t.id, t);
+    if (t.syncId) taskBySyncId.set(t.syncId, t);
+  }
+
+  const meta = new Map(); // lowerKey -> { key, display, focusSecs, taskCount }
+  const touchTag = (tag, secs, isTask) => {
+    const k = tag.toLowerCase();
+    let item = meta.get(k);
+    if (!item) {
+      item = { key: k, display: tag, focusSecs: 0, taskCount: 0 };
+      meta.set(k, item);
+    }
+    if (secs > 0) item.focusSecs += secs;
+    if (isTask) item.taskCount += 1;
+  };
+
+  for (const s of activeSessions) {
+    if (!isFocusSession(s)) continue;
+    const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
+    if (!ld) continue;
+    if (win.startDate && win.endDate && (ld < win.startDate || ld > win.endDate)) continue;
+    const task = (s.taskId != null && taskById.get(s.taskId)) || (s.taskSyncId && taskBySyncId.get(s.taskSyncId)) || null;
+    if (!task || !task.refCode) continue;
+    const secs = Math.max(0, Number(s.durationSeconds) || 0);
+    for (const tag of extractHashTags(task.refCode)) {
+      touchTag(tag, secs, false);
+    }
+  }
+
+  for (const t of activeTasks) {
+    if (!t.refCode || !matchesTaskRange(t, win)) continue;
+    for (const tag of extractHashTags(t.refCode)) {
+      touchTag(tag, 0, true);
+    }
+  }
+
+  return [...meta.values()]
+    .sort((a, b) =>
+      (b.focusSecs - a.focusSecs) ||
+      (b.taskCount - a.taskCount) ||
+      a.display.localeCompare(b.display)
+    )
+    .slice(0, limit)
+    .map((m) => ({
+      key: m.key,
+      display: m.display,
+      focusMinutes: Math.round(m.focusSecs / 60),
+      taskCount: m.taskCount
+    }));
+}
+
+function buildCustomMetricList(rows, metric, topLimit = null, useTagPalette = false) {
+  const field =
+    metric === 'completed' ? 'completedCount'
+      : metric === 'total' ? 'totalCount'
+        : 'focusMinutes';
+
+  const nonZero = rows
+    .filter((r) => (r[field] || 0) > 0)
+    .sort((a, b) => {
+      const diff = (b[field] || 0) - (a[field] || 0);
+      if (diff !== 0) return diff;
+      if (metric === 'focus') return (b.focusSeconds || 0) - (a.focusSeconds || 0);
+      return a.name.localeCompare(b.name);
+    });
+
+  let items = nonZero.map((r) => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    value: r[field],
+    drillSyncId: null,
+    isOther: false
+  }));
+
+  if (topLimit && items.length > topLimit) {
+    const top = items.slice(0, topLimit);
+    const rest = items.slice(topLimit);
+    const restSum = rest.reduce((acc, it) => acc + it.value, 0);
+    top.push({
+      id: '__other__',
+      name: `其他 (${rest.length})`,
+      color: OTHER_COLOR,
+      value: restSum,
+      drillSyncId: null,
+      isOther: true
+    });
+    items = top;
+  }
+
+  if (useTagPalette) {
+    items.forEach((it, idx) => {
+      if (!it.isOther) {
+        it.color = TAG_PALETTE[idx % TAG_PALETTE.length];
+      }
+    });
+  }
+
+  const total = items.reduce((acc, it) => acc + it.value, 0);
+  return {
+    items: items.map((it) => ({
+      ...it,
+      percent: total > 0 ? Math.round((it.value / total) * 1000) / 10 : 0
+    })),
+    total
+  };
+}
+
+/**
+ * Custom cross-category & `#tag` aggregation engine (v2.2.0).
+ * Category filter AND Tag filter (tags support OR default / AND toggle).
+ * KPI and total trend are strictly deduplicated across multi-tag tasks.
+ */
+export function computeCustomStatsData({
+  categories = [],
+  tasks = [],
+  sessions = [],
+  range = 'weekly',
+  anchorDate,
+  dayStartHour = 0,
+  selectedCategoryKeys = [],
+  selectedTags = [],
+  tagMode = 'or',
+  tagGroups = []
+}) {
+  const win = getRangeWindow(range, anchorDate);
+  const hiddenCatIds = buildHiddenCategoryIdSet(categories);
+  const activeCats = (categories || []).filter((c) => c && !c.deletedAt && !hiddenCatIds.has(c.id));
+  const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
+  const activeTasks = rawActiveTasks.filter((t) => t.categoryId == null || !hiddenCatIds.has(t.categoryId));
+
+  const rawTaskById = new Map();
+  const rawTaskBySyncId = new Map();
+  for (const t of rawActiveTasks) {
+    if (t.id != null) rawTaskById.set(t.id, t);
+    if (t.syncId) rawTaskBySyncId.set(t.syncId, t);
+  }
+  const activeSessions = (sessions || []).filter((s) => {
+    if (!s || s.deletedAt) return false;
+    const t = (s.taskId != null && rawTaskById.get(s.taskId)) || (s.taskSyncId && rawTaskBySyncId.get(s.taskSyncId)) || null;
+    if (t && t.categoryId != null && hiddenCatIds.has(t.categoryId)) return false;
+    return true;
+  });
+
+  const { catById, catByKey, getValidParentCat, childrenByParentKey } = buildHierarchyMaps(activeCats);
+
+  const selectedCatSet = new Set((selectedCategoryKeys || []).map(String).filter(Boolean));
+  const mode = normalizeTagMode(tagMode);
+  const normalizedTags = [];
+  const selectedTagSet = new Set();
+  const selectedTagDisplay = new Map();
+  for (const raw of selectedTags || []) {
+    const clean = normalizeTagInput(raw);
+    if (!clean) continue;
+    const k = clean.toLowerCase();
+    if (!selectedTagSet.has(k)) {
+      selectedTagSet.add(k);
+      selectedTagDisplay.set(k, clean);
+      normalizedTags.push(clean);
+    }
+  }
+
+  const validGroups = mode === 'cmb'
+    ? normalizeTagGroups(tagGroups)
+        .filter((g) => g.tags.length > 0)
+        .map((g, idx) => ({
+          ...g,
+          displayName: getTagGroupDisplayName(g, idx),
+          lowerTagSet: new Set(g.tags.map((t) => t.toLowerCase()))
+        }))
+    : [];
+
+  const hasTagFilter = mode === 'cmb' ? validGroups.length > 0 : selectedTagSet.size > 0;
+  const hasAnyFilter = selectedCatSet.size > 0 || hasTagFilter;
+
+  const topRangeTags = collectRangeTopHashTags({
+    categories,
+    tasks: activeTasks,
+    sessions: activeSessions,
+    range,
+    anchorDate,
+    dayStartHour,
+    limit: 10
+  });
+
+  if (!hasAnyFilter) {
+    return {
+      hasAnyFilter: false,
+      window: win,
+      topRangeTags,
+      kpi: {
+        totalFocusMinutes: 0,
+        workFocusMinutes: 0,
+        manualMinutes: 0,
+        totalPomodoros: 0,
+        completedTasks: 0,
+        totalTasks: 0,
+        completionRate: 0
+      },
+      categoryCharts: {
+        focus: { items: [], total: 0 },
+        completed: { items: [], total: 0 },
+        total: { items: [], total: 0 }
+      },
+      tagCharts: {
+        focus: { items: [], total: 0 },
+        completed: { items: [], total: 0 },
+        total: { items: [], total: 0 },
+        hasMultiTag: false,
+        isAndCooccurrence: false,
+        isCmbGroups: false
+      },
+      trend: {
+        total: { mode: 'day', subtitle: '', points: [] },
+        byCategory: { series: [], totalCount: 0 },
+        byTag: { series: [], totalCount: 0 }
+      }
+    };
+  }
+
+  const taskById = new Map();
+  const taskBySyncId = new Map();
+  for (const t of activeTasks) {
+    if (t.id != null) taskById.set(t.id, t);
+    if (t.syncId) taskBySyncId.set(t.syncId, t);
+  }
+
+  function resolveTaskForSession(s) {
+    if (s.taskId != null && taskById.has(s.taskId)) return taskById.get(s.taskId);
+    if (s.taskSyncId && taskBySyncId.has(s.taskSyncId)) return taskBySyncId.get(s.taskSyncId);
+    return null;
+  }
+
+  function resolveCatKeyForTask(t) {
+    if (t && t.categoryId != null && catById.has(t.categoryId)) {
+      return getCatFilterKey(catById.get(t.categoryId));
+    }
+    return 'uncat';
+  }
+
+  function getCatDisplayMeta(catKey) {
+    if (catKey === 'uncat') {
+      return { name: '未分類', color: UNCAT_COLOR };
+    }
+    const cat = catByKey.get(catKey);
+    if (!cat) return { name: '未分類', color: UNCAT_COLOR };
+    const parent = getValidParentCat(cat);
+    const hasKids = childrenByParentKey.has(catKey);
+    let name = cat.name;
+    if (parent) {
+      name = `${parent.name} › ${cat.name}`;
+    } else if (hasKids) {
+      name = `${cat.name}(其他)`;
+    }
+    return { name, color: cat.color || '#4a89dc' };
+  }
+
+  function matchesTagGroup(taskTagKeys, grp) {
+    if (grp.logic === 'and') {
+      for (const req of grp.lowerTagSet) {
+        if (!taskTagKeys.has(req)) return false;
+      }
+      return true;
+    }
+    for (const req of grp.lowerTagSet) {
+      if (taskTagKeys.has(req)) return true;
+    }
+    return false;
+  }
+
+  function matchesFilter(task) {
+    if (task && task.categoryId != null && hiddenCatIds.has(task.categoryId)) {
+      return false;
+    }
+
+    const catKey = resolveCatKeyForTask(task);
+    if (selectedCatSet.size > 0 && !selectedCatSet.has(catKey)) {
+      return false;
+    }
+
+    if (hasTagFilter) {
+      if (!task || !task.refCode) return false;
+      const taskTags = extractHashTags(task.refCode);
+      if (!taskTags.length) return false;
+      const taskTagKeys = new Set(taskTags.map((tg) => tg.toLowerCase()));
+      if (mode === 'cmb') {
+        let hitAnyGroup = false;
+        for (const grp of validGroups) {
+          if (matchesTagGroup(taskTagKeys, grp)) {
+            hitAnyGroup = true;
+            break;
+          }
+        }
+        if (!hitAnyGroup) return false;
+      } else if (mode === 'and') {
+        for (const req of selectedTagSet) {
+          if (!taskTagKeys.has(req)) return false;
+        }
+      } else {
+        let hit = false;
+        for (const req of selectedTagSet) {
+          if (taskTagKeys.has(req)) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) return false;
+      }
+    }
+
+    return true;
+  }
+
+  const matchedTasks = activeTasks.filter((t) => matchesFilter(t));
+  const matchedSessions = activeSessions.filter((s) => {
+    const t = resolveTaskForSession(s);
+    return matchesFilter(t);
+  });
+
+  // 1. Deduplicated KPI + per-category / per-tag(or group) aggregation in window
+  let totalFocusSecs = 0;
+  let totalManualSecs = 0;
+  let totalPomodoros = 0;
+
+  const catFocusSecs = new Map();
+  const catCompleted = new Map();
+  const catTotal = new Map();
+
+  const tagFocusSecs = new Map();
+  const tagCompleted = new Map();
+  const tagTotal = new Map();
+  const tagDisplay = new Map(selectedTagDisplay);
+  const groupNameById = new Map(validGroups.map((g) => [g.id, g.displayName]));
+  let hasMultiTag = false;
+  const isAndCooccurrence = mode === 'and' && selectedTagSet.size > 0;
+  const isCmbGroups = mode === 'cmb' && validGroups.length > 0;
+
+  function getTagBreakdownKeys(task) {
+    if (!task || !task.refCode) return [];
+    const tags = extractHashTags(task.refCode);
+    if (!tags.length) return [];
+    if (isCmbGroups) {
+      const taskTagKeys = new Set(tags.map((tg) => tg.toLowerCase()));
+      const matchedGrpIds = [];
+      for (const grp of validGroups) {
+        if (matchesTagGroup(taskTagKeys, grp)) {
+          matchedGrpIds.push(grp.id);
+        }
+      }
+      return matchedGrpIds;
+    }
+    if (selectedTagSet.size > 0 && mode === 'or') {
+      return tags
+        .filter((tg) => selectedTagSet.has(tg.toLowerCase()))
+        .map((tg) => {
+          const k = tg.toLowerCase();
+          if (!tagDisplay.has(k)) tagDisplay.set(k, tg);
+          return k;
+        });
+    }
+    if (isAndCooccurrence) {
+      return tags
+        .filter((tg) => !selectedTagSet.has(tg.toLowerCase()))
+        .map((tg) => {
+          const k = tg.toLowerCase();
+          if (!tagDisplay.has(k)) tagDisplay.set(k, tg);
+          return k;
+        });
+    }
+    return tags.map((tg) => {
+      const k = tg.toLowerCase();
+      if (!tagDisplay.has(k)) tagDisplay.set(k, tg);
+      return k;
+    });
+  }
+
+  for (const s of matchedSessions) {
+    if (!isFocusSession(s)) continue;
+    const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
+    if (!ld) continue;
+    if (win.startDate && win.endDate && (ld < win.startDate || ld > win.endDate)) continue;
+
+    const secs = Math.max(0, Number(s.durationSeconds) || 0);
+    if (s.phase === 'work') {
+      totalPomodoros += 1;
+      totalFocusSecs += secs;
+    } else if (s.phase === 'work_partial') {
+      totalFocusSecs += secs;
+    } else if (s.phase === 'manual') {
+      totalManualSecs += secs;
+    }
+
+    const task = resolveTaskForSession(s);
+    const catKey = resolveCatKeyForTask(task);
+    catFocusSecs.set(catKey, (catFocusSecs.get(catKey) || 0) + secs);
+
+    const bKeys = getTagBreakdownKeys(task);
+    if (bKeys.length > 1 && secs > 0) hasMultiTag = true;
+    for (const k of bKeys) {
+      tagFocusSecs.set(k, (tagFocusSecs.get(k) || 0) + secs);
+    }
+  }
+
+  let completedTasks = 0;
+  let totalTasks = 0;
+  for (const t of matchedTasks) {
+    if (!matchesTaskRange(t, win)) continue;
+    totalTasks += 1;
+    if (t.isCompleted) completedTasks += 1;
+
+    const catKey = resolveCatKeyForTask(t);
+    catTotal.set(catKey, (catTotal.get(catKey) || 0) + 1);
+    if (t.isCompleted) {
+      catCompleted.set(catKey, (catCompleted.get(catKey) || 0) + 1);
+    }
+
+    const bKeys = getTagBreakdownKeys(t);
+    if (bKeys.length > 1) hasMultiTag = true;
+    for (const k of bKeys) {
+      tagTotal.set(k, (tagTotal.get(k) || 0) + 1);
+      if (t.isCompleted) {
+        tagCompleted.set(k, (tagCompleted.get(k) || 0) + 1);
+      }
+    }
+  }
+
+  // 2. Category breakdown (flat leaf granularity for cross-category comparison)
+  const allCatKeys = new Set([...catFocusSecs.keys(), ...catCompleted.keys(), ...catTotal.keys()]);
+  const catRows = [];
+  for (const key of allCatKeys) {
+    const meta = getCatDisplayMeta(key);
+    catRows.push({
+      id: key,
+      name: meta.name,
+      color: meta.color,
+      focusMinutes: Math.round((catFocusSecs.get(key) || 0) / 60),
+      focusSeconds: catFocusSecs.get(key) || 0,
+      completedCount: catCompleted.get(key) || 0,
+      totalCount: catTotal.get(key) || 0
+    });
+  }
+
+  const categoryCharts = {
+    focus: buildCustomMetricList(catRows, 'focus', null, false),
+    completed: buildCustomMetricList(catRows, 'completed', null, false),
+    total: buildCustomMetricList(catRows, 'total', null, false)
+  };
+
+  // 3. Tag / Group breakdown
+  const allTagKeys = new Set([...tagFocusSecs.keys(), ...tagCompleted.keys(), ...tagTotal.keys()]);
+  const tagRows = [];
+  for (const k of allTagKeys) {
+    tagRows.push({
+      id: k,
+      name: isCmbGroups ? (groupNameById.get(k) || k) : `#${tagDisplay.get(k) || k}`,
+      color: TAG_PALETTE[0],
+      focusMinutes: Math.round((tagFocusSecs.get(k) || 0) / 60),
+      focusSeconds: tagFocusSecs.get(k) || 0,
+      completedCount: tagCompleted.get(k) || 0,
+      totalCount: tagTotal.get(k) || 0
+    });
+  }
+  const tagTopLimit = (isCmbGroups || (selectedTagSet.size > 0 && mode === 'or')) ? null : 6;
+  const tagCharts = {
+    focus: buildCustomMetricList(tagRows, 'focus', tagTopLimit, true),
+    completed: buildCustomMetricList(tagRows, 'completed', tagTopLimit, true),
+    total: buildCustomMetricList(tagRows, 'total', tagTopLimit, true),
+    hasMultiTag,
+    isAndCooccurrence,
+    isCmbGroups
+  };
+
+  // 4. Total deduplicated trend + multi-series trend (byCategory & byTag)
+  const totalTrend = buildTrendSeries({
+    win,
+    activeTasks: matchedTasks,
+    activeSessions: matchedSessions,
+    dayStartHour
+  });
+
+  const bucketKeys = totalTrend.points.map((p) => p.key);
+  const bucketIndexMap = new Map(bucketKeys.map((k, idx) => [k, idx]));
+
+  function buildMultiSeries(itemList, extractorForSession, extractorForTask, useTagPalette) {
+    // Rank items by focusSeconds desc, then completedCount desc, then totalCount desc
+    const sorted = [...itemList]
+      .filter((r) => (r.focusSeconds || 0) > 0 || (r.completedCount || 0) > 0 || (r.totalCount || 0) > 0)
+      .sort((a, b) =>
+        (b.focusSeconds - a.focusSeconds) ||
+        (b.completedCount - a.completedCount) ||
+        (b.totalCount - a.totalCount) ||
+        a.name.localeCompare(b.name)
+      );
+    const totalCount = sorted.length;
+    const topItems = sorted.slice(0, 6);
+    const seriesMap = new Map();
+    const seriesList = topItems.map((it, idx) => {
+      const sObj = {
+        id: it.id,
+        name: it.name,
+        color: useTagPalette ? TAG_PALETTE[idx % TAG_PALETTE.length] : it.color,
+        focusSecondsArr: new Array(bucketKeys.length).fill(0),
+        completedArr: new Array(bucketKeys.length).fill(0)
+      };
+      seriesMap.set(it.id, sObj);
+      return sObj;
+    });
+
+    if (seriesList.length > 0) {
+      for (const s of matchedSessions) {
+        if (!isFocusSession(s)) continue;
+        const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
+        if (!ld) continue;
+        const bKey = totalTrend.mode === 'month' ? ld.slice(0, 7) : ld;
+        const bIdx = bucketIndexMap.get(bKey);
+        if (bIdx === undefined) continue;
+        const secs = Math.max(0, Number(s.durationSeconds) || 0);
+        const ids = extractorForSession(s);
+        for (const id of ids) {
+          const target = seriesMap.get(id);
+          if (target) target.focusSecondsArr[bIdx] += secs;
+        }
+      }
+
+      for (const t of matchedTasks) {
+        if (!t.isCompleted) continue;
+        const ld = getTaskCompletionLogicalDate(t, dayStartHour);
+        if (!ld) continue;
+        const bKey = totalTrend.mode === 'month' ? ld.slice(0, 7) : ld;
+        const bIdx = bucketIndexMap.get(bKey);
+        if (bIdx === undefined) continue;
+        const ids = extractorForTask(t);
+        for (const id of ids) {
+          const target = seriesMap.get(id);
+          if (target) target.completedArr[bIdx] += 1;
+        }
+      }
+    }
+
+    return {
+      totalCount,
+      series: seriesList.map((s) => ({
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        points: totalTrend.points.map((pt, idx) => ({
+          key: pt.key,
+          label: pt.label,
+          shortLabel: pt.shortLabel,
+          isHighlight: pt.isHighlight,
+          focusMinutes: Math.round(s.focusSecondsArr[idx] / 60),
+          completedTasks: s.completedArr[idx]
+        }))
+      }))
+    };
+  }
+
+  const byCategory = buildMultiSeries(
+    catRows,
+    (s) => [resolveCatKeyForTask(resolveTaskForSession(s))],
+    (t) => [resolveCatKeyForTask(t)],
+    false
+  );
+
+  const byTag = buildMultiSeries(
+    tagRows,
+    (s) => getTagBreakdownKeys(resolveTaskForSession(s)),
+    (t) => getTagBreakdownKeys(t),
+    true
+  );
+
+  const combinedSecs = totalFocusSecs + totalManualSecs;
+  return {
+    hasAnyFilter: true,
+    window: win,
+    topRangeTags,
+    kpi: {
+      totalFocusMinutes: Math.round(combinedSecs / 60),
+      workFocusMinutes: Math.round(totalFocusSecs / 60),
+      manualMinutes: Math.round(totalManualSecs / 60),
+      totalPomodoros,
+      completedTasks,
+      totalTasks,
+      completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
+    },
+    categoryCharts,
+    tagCharts,
+    trend: {
+      total: totalTrend,
+      byCategory,
+      byTag
+    }
+  };
+}
+
+/**
+ * Render multi-series SVG line chart for custom cross-comparison trends (up to 6 series).
+ */
+export function renderMultiTrendLineHTML({
+  buckets = [],
+  series = [],
+  metric = 'focus',
+  activeIndex = -1,
+  emptyText = '此篩選條件下尚無趨勢紀錄',
+  hitAttr = 'data-custom-trend-idx'
+}) {
+  if (!buckets.length || !series.length) {
+    return `
+      <div class="stats-empty stats-empty-trend">
+        <div class="stats-empty-title">${escapeHtml(emptyText)}</div>
+      </div>
+    `;
+  }
+
+  let maxRaw = 0;
+  for (const s of series) {
+    for (const p of s.points) {
+      const v = metric === 'focus' ? p.focusMinutes : p.completedTasks;
+      if (v > maxRaw) maxRaw = v;
+    }
+  }
+  if (maxRaw <= 0) {
+    return `
+      <div class="stats-empty stats-empty-trend">
+        <div class="stats-empty-title">${escapeHtml(emptyText)}</div>
+      </div>
+    `;
+  }
+
+  const yMax = computeNiceYMax(maxRaw, metric);
+  const W = 560;
+  const H = 205;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const n = buckets.length;
+  const xAt = (i) => (n <= 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+  const yAt = (v) => padT + plotH - (v / yMax) * plotH;
+
+  // Grid lines
+  const gridTicks = 3;
+  const gridLines = [];
+  for (let i = 0; i <= gridTicks; i++) {
+    const val = (yMax / gridTicks) * i;
+    const y = yAt(val);
+    const yLabel = metric === 'focus'
+      ? (val >= 60 ? `${Math.round((val / 60) * 10) / 10}h` : `${Math.round(val)}m`)
+      : String(Math.round(val));
+    gridLines.push(`
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e9eef5" stroke-width="1" />
+      <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8592a6" font-size="10.5">${escapeHtml(yLabel)}</text>
+    `);
+  }
+
+  // X-axis labels
+  const maxXLabels = n <= 7 ? n : (n <= 12 ? 12 : 7);
+  const step = Math.max(1, Math.ceil(n / maxXLabels));
+  const xLabels = buckets.map((b, idx) => {
+    const show = idx === 0 || idx === n - 1 || idx % step === 0;
+    if (!show) return '';
+    return `
+      <text x="${xAt(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${b.isHighlight ? '#e05a47' : '#7a879a'}" font-size="10.5" font-weight="${b.isHighlight ? '700' : '500'}">${escapeHtml(b.shortLabel)}</text>
+    `;
+  }).join('');
+
+  const shownIdx = activeIndex >= 0 && buckets[activeIndex]
+    ? activeIndex
+    : buckets.findIndex((b) => b.isHighlight);
+
+  // Vertical guide line at shownIdx
+  const guideLine = shownIdx >= 0
+    ? `<line x1="${xAt(shownIdx).toFixed(1)}" y1="${padT}" x2="${xAt(shownIdx).toFixed(1)}" y2="${padT + plotH}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 3" />`
+    : '';
+
+  // Series lines & dots
+  const seriesPaths = series.map((s) => {
+    const pts = s.points.map((p, idx) => {
+      const val = metric === 'focus' ? p.focusMinutes : p.completedTasks;
+      return { x: xAt(idx), y: yAt(val), val, idx };
+    });
+    const d = pts.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+    const dots = pts.map((c) => {
+      const isAct = c.idx === shownIdx;
+      return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isAct ? 4.5 : (n > 20 ? 2.2 : 3)}" fill="${isAct ? s.color : '#ffffff'}" stroke="${s.color}" stroke-width="${isAct ? 2.2 : 1.7}" />`;
+    }).join('');
+    return `
+      <path d="${d}" fill="none" stroke="${escapeHtml(s.color)}" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" />
+      ${dots}
+    `;
+  }).join('');
+
+  // Invisible hit areas per bucket
+  const hitW = n > 1 ? Math.max(12, plotW / n) : plotW;
+  const hitAreas = buckets.map((_, idx) => `
+    <rect
+      class="trend-hit-area"
+      ${hitAttr}="${idx}"
+      x="${(xAt(idx) - hitW / 2).toFixed(1)}"
+      y="${padT}"
+      width="${hitW.toFixed(1)}"
+      height="${plotH}"
+      fill="transparent"
+    />
+  `).join('');
+
+  // Tooltip strip above chart
+  let tooltipHtml = '';
+  if (shownIdx >= 0 && buckets[shownIdx]) {
+    const b = buckets[shownIdx];
+    const itemsAtIdx = series
+      .map((s) => {
+        const p = s.points[shownIdx];
+        const v = metric === 'focus' ? p.focusMinutes : p.completedTasks;
+        return { name: s.name, color: s.color, val: v };
+      })
+      .sort((a, b2) => b2.val - a.val);
+
+    const pills = itemsAtIdx.map((it) => {
+      const valStr = metric === 'focus' ? formatMinutesShort(it.val) : `${it.val}筆`;
+      return `
+        <span class="multi-tip-item">
+          <span class="multi-tip-dot" style="background:${escapeHtml(it.color)}"></span>
+          <span class="multi-tip-name">${escapeHtml(it.name)}</span>
+          <strong class="multi-tip-val">${escapeHtml(valStr)}</strong>
+        </span>
+      `;
+    }).join('');
+
+    tooltipHtml = `
+      <div class="trend-tooltip-strip multi-trend-tooltip">
+        <span class="trend-tip-date">${escapeHtml(b.label)}</span>
+        <div class="multi-tip-list">${pills}</div>
+      </div>
+    `;
+  } else {
+    tooltipHtml = `
+      <div class="trend-tooltip-strip muted">
+        <span>移入或點擊圖表節點檢視各項目數值</span>
+      </div>
+    `;
+  }
+
+  const legendHtml = `
+    <div class="multi-trend-legend">
+      ${series.map((s) => `
+        <span class="multi-legend-chip">
+          <span class="multi-tip-dot" style="background:${escapeHtml(s.color)}"></span>
+          <span>${escapeHtml(s.name)}</span>
+        </span>
+      `).join('')}
+    </div>
+  `;
+
+  return `
+    <div class="stats-trend-wrap">
+      ${tooltipHtml}
+      <svg class="stats-trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="多項目對比趨勢圖">
+        ${gridLines.join('')}
+        ${guideLine}
+        ${seriesPaths}
+        ${hitAreas}
+        ${xLabels}
+      </svg>
+      ${legendHtml}
+    </div>
+  `;
 }

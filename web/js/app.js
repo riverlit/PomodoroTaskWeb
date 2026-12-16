@@ -36,9 +36,12 @@ let queryResult = null;
 
 let currentRange = 'daily'; // daily | weekly | monthly | yearly | all
 let anchorDate = db.logicalTodayStr(0);
-let selectedCategoryFilter = null; // null = all, -1 = uncategorized, >0 = category id
+let selectedCategoryFilters = new Set(); // empty = all, -1 = uncategorized, >0 = category id
+let selectedTagFilters = new Set(); // lowercase `#tag` keys for quick tag filter in mobile drawer
+let selectedTagFilterDisplay = new Map(); // lowerKey -> display casing
 let statusFilter = 'all';
 let searchKeyword = '';
+let searchMode = 'or'; // 'or' | 'and' for multi-keyword & `#tag` search in main task list
 let selectedTaskId = null;
 let drawerMode = 'edit'; // 'edit' | 'copy'
 let newTaskCatId = null;
@@ -958,15 +961,15 @@ function renderCategoryUI() {
   const visibleOrdered = ordered.filter((item) => !item.cat.isHidden && !(item.parent && item.parent.isHidden));
 
   if (allChipEl) {
-    allChipEl.classList.toggle('active', selectedCategoryFilter === null);
+    allChipEl.classList.toggle('active', selectedCategoryFilters.size === 0);
   }
 
   let html = `
-    <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
+    <button type="button" class="chip ${selectedCategoryFilters.has(-1) ? 'active' : ''}" data-cat="none">未分類</button>
   `;
   for (const item of visibleOrdered) {
     const c = item.cat;
-    const isAct = selectedCategoryFilter === c.id;
+    const isAct = selectedCategoryFilters.has(c.id);
     const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
     const titleAttr = item.parent ? ` title="${escapeHtml(item.parent.name)} › ${escapeHtml(c.name)}"` : '';
     const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
@@ -979,14 +982,21 @@ function renderCategoryUI() {
   }
   chipsEl.innerHTML = html;
 
+  const toggleCategoryFilterValue = (val) => {
+    if (val === 'all') {
+      selectedCategoryFilters.clear();
+    } else {
+      const id = val === 'none' ? -1 : Number(val);
+      if (selectedCategoryFilters.has(id)) selectedCategoryFilters.delete(id);
+      else selectedCategoryFilters.add(id);
+    }
+    renderCategoryUI();
+    refreshTasks();
+  };
+
   chipsEl.querySelectorAll('.chip[data-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const val = btn.dataset.cat;
-      if (val === 'all') selectedCategoryFilter = null;
-      else if (val === 'none') selectedCategoryFilter = -1;
-      else selectedCategoryFilter = Number(val);
-      renderCategoryUI();
-      refreshTasks();
+      toggleCategoryFilterValue(btn.dataset.cat);
     });
   });
 
@@ -996,16 +1006,16 @@ function renderCategoryUI() {
     updateCategoryScrollArrows();
   }
 
-  // Sync mobile filter bottom sheet category chips
+  // Sync mobile filter bottom sheet category chips (multi-select)
   const mobileChipsEl = document.getElementById('mobileFilterCategoryChips');
   if (mobileChipsEl) {
     let mHtml = `
-      <button type="button" class="chip ${selectedCategoryFilter === null ? 'active' : ''}" data-cat="all">全部</button>
-      <button type="button" class="chip ${selectedCategoryFilter === -1 ? 'active' : ''}" data-cat="none">未分類</button>
+      <button type="button" class="chip ${selectedCategoryFilters.size === 0 ? 'active' : ''}" data-cat="all">全部</button>
+      <button type="button" class="chip ${selectedCategoryFilters.has(-1) ? 'active' : ''}" data-cat="none">未分類</button>
     `;
     for (const item of visibleOrdered) {
       const c = item.cat;
-      const isAct = selectedCategoryFilter === c.id;
+      const isAct = selectedCategoryFilters.has(c.id);
       const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
       const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
       mHtml += `
@@ -1018,15 +1028,12 @@ function renderCategoryUI() {
     mobileChipsEl.innerHTML = mHtml;
     mobileChipsEl.querySelectorAll('.chip[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const val = btn.dataset.cat;
-        if (val === 'all') selectedCategoryFilter = null;
-        else if (val === 'none') selectedCategoryFilter = -1;
-        else selectedCategoryFilter = Number(val);
-        renderCategoryUI();
-        refreshTasks();
+        toggleCategoryFilterValue(btn.dataset.cat);
       });
     });
   }
+
+  renderMobileFilterTagChips();
 
   renderMobileActiveFilters();
 
@@ -2036,7 +2043,8 @@ function openNewTaskDrawer() {
   renderDetailCompletedAt(null);
   detailSchedule = { type: newTaskSchedule.type, date: newTaskSchedule.date };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
-  detailCatId = (selectedCategoryFilter !== null && selectedCategoryFilter > 0) ? selectedCategoryFilter : null;
+  const singlePosCat = [...selectedCategoryFilters].filter((id) => id > 0);
+  detailCatId = singlePosCat.length === 1 ? singlePosCat[0] : null;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = '';
   document.getElementById('detailRepeatRule').value = 'none';
@@ -2369,7 +2377,7 @@ function renderCategoryManageList() {
     row.querySelector('.del-cat-btn').addEventListener('click', async () => {
       try {
         await db.deleteCategory(id);
-        if (selectedCategoryFilter === id) selectedCategoryFilter = null;
+        selectedCategoryFilters.delete(id);
         await refreshCategories();
         await refreshTasks();
         renderCategoryManageList();
@@ -2401,9 +2409,11 @@ async function refreshTasks() {
       {
         range: currentRange,
         anchorDate,
-        categoryId: selectedCategoryFilter,
+        categoryIds: Array.from(selectedCategoryFilters),
+        tags: Array.from(selectedTagFilters),
         status: statusFilter,
-        search: searchKeyword
+        search: searchKeyword,
+        searchMode
       },
       pomoSettings ? pomoSettings.workMinutes : 25,
       pomoSettings ? pomoSettings.dayStartHour : 0
@@ -2451,8 +2461,59 @@ function syncQuickAddDateDefault() {
   renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
 }
 
+async function renderMobileFilterTagChips() {
+  const sec = document.getElementById('mobileFilterTagSection');
+  const container = document.getElementById('mobileFilterTagChips');
+  if (!sec || !container) return;
+  try {
+    const snap = await ensureStatsSnapshot(false);
+    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 12, snap.categories);
+    const combined = [];
+    const seen = new Set();
+    for (const k of selectedTagFilters) {
+      seen.add(k);
+      combined.push(selectedTagFilterDisplay.get(k) || k);
+    }
+    for (const tg of recentTags) {
+      const k = tg.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        combined.push(tg);
+      }
+    }
+    if (!combined.length) {
+      sec.classList.add('hidden');
+      container.innerHTML = '';
+      return;
+    }
+    sec.classList.remove('hidden');
+    container.innerHTML = combined.map((tg) => {
+      const k = tg.toLowerCase();
+      const active = selectedTagFilters.has(k);
+      return `<button type="button" class="chip mobile-tag-chip${active ? ' active' : ''}" data-filter-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`;
+    }).join('');
+    container.querySelectorAll('[data-filter-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const display = btn.dataset.filterTag;
+        const k = display.toLowerCase();
+        if (selectedTagFilters.has(k)) {
+          selectedTagFilters.delete(k);
+        } else {
+          selectedTagFilters.add(k);
+          selectedTagFilterDisplay.set(k, display);
+        }
+        renderMobileFilterTagChips();
+        renderMobileActiveFilters();
+        refreshTasks();
+      });
+    });
+  } catch {
+    sec.classList.add('hidden');
+  }
+}
+
 function renderMobileActiveFilters() {
-  const anyFilter = selectedCategoryFilter !== null || searchKeyword.trim() !== '' || statusFilter !== 'all';
+  const anyFilter = selectedCategoryFilters.size > 0 || selectedTagFilters.size > 0 || searchKeyword.trim() !== '' || statusFilter !== 'all';
 
   const dot = document.getElementById('mobileFilterTabDot');
   if (dot) dot.classList.toggle('hidden', !anyFilter);
@@ -2471,19 +2532,19 @@ function renderMobileActiveFilters() {
   }
 
   const pills = [];
-  if (selectedCategoryFilter !== null) {
-    if (selectedCategoryFilter === -1) {
+  for (const cid of selectedCategoryFilters) {
+    if (cid === -1) {
       pills.push(`
-        <button type="button" class="active-filter-chip" data-remove-filter="category">
+        <button type="button" class="active-filter-chip" data-remove-filter="category" data-remove-val="-1">
           <span class="active-filter-chip-text">未分類</span>
           <span class="active-filter-chip-x" aria-hidden="true">×</span>
         </button>
       `);
     } else {
-      const cat = getCategoryById(selectedCategoryFilter);
+      const cat = getCategoryById(cid);
       if (cat) {
         pills.push(`
-          <button type="button" class="active-filter-chip" data-remove-filter="category">
+          <button type="button" class="active-filter-chip" data-remove-filter="category" data-remove-val="${cid}">
             <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
             <span class="active-filter-chip-text">${escapeHtml(cat.name)}</span>
             <span class="active-filter-chip-x" aria-hidden="true">×</span>
@@ -2491,6 +2552,16 @@ function renderMobileActiveFilters() {
         `);
       }
     }
+  }
+
+  for (const tk of selectedTagFilters) {
+    const disp = selectedTagFilterDisplay.get(tk) || tk;
+    pills.push(`
+      <button type="button" class="active-filter-chip" data-remove-filter="tag" data-remove-val="${escapeHtml(tk)}">
+        <span class="active-filter-chip-text">#${escapeHtml(disp)}</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </button>
+    `);
   }
 
   if (statusFilter !== 'all') {
@@ -2520,8 +2591,11 @@ function renderMobileActiveFilters() {
     btn.addEventListener('click', () => {
       const type = btn.dataset.removeFilter;
       if (type === 'category') {
-        selectedCategoryFilter = null;
+        selectedCategoryFilters.delete(Number(btn.dataset.removeVal));
         renderCategoryUI();
+      } else if (type === 'tag') {
+        selectedTagFilters.delete(btn.dataset.removeVal);
+        renderMobileFilterTagChips();
       } else if (type === 'status') {
         statusFilter = 'all';
         syncMobileFilterControls();
@@ -2548,12 +2622,17 @@ function syncMobileFilterControls() {
   document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.status === statusFilter);
   });
+  document.querySelectorAll('#desktopSearchModePills [data-search-mode], #mobileSearchModePills [data-search-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.searchMode === searchMode);
+  });
 }
 
 function resetAllFilters() {
-  selectedCategoryFilter = null;
+  selectedCategoryFilters.clear();
+  selectedTagFilters.clear();
   statusFilter = 'all';
   searchKeyword = '';
+  searchMode = 'or';
   syncMobileFilterControls();
   renderCategoryUI();
   refreshTasks();
@@ -2915,8 +2994,8 @@ function wireEvents() {
       document.getElementById('newTaskEst').value = defaultEstInputStr();
       await refreshTasks();
 
-      const catMismatch = (selectedCategoryFilter === -1 && created.categoryId !== null)
-        || (selectedCategoryFilter !== null && selectedCategoryFilter > 0 && created.categoryId !== selectedCategoryFilter);
+      const createdCatKey = created.categoryId === null || created.categoryId === undefined ? -1 : created.categoryId;
+      const catMismatch = selectedCategoryFilters.size > 0 && !selectedCategoryFilters.has(createdCatKey);
       const hiddenCat = created.categoryId ? Boolean(getCategoryById(created.categoryId)?.isHidden) : false;
       const statusMismatch = statusFilter === 'completed';
       const searchMismatch = searchKeyword.trim() !== ''
@@ -3453,7 +3532,7 @@ function wireEvents() {
         try {
           await db.updateCategory(id, name, color, isHidden, parentSyncId || null);
           updatedCount += 1;
-          if (isHidden && selectedCategoryFilter === id) selectedCategoryFilter = null;
+          if (isHidden) selectedCategoryFilters.delete(id);
         } catch (err) {
           showToast(String(err.message || err));
           return;
@@ -3965,6 +4044,7 @@ function wireEvents() {
 
 // ---------- Phase 5.1 & 5.2: Pure Native SVG Statistics Charts & `#Tag` Suggestions ----------
 const statsState = {
+  activeSection: 'overview', // overview | custom
   range: 'weekly', // daily | weekly | monthly | yearly | all
   anchorDate: null,
   donutMetric: 'focus', // focus | completed | total
@@ -3977,6 +4057,29 @@ const statsState = {
   activeTagSlice: -1,
   activeTrendIdx: -1,
   snapshot: null,
+  computed: null
+};
+
+const savedCustomFilter = statsCharts.loadCustomStatsFilterState();
+const customStatsState = {
+  categoryKeys: savedCustomFilter.categoryKeys,
+  tags: savedCustomFilter.tags,
+  tagMode: savedCustomFilter.tagMode, // 'or' | 'and' | 'cmb'
+  tagGroups: savedCustomFilter.tagGroups || [],
+  activeCmbGroupId: (savedCustomFilter.tagGroups && savedCustomFilter.tagGroups[0]?.id) || null,
+  presets: statsCharts.loadCustomStatsPresets(),
+  activePresetId: null,
+  filterExpanded: true,
+  catBlockExpanded: true,
+  tagBlockExpanded: true,
+  donutMetric: 'focus', // focus | completed | total
+  mobileDonutTab: 'category', // category | tag
+  trendView: 'total', // total | multi
+  trendDim: 'category', // category | tag (for multi-line)
+  trendMetric: 'focus', // focus | completed
+  activeCatSlice: -1,
+  activeTagSlice: -1,
+  activeTrendIdx: -1,
   computed: null
 };
 
@@ -3994,7 +4097,7 @@ async function renderDetailHashTagSuggestions() {
 
   try {
     const snap = await ensureStatsSnapshot(false);
-    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 8);
+    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 8, snap.categories);
     if (!recentTags.length) {
       container.classList.add('hidden');
       container.innerHTML = '';
@@ -4111,17 +4214,29 @@ function renderMobileStatsOverview(snap) {
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span>詳細圖表</span>
       </button>
+      <button type="button" class="btn mobile-stats-detail-btn mobile-stats-custom-btn" id="btnMobileOpenCustomStats">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+        <span>自訂分析</span>
+      </button>
     </div>
   `;
 }
 
-async function openStatsModal() {
+async function openStatsModal(initialSection = 'overview') {
+  statsState.activeSection = initialSection === 'custom' ? 'custom' : 'overview';
   statsState.range = currentRange || 'weekly';
   statsState.anchorDate = anchorDate || todayStr();
   statsState.drillParentSyncId = null;
   statsState.activeCatSlice = -1;
   statsState.activeTagSlice = -1;
   statsState.activeTrendIdx = -1;
+  customStatsState.activeCatSlice = -1;
+  customStatsState.activeTagSlice = -1;
+  customStatsState.activeTrendIdx = -1;
+  // On mobile, auto-collapse filter panel if user already has filters selected so charts are immediately visible
+  const isMobile = window.matchMedia('(max-width: 900px)').matches;
+  const hasSavedFilters = customStatsState.categoryKeys.length > 0 || getEffectiveCustomTagCount() > 0;
+  customStatsState.filterExpanded = !(isMobile && hasSavedFilters);
 
   await ensureStatsSnapshot(true);
   renderStatsModalContent();
@@ -4155,6 +4270,35 @@ function renderStatsModalContent() {
   const snap = statsState.snapshot;
   if (!snap) return;
 
+  // Sync main section tabs (總覽 | 自訂分析)
+  const isCustom = statsState.activeSection === 'custom';
+  document.querySelectorAll('#statsMainTabs [data-stats-section]').forEach((btn) => {
+    const active = btn.dataset.statsSection === statsState.activeSection;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.getElementById('statsOverviewSection')?.classList.toggle('hidden', isCustom);
+  document.getElementById('statsCustomSection')?.classList.toggle('hidden', !isCustom);
+
+  // Sync shared range buttons
+  document.querySelectorAll('#statsRangeTabs [data-stats-range]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.statsRange === statsState.range);
+  });
+
+  // Sync shared date nav
+  const win = statsCharts.getRangeWindow(statsState.range, statsState.anchorDate || todayStr());
+  const dateNav = document.getElementById('statsDateNav');
+  const dateLabel = document.getElementById('statsDateLabel');
+  if (dateNav && dateLabel) {
+    dateNav.classList.toggle('hidden', statsState.range === 'all');
+    dateLabel.textContent = win.label;
+  }
+
+  if (isCustom) {
+    renderCustomStatsSection();
+    return;
+  }
+
   const dayStartHour = pomoSettings ? pomoSettings.dayStartHour : 0;
   const data = statsCharts.computeStatsData({
     categories: snap.categories,
@@ -4174,19 +4318,6 @@ function renderStatsModalContent() {
   const bodyEl = document.getElementById('statsModalBody');
   if (bodyEl) {
     bodyEl.dataset.activeTab = statsState.mobileTab;
-  }
-
-  // Sync range buttons
-  document.querySelectorAll('#statsRangeTabs [data-stats-range]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.statsRange === statsState.range);
-  });
-
-  // Sync date nav
-  const dateNav = document.getElementById('statsDateNav');
-  const dateLabel = document.getElementById('statsDateLabel');
-  if (dateNav && dateLabel) {
-    dateNav.classList.toggle('hidden', statsState.range === 'all');
-    dateLabel.textContent = data.window.label;
   }
 
   // Sync mobile 3-tab buttons
@@ -4336,17 +4467,472 @@ function renderStatsTrend() {
   }
 }
 
+// ---------- v2.2.0: Custom Cross-Category & `#Tag` Analysis UI ----------
+function ensureActiveCmbGroup() {
+  if (!Array.isArray(customStatsState.tagGroups)) customStatsState.tagGroups = [];
+  if (customStatsState.tagGroups.length === 0) {
+    const id = `grp_${Date.now()}`;
+    customStatsState.tagGroups = [{ id, name: '', logic: 'or', tags: [] }];
+    customStatsState.activeCmbGroupId = id;
+    return customStatsState.tagGroups[0];
+  }
+  let grp = customStatsState.tagGroups.find((g) => g.id === customStatsState.activeCmbGroupId);
+  if (!grp) {
+    grp = customStatsState.tagGroups[0];
+    customStatsState.activeCmbGroupId = grp.id;
+  }
+  return grp;
+}
+
+function getEffectiveCustomTagCount() {
+  if (customStatsState.tagMode === 'cmb') {
+    const distinct = new Set();
+    for (const g of customStatsState.tagGroups || []) {
+      for (const tg of g.tags || []) distinct.add(tg.toLowerCase());
+    }
+    return distinct.size;
+  }
+  return customStatsState.tags.length;
+}
+
+function persistCustomFilterState() {
+  statsCharts.saveCustomStatsFilterState({
+    categoryKeys: customStatsState.categoryKeys,
+    tags: customStatsState.tags,
+    tagMode: customStatsState.tagMode,
+    tagGroups: customStatsState.tagGroups
+  });
+}
+
+function renderCustomStatsSection() {
+  const snap = statsState.snapshot;
+  if (!snap) return;
+
+  const dayStartHour = pomoSettings ? pomoSettings.dayStartHour : 0;
+  const data = statsCharts.computeCustomStatsData({
+    categories: snap.categories,
+    tasks: snap.tasks,
+    sessions: snap.sessions,
+    range: statsState.range,
+    anchorDate: statsState.anchorDate || todayStr(),
+    dayStartHour,
+    selectedCategoryKeys: customStatsState.categoryKeys,
+    selectedTags: customStatsState.tags,
+    tagMode: customStatsState.tagMode,
+    tagGroups: customStatsState.tagGroups
+  });
+  customStatsState.computed = data;
+
+  // Smart default for multi-line trend dimension:
+  const hasTagSelection = getEffectiveCustomTagCount() > 0;
+  if (customStatsState.categoryKeys.length === 0 && hasTagSelection && (customStatsState.tagMode === 'or' || customStatsState.tagMode === 'cmb')) {
+    if (data.trend.byTag.series.length > 0 && data.trend.byCategory.series.length <= 1) {
+      customStatsState.trendDim = 'tag';
+    }
+  }
+
+  renderCustomStatsPresets();
+  renderCustomStatsFilterPanel(snap, data);
+  renderCustomStatsResults(data);
+}
+
+function renderCustomStatsPresets() {
+  const container = document.getElementById('customPresetChips');
+  if (!container) return;
+  const presets = customStatsState.presets || [];
+  if (!presets.length) {
+    container.innerHTML = `<span class="custom-preset-empty">尚無已儲存條件</span>`;
+    return;
+  }
+  container.innerHTML = presets.map((p) => {
+    const isActive = customStatsState.activePresetId === p.id;
+    return `
+      <span class="custom-preset-chip${isActive ? ' active' : ''}" data-preset-id="${escapeHtml(p.id)}">
+        <button type="button" class="custom-preset-apply" data-apply-preset="${escapeHtml(p.id)}" title="套用「${escapeHtml(p.name)}」">${escapeHtml(p.name)}</button>
+        <button type="button" class="custom-preset-del" data-del-preset="${escapeHtml(p.id)}" aria-label="刪除條件 ${escapeHtml(p.name)}" title="刪除條件">×</button>
+      </span>
+    `;
+  }).join('');
+}
+
+function renderCustomStatsFilterPanel(snap, data) {
+  const card = document.getElementById('customFilterCard');
+  const body = document.getElementById('customFilterBody');
+  const toggleBtn = document.getElementById('btnToggleCustomFilter');
+  const summaryEl = document.getElementById('customFilterSummary');
+  const clearBtn = document.getElementById('btnClearCustomFilter');
+
+  if (card) card.classList.toggle('collapsed', !customStatsState.filterExpanded);
+  if (body) body.classList.toggle('hidden', !customStatsState.filterExpanded);
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', customStatsState.filterExpanded ? 'true' : 'false');
+
+  // Sub-block collapse states
+  const catBlock = document.getElementById('customCatFilterBlock');
+  const catTreeMount = document.getElementById('customCatTreeMount');
+  const catSubBtn = document.getElementById('btnToggleCustomCatBlock');
+  if (catBlock) catBlock.classList.toggle('sub-collapsed', !customStatsState.catBlockExpanded);
+  if (catTreeMount) catTreeMount.classList.toggle('hidden', !customStatsState.catBlockExpanded);
+  if (catSubBtn) catSubBtn.setAttribute('aria-expanded', customStatsState.catBlockExpanded ? 'true' : 'false');
+
+  const tagBlock = document.getElementById('customTagFilterBlock');
+  const tagBody = document.getElementById('customTagBlockBody');
+  const tagSubBtn = document.getElementById('btnToggleCustomTagBlock');
+  if (tagBlock) tagBlock.classList.toggle('sub-collapsed', !customStatsState.tagBlockExpanded);
+  if (tagBody) tagBody.classList.toggle('hidden', !customStatsState.tagBlockExpanded);
+  if (tagSubBtn) tagSubBtn.setAttribute('aria-expanded', customStatsState.tagBlockExpanded ? 'true' : 'false');
+
+  const catCount = customStatsState.categoryKeys.length;
+  const tagCount = getEffectiveCustomTagCount();
+  const modeLabel = customStatsState.tagMode.toUpperCase();
+  if (summaryEl) {
+    const parts = [];
+    if (catCount > 0) parts.push(`${catCount}個分類`);
+    if (tagCount > 0) parts.push(`${tagCount}個標籤(${modeLabel})`);
+    summaryEl.textContent = parts.length ? parts.join(', ') : '未選';
+  }
+  if (clearBtn) {
+    const hasGroups = customStatsState.tagMode === 'cmb' && (customStatsState.tagGroups || []).some((g) => g.tags.length > 0);
+    clearBtn.classList.toggle('hidden', catCount === 0 && tagCount === 0 && !hasGroups);
+  }
+
+  // Render 2-level category checkbox tree
+  if (catTreeMount) {
+    const tree = statsCharts.buildCustomCategoryTree(snap.categories, snap.tasks, customStatsState.categoryKeys);
+    const selectedSet = new Set(customStatsState.categoryKeys);
+
+    catTreeMount.innerHTML = tree.map((group) => {
+      if (!group.hasChildren) {
+        const checked = selectedSet.has(group.key);
+        return `
+          <label class="custom-cat-leaf-chip${checked ? ' checked' : ''}">
+            <input type="checkbox" data-custom-cat-key="${escapeHtml(group.key)}" ${checked ? 'checked' : ''}>
+            <span class="color-dot" style="background:${escapeHtml(group.color)}"></span>
+            <span class="custom-cat-name">${escapeHtml(group.name)}</span>
+          </label>
+        `;
+      }
+      const childKeys = group.children.map((ch) => ch.key);
+      const allGroupKeys = Array.from(new Set([...childKeys, group.key]));
+      const checkedCount = childKeys.filter((k) => selectedSet.has(k)).length;
+      const allChecked = childKeys.length > 0 && checkedCount === childKeys.length;
+      const someChecked = checkedCount > 0 && !allChecked;
+
+      return `
+        <div class="custom-cat-group" data-parent-group="${escapeHtml(group.key)}">
+          <label class="custom-cat-parent-row${allChecked ? ' checked' : ''}">
+            <input type="checkbox" data-custom-cat-parent="${escapeHtml(group.key)}" data-group-keys="${escapeHtml(JSON.stringify(allGroupKeys))}" ${allChecked ? 'checked' : ''} data-indeterminate="${someChecked ? '1' : '0'}">
+            <span class="color-dot" style="background:${escapeHtml(group.color)}"></span>
+            <span class="custom-cat-parent-name">${escapeHtml(group.name)}</span>
+          </label>
+          <div class="custom-cat-children">
+            ${group.children.map((ch) => {
+              const chChecked = selectedSet.has(ch.key);
+              return `
+                <label class="custom-cat-child-chip${chChecked ? ' checked' : ''}">
+                  <input type="checkbox" data-custom-cat-key="${escapeHtml(ch.key)}" ${chChecked ? 'checked' : ''}>
+                  <span class="color-dot" style="background:${escapeHtml(ch.color)}"></span>
+                  <span class="custom-cat-name">${escapeHtml(ch.name)}</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    catTreeMount.querySelectorAll('input[data-indeterminate="1"]').forEach((cb) => {
+      cb.indeterminate = true;
+    });
+  }
+
+  // Sync tag OR / AND / CMB pills
+  document.querySelectorAll('#customTagModePills [data-tag-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tagMode === customStatsState.tagMode);
+  });
+
+  // Render CMB group builder if tagMode === 'cmb'
+  const isCmb = customStatsState.tagMode === 'cmb';
+  const cmbWrap = document.getElementById('customCmbWrap');
+  const cmbGroupsMount = document.getElementById('customCmbGroupsMount');
+  if (cmbWrap) cmbWrap.classList.toggle('hidden', !isCmb);
+
+  let activeCmbGroup = null;
+  if (isCmb && cmbGroupsMount) {
+    activeCmbGroup = ensureActiveCmbGroup();
+    cmbGroupsMount.innerHTML = customStatsState.tagGroups.map((grp, idx) => {
+      const isAct = grp.id === activeCmbGroup.id;
+      const canDelete = customStatsState.tagGroups.length > 1;
+      const tagChips = grp.tags.length > 0
+        ? grp.tags.map((tg) => `
+            <button type="button" class="cmb-group-tag-chip" data-cmb-rm-group="${escapeHtml(grp.id)}" data-cmb-rm-tag="${escapeHtml(tg)}" title="從此組移除 #${escapeHtml(tg)}">
+              <span>#${escapeHtml(tg)}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          `).join('')
+        : `<span class="cmb-group-empty">尚未加入標籤</span>`;
+
+      return `
+        <div class="cmb-group-card${isAct ? ' active' : ''}" data-cmb-select-group="${escapeHtml(grp.id)}">
+          <div class="cmb-group-head">
+            <span class="cmb-group-badge">組${idx + 1}</span>
+            <input type="text" class="cmb-group-name-input" data-cmb-name-group="${escapeHtml(grp.id)}" maxlength="24" value="${escapeHtml(grp.name || '')}" placeholder="組名(選填)">
+            <div class="cmb-logic-pills">
+              <button type="button" class="cmb-logic-btn${grp.logic !== 'and' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="or">OR</button>
+              <button type="button" class="cmb-logic-btn${grp.logic === 'and' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="and">AND</button>
+            </div>
+            ${canDelete ? `<button type="button" class="cmb-group-del-btn" data-cmb-del-group="${escapeHtml(grp.id)}" aria-label="刪除群組" title="刪除群組">×</button>` : ''}
+          </div>
+          <div class="cmb-group-tags">${tagChips}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // Render single-row horizontally scrollable `#tag` chips:
+  const tagChipsMount = document.getElementById('customTagChipsMount');
+  if (tagChipsMount) {
+    const activeTargetTags = isCmb ? (activeCmbGroup?.tags || []) : customStatsState.tags;
+    const selectedMap = new Map();
+    for (const tg of activeTargetTags) {
+      selectedMap.set(tg.toLowerCase(), tg);
+    }
+    const topRangeMap = new Map();
+    for (const item of data.topRangeTags || []) {
+      topRangeMap.set(item.key, item);
+    }
+
+    const chipItems = [];
+    if (!isCmb) {
+      // In OR/AND mode, pin selected tags first (removable)
+      for (const [k, display] of selectedMap.entries()) {
+        const inRange = topRangeMap.has(k);
+        chipItems.push(`
+          <button type="button" class="custom-tag-chip active${inRange ? '' : ' zero-in-range'}" data-custom-tag="${escapeHtml(display)}" title="${inRange ? '點擊取消選取' : '此區間無紀錄，點擊取消選取'}">
+            <span>#${escapeHtml(display)}</span>
+            <span class="custom-tag-x" aria-hidden="true">×</span>
+          </button>
+        `);
+      }
+      for (const item of data.topRangeTags || []) {
+        if (selectedMap.has(item.key)) continue;
+        chipItems.push(`
+          <button type="button" class="custom-tag-chip" data-custom-tag="${escapeHtml(item.display)}" title="加入 #${escapeHtml(item.display)}">
+            <span>#${escapeHtml(item.display)}</span>
+          </button>
+        `);
+      }
+    } else {
+      // In CMB mode, show top 10 range tags; highlight ones already in active group
+      for (const item of data.topRangeTags || []) {
+        const inActiveGrp = selectedMap.has(item.key);
+        chipItems.push(`
+          <button type="button" class="custom-tag-chip${inActiveGrp ? ' active' : ''}" data-custom-tag="${escapeHtml(item.display)}" title="${inActiveGrp ? '從目前群組移除' : '加入目前群組'}">
+            <span>#${escapeHtml(item.display)}</span>
+            ${inActiveGrp ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
+          </button>
+        `);
+      }
+    }
+
+    if (!chipItems.length) {
+      tagChipsMount.innerHTML = `<span class="custom-tag-empty">此區間尚無 #標籤，可於上方自行輸入加入</span>`;
+    } else {
+      tagChipsMount.innerHTML = chipItems.join('');
+    }
+  }
+}
+
+function renderCustomStatsResults(data) {
+  const emptyGuide = document.getElementById('customStatsEmptyGuide');
+  const resultsWrap = document.getElementById('customStatsResultsWrap');
+  if (!data || !data.hasAnyFilter) {
+    emptyGuide?.classList.remove('hidden');
+    resultsWrap?.classList.add('hidden');
+    return;
+  }
+  emptyGuide?.classList.add('hidden');
+  resultsWrap?.classList.remove('hidden');
+
+  const sectionEl = document.getElementById('statsCustomSection');
+  if (sectionEl) {
+    sectionEl.dataset.customDonutTab = customStatsState.mobileDonutTab;
+  }
+
+  // Sync mobile donut dimension tabs
+  document.querySelectorAll('#customMobileDonutTabs [data-custom-donut-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.customDonutTab === customStatsState.mobileDonutTab);
+  });
+
+  // Sync metric pills
+  document.querySelectorAll('#customDonutMetricPills [data-custom-donut-metric]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.customDonutMetric === customStatsState.donutMetric);
+  });
+
+  // Render deduplicated KPI strip
+  const kpiGrid = document.getElementById('customStatsKpiGrid');
+  if (kpiGrid) {
+    const manualHint = data.kpi.manualMinutes > 0
+      ? `含補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`
+      : '已去重合計';
+    kpiGrid.innerHTML = `
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">總投入時間</span>
+        <span class="stats-kpi-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+        <span class="stats-kpi-sub">${escapeHtml(manualHint)}</span>
+      </div>
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">完成番茄數</span>
+        <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span style="font-size:13px;font-weight:500;">顆</span></span>
+        <span class="stats-kpi-sub">完整專注階段</span>
+      </div>
+      <div class="stats-kpi-box">
+        <span class="stats-kpi-label">任務完成率</span>
+        <span class="stats-kpi-val">${data.kpi.completionRate}%</span>
+        <span class="stats-kpi-sub">已完成 ${data.kpi.completedTasks} / 全部 ${data.kpi.totalTasks}</span>
+      </div>
+    `;
+  }
+
+  renderCustomStatsDonuts();
+  renderCustomStatsTrend();
+}
+
+function renderCustomStatsDonuts() {
+  const data = customStatsState.computed;
+  if (!data || !data.hasAnyFilter) return;
+
+  const metric = customStatsState.donutMetric;
+  const catData = data.categoryCharts[metric] || { items: [], total: 0 };
+  const tagData = data.tagCharts[metric] || { items: [], total: 0 };
+
+  const catSubEl = document.getElementById('customCatChartSub');
+  if (catSubEl) {
+    catSubEl.textContent = customStatsState.categoryKeys.length > 0 ? '已選細項對比' : '篩選結果分佈';
+  }
+
+  const tagSubEl = document.getElementById('customTagChartSub');
+  if (tagSubEl) {
+    if (data.tagCharts.isCmbGroups) {
+      tagSubEl.textContent = '標籤組合對比';
+    } else if (data.tagCharts.isAndCooccurrence) {
+      tagSubEl.textContent = '共現 #標籤';
+    } else if (customStatsState.tags.length > 0) {
+      tagSubEl.textContent = '已選標籤對比';
+    } else {
+      tagSubEl.textContent = 'Top 6＋其他';
+    }
+  }
+
+  const catMount = document.getElementById('customCatChartMount');
+  if (catMount) {
+    catMount.innerHTML = statsCharts.renderDonutChartHTML({
+      chartKey: 'custom-cat',
+      items: catData.items,
+      total: catData.total,
+      metric,
+      activeIndex: customStatsState.activeCatSlice,
+      emptyText: metric === 'focus' ? '此條件於區間內尚無時間紀錄' : '此條件於區間內尚無任務紀錄'
+    });
+  }
+
+  const tagMount = document.getElementById('customTagChartMount');
+  if (tagMount) {
+    const emptyText = data.tagCharts.isAndCooccurrence
+      ? '符合 AND 交集的任務無其他共現 #標籤'
+      : '此條件於區間內尚無 #標籤 資料';
+    const emptyHint = data.tagCharts.isAndCooccurrence
+      ? 'AND 模式下已鎖定條件皆同時存在，請參考左側分類佔比或下方趨勢圖'
+      : '';
+    const footnote = data.tagCharts.hasMultiTag
+      ? '註：多標籤任務各別計入；上方 KPI 與合計趨勢已去重'
+      : '';
+    tagMount.innerHTML = statsCharts.renderDonutChartHTML({
+      chartKey: 'custom-tag',
+      items: tagData.items,
+      total: tagData.total,
+      metric,
+      activeIndex: customStatsState.activeTagSlice,
+      emptyText,
+      emptyHint,
+      footnote
+    });
+  }
+}
+
+function renderCustomStatsTrend() {
+  const data = customStatsState.computed;
+  if (!data || !data.hasAnyFilter) return;
+
+  // Sync trend control pills
+  document.querySelectorAll('#customTrendViewPills [data-custom-trend-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.customTrendView === customStatsState.trendView);
+  });
+  const dimPills = document.getElementById('customTrendDimPills');
+  if (dimPills) {
+    dimPills.classList.toggle('hidden', customStatsState.trendView !== 'multi');
+    dimPills.querySelectorAll('[data-custom-trend-dim]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.customTrendDim === customStatsState.trendDim);
+    });
+  }
+  document.querySelectorAll('#customTrendMetricPills [data-custom-trend-metric]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.customTrendMetric === customStatsState.trendMetric);
+  });
+
+  const subEl = document.getElementById('customTrendSubtitle');
+  const mount = document.getElementById('customTrendChartMount');
+  if (!mount) return;
+
+  if (customStatsState.trendView === 'total') {
+    if (subEl) subEl.textContent = `${data.trend.total.subtitle || ''}（已去重合計）`;
+    mount.innerHTML = statsCharts.renderTrendLineHTML({
+      points: data.trend.total.points,
+      metric: customStatsState.trendMetric,
+      activeIndex: customStatsState.activeTrendIdx
+    });
+  } else {
+    const dimPack = customStatsState.trendDim === 'tag' ? data.trend.byTag : data.trend.byCategory;
+    const moreHint = dimPack.totalCount > 6 ? `（共 ${dimPack.totalCount} 項，顯示前 6 名）` : '';
+    if (subEl) {
+      subEl.textContent = `${data.trend.total.subtitle || ''}・${customStatsState.trendDim === 'tag' ? '依 #標籤' : '依分類細項'}${moreHint}`;
+    }
+    mount.innerHTML = statsCharts.renderMultiTrendLineHTML({
+      buckets: data.trend.total.points,
+      series: dimPack.series,
+      metric: customStatsState.trendMetric,
+      activeIndex: customStatsState.activeTrendIdx,
+      emptyText: customStatsState.trendDim === 'tag' && data.tagCharts.isAndCooccurrence
+        ? 'AND 交集下無其他共現 #標籤可做多線對比，可切至「依分類」或「合計」'
+        : '此篩選條件下尚無多線趨勢紀錄'
+    });
+  }
+}
+
 function wireStatsEvents() {
   // Desktop top-right Stats button
   document.getElementById('btnOpenStats')?.addEventListener('click', () => {
     openStatsModal();
   });
 
-  // Mobile timer-tab overview card "詳細圖表" button (delegated)
+  // Mobile timer-tab overview card "詳細圖表" & "自訂分析" buttons (delegated)
   document.getElementById('mobileStatsOverviewCard')?.addEventListener('click', (e) => {
-    if (e.target.closest('#btnMobileOpenStats')) {
-      openStatsModal();
+    if (e.target.closest('#btnMobileOpenCustomStats')) {
+      openStatsModal('custom');
+    } else if (e.target.closest('#btnMobileOpenStats')) {
+      openStatsModal('overview');
     }
+  });
+
+  // Main section tabs (總覽 | 自訂分析)
+  document.getElementById('statsMainTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stats-section]');
+    if (!btn) return;
+    const nextSec = btn.dataset.statsSection;
+    if (statsState.activeSection === nextSec) return;
+    statsState.activeSection = nextSec;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
+    renderStatsModalContent();
   });
 
   // Close Stats modal
@@ -4363,6 +4949,9 @@ function wireStatsEvents() {
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
     statsState.activeTrendIdx = -1;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
     renderStatsModalContent();
   });
 
@@ -4372,6 +4961,9 @@ function wireStatsEvents() {
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
     statsState.activeTrendIdx = -1;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
     renderStatsModalContent();
   });
 
@@ -4380,6 +4972,9 @@ function wireStatsEvents() {
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
     statsState.activeTrendIdx = -1;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
     renderStatsModalContent();
   });
 
@@ -4388,6 +4983,9 @@ function wireStatsEvents() {
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
     statsState.activeTrendIdx = -1;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
     renderStatsModalContent();
   });
 
@@ -4533,6 +5131,523 @@ function wireStatsEvents() {
     renderDetailHashTagSuggestions();
   });
 
+  // ---------- v2.2.0: Custom Analysis Events ----------
+  const onCustomFilterChanged = () => {
+    customStatsState.activePresetId = null;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    customStatsState.activeTrendIdx = -1;
+    persistCustomFilterState();
+    renderCustomStatsSection();
+  };
+
+  // Toggle collapsible filter panel & sub-blocks
+  document.getElementById('btnToggleCustomFilter')?.addEventListener('click', () => {
+    customStatsState.filterExpanded = !customStatsState.filterExpanded;
+    const card = document.getElementById('customFilterCard');
+    const body = document.getElementById('customFilterBody');
+    const btn = document.getElementById('btnToggleCustomFilter');
+    if (card) card.classList.toggle('collapsed', !customStatsState.filterExpanded);
+    if (body) body.classList.toggle('hidden', !customStatsState.filterExpanded);
+    if (btn) btn.setAttribute('aria-expanded', customStatsState.filterExpanded ? 'true' : 'false');
+  });
+
+  document.getElementById('btnToggleCustomCatBlock')?.addEventListener('click', () => {
+    customStatsState.catBlockExpanded = !customStatsState.catBlockExpanded;
+    const block = document.getElementById('customCatFilterBlock');
+    const mount = document.getElementById('customCatTreeMount');
+    const btn = document.getElementById('btnToggleCustomCatBlock');
+    if (block) block.classList.toggle('sub-collapsed', !customStatsState.catBlockExpanded);
+    if (mount) mount.classList.toggle('hidden', !customStatsState.catBlockExpanded);
+    if (btn) btn.setAttribute('aria-expanded', customStatsState.catBlockExpanded ? 'true' : 'false');
+  });
+
+  document.getElementById('btnToggleCustomTagBlock')?.addEventListener('click', () => {
+    customStatsState.tagBlockExpanded = !customStatsState.tagBlockExpanded;
+    const block = document.getElementById('customTagFilterBlock');
+    const body = document.getElementById('customTagBlockBody');
+    const btn = document.getElementById('btnToggleCustomTagBlock');
+    if (block) block.classList.toggle('sub-collapsed', !customStatsState.tagBlockExpanded);
+    if (body) body.classList.toggle('hidden', !customStatsState.tagBlockExpanded);
+    if (btn) btn.setAttribute('aria-expanded', customStatsState.tagBlockExpanded ? 'true' : 'false');
+  });
+
+  // Clear all custom filters
+  document.getElementById('btnClearCustomFilter')?.addEventListener('click', () => {
+    customStatsState.categoryKeys = [];
+    customStatsState.tags = [];
+    if (customStatsState.tagMode === 'cmb') {
+      const id = `grp_${Date.now()}`;
+      customStatsState.tagGroups = [{ id, name: '', logic: 'or', tags: [] }];
+      customStatsState.activeCmbGroupId = id;
+    } else {
+      customStatsState.tagGroups = [];
+      customStatsState.activeCmbGroupId = null;
+    }
+    onCustomFilterChanged();
+  });
+
+  // Category Select All / Clear
+  document.getElementById('btnCustomCatSelectAll')?.addEventListener('click', () => {
+    const snap = statsState.snapshot;
+    if (!snap) return;
+    const tree = statsCharts.buildCustomCategoryTree(snap.categories, snap.tasks, customStatsState.categoryKeys);
+    const allKeys = [];
+    for (const g of tree) {
+      if (g.hasChildren) {
+        allKeys.push(g.key);
+        for (const ch of g.children) allKeys.push(ch.key);
+      } else {
+        allKeys.push(g.key);
+      }
+    }
+    customStatsState.categoryKeys = Array.from(new Set(allKeys));
+    onCustomFilterChanged();
+  });
+
+  document.getElementById('btnCustomCatClear')?.addEventListener('click', () => {
+    customStatsState.categoryKeys = [];
+    onCustomFilterChanged();
+  });
+
+  // Category 2-level checkbox tree changes (delegated)
+  document.getElementById('customCatTreeMount')?.addEventListener('change', (e) => {
+    const cb = e.target;
+    if (!cb || cb.type !== 'checkbox') return;
+    const set = new Set(customStatsState.categoryKeys);
+
+    if (cb.dataset.customCatParent) {
+      let groupKeys = [];
+      try {
+        groupKeys = JSON.parse(cb.dataset.groupKeys || '[]');
+      } catch {
+        groupKeys = [cb.dataset.customCatParent];
+      }
+      if (cb.checked) {
+        for (const k of groupKeys) set.add(k);
+      } else {
+        for (const k of groupKeys) set.delete(k);
+      }
+    } else if (cb.dataset.customCatKey) {
+      const k = cb.dataset.customCatKey;
+      if (cb.checked) set.add(k);
+      else set.delete(k);
+    }
+
+    customStatsState.categoryKeys = Array.from(set);
+    onCustomFilterChanged();
+  });
+
+  // `#Tag` OR / AND / CMB toggle
+  document.getElementById('customTagModePills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tag-mode]');
+    if (!btn) return;
+    const nextMode = btn.dataset.tagMode === 'and' ? 'and' : (btn.dataset.tagMode === 'cmb' ? 'cmb' : 'or');
+    if (customStatsState.tagMode === nextMode) return;
+    customStatsState.tagMode = nextMode;
+    if (nextMode === 'cmb') {
+      if (!customStatsState.tagGroups || customStatsState.tagGroups.length === 0) {
+        const id = `grp_${Date.now()}`;
+        customStatsState.tagGroups = [{ id, name: '', logic: 'or', tags: [...customStatsState.tags] }];
+        customStatsState.activeCmbGroupId = id;
+      } else {
+        ensureActiveCmbGroup();
+      }
+    }
+    onCustomFilterChanged();
+  });
+
+  // CMB Group Builder interactions (add group, select active group, rename, logic toggle, delete group, remove tag)
+  document.getElementById('btnAddCmbGroup')?.addEventListener('click', () => {
+    const id = `grp_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    customStatsState.tagGroups = [...(customStatsState.tagGroups || []), { id, name: '', logic: 'or', tags: [] }];
+    customStatsState.activeCmbGroupId = id;
+    onCustomFilterChanged();
+  });
+
+  const cmbGroupsMount = document.getElementById('customCmbGroupsMount');
+  cmbGroupsMount?.addEventListener('click', (e) => {
+    const rmTagBtn = e.target.closest('[data-cmb-rm-tag]');
+    if (rmTagBtn) {
+      e.stopPropagation();
+      const gid = rmTagBtn.dataset.cmbRmGroup;
+      const lower = rmTagBtn.dataset.cmbRmTag.toLowerCase();
+      customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
+        g.id === gid ? { ...g, tags: g.tags.filter((t) => t.toLowerCase() !== lower) } : g
+      );
+      onCustomFilterChanged();
+      return;
+    }
+    const delGrpBtn = e.target.closest('[data-cmb-del-group]');
+    if (delGrpBtn) {
+      e.stopPropagation();
+      const gid = delGrpBtn.dataset.cmbDelGroup;
+      customStatsState.tagGroups = customStatsState.tagGroups.filter((g) => g.id !== gid);
+      if (customStatsState.activeCmbGroupId === gid) {
+        customStatsState.activeCmbGroupId = customStatsState.tagGroups[0]?.id || null;
+      }
+      onCustomFilterChanged();
+      return;
+    }
+    const logicBtn = e.target.closest('[data-cmb-logic-group]');
+    if (logicBtn) {
+      e.stopPropagation();
+      const gid = logicBtn.dataset.cmbLogicGroup;
+      const nextLogic = logicBtn.dataset.cmbLogic === 'and' ? 'and' : 'or';
+      customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
+        g.id === gid ? { ...g, logic: nextLogic } : g
+      );
+      onCustomFilterChanged();
+      return;
+    }
+    const card = e.target.closest('[data-cmb-select-group]');
+    if (card) {
+      const gid = card.dataset.cmbSelectGroup;
+      if (customStatsState.activeCmbGroupId !== gid) {
+        customStatsState.activeCmbGroupId = gid;
+        renderCustomStatsFilterPanel(statsState.snapshot, customStatsState.computed);
+      }
+    }
+  });
+
+  cmbGroupsMount?.addEventListener('change', (e) => {
+    const input = e.target.closest('[data-cmb-name-group]');
+    if (!input) return;
+    const gid = input.dataset.cmbNameGroup;
+    const val = (input.value || '').trim().slice(0, 24);
+    customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
+      g.id === gid ? { ...g, name: val } : g
+    );
+    onCustomFilterChanged();
+  });
+
+  // Self-input `#Tag` add helper (targets active CMB group in CMB mode)
+  const addCustomTagFromInput = () => {
+    const input = document.getElementById('customTagInput');
+    if (!input) return;
+    const clean = statsCharts.normalizeTagInput(input.value);
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (customStatsState.tagMode === 'cmb') {
+      const grp = ensureActiveCmbGroup();
+      const exists = grp.tags.some((t) => t.toLowerCase() === lower);
+      input.value = '';
+      if (!exists) {
+        customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
+          g.id === grp.id ? { ...g, tags: [...g.tags, clean] } : g
+        );
+        onCustomFilterChanged();
+      }
+      return;
+    }
+    const exists = customStatsState.tags.some((t) => t.toLowerCase() === lower);
+    if (!exists) {
+      customStatsState.tags = [...customStatsState.tags, clean];
+      input.value = '';
+      onCustomFilterChanged();
+    } else {
+      input.value = '';
+    }
+  };
+
+  document.getElementById('btnAddCustomTag')?.addEventListener('click', addCustomTagFromInput);
+  document.getElementById('customTagInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addCustomTagFromInput();
+    }
+  });
+
+  // Single-row `#Tag` chips toggle (delegated) + mouse wheel horizontal scroll
+  const customTagChipsMount = document.getElementById('customTagChipsMount');
+  customTagChipsMount?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-custom-tag]');
+    if (!chip) return;
+    const tag = chip.dataset.customTag;
+    const lower = tag.toLowerCase();
+    if (customStatsState.tagMode === 'cmb') {
+      const grp = ensureActiveCmbGroup();
+      const exists = grp.tags.some((t) => t.toLowerCase() === lower);
+      customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
+        g.id === grp.id
+          ? {
+              ...g,
+              tags: exists ? g.tags.filter((t) => t.toLowerCase() !== lower) : [...g.tags, tag]
+            }
+          : g
+      );
+      onCustomFilterChanged();
+      return;
+    }
+    const idx = customStatsState.tags.findIndex((t) => t.toLowerCase() === lower);
+    if (idx >= 0) {
+      customStatsState.tags = customStatsState.tags.filter((_, i) => i !== idx);
+    } else {
+      customStatsState.tags = [...customStatsState.tags, tag];
+    }
+    onCustomFilterChanged();
+  });
+  customTagChipsMount?.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      customTagChipsMount.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  // Presets: open save row, confirm save, cancel, apply, delete
+  const presetSaveRow = document.getElementById('customPresetSaveRow');
+  const presetNameInput = document.getElementById('customPresetNameInput');
+
+  document.getElementById('btnToggleSavePreset')?.addEventListener('click', () => {
+    if (customStatsState.categoryKeys.length === 0 && getEffectiveCustomTagCount() === 0) {
+      showToast('請先選擇分類或 #標籤，再儲存常用條件');
+      return;
+    }
+    if (!presetSaveRow) return;
+    const isHidden = presetSaveRow.classList.contains('hidden');
+    presetSaveRow.classList.toggle('hidden', !isHidden);
+    if (isHidden && presetNameInput) {
+      presetNameInput.value = '';
+      presetNameInput.focus();
+    }
+  });
+
+  const confirmSavePreset = () => {
+    const name = (presetNameInput?.value || '').trim().slice(0, 30);
+    if (!name) {
+      showToast('請輸入條件名稱');
+      presetNameInput?.focus();
+      return;
+    }
+    const newPreset = {
+      id: `preset_${Date.now()}`,
+      name,
+      categoryKeys: [...customStatsState.categoryKeys],
+      tags: [...customStatsState.tags],
+      tagMode: customStatsState.tagMode,
+      tagGroups: statsCharts.normalizeTagGroups(customStatsState.tagGroups),
+      createdAt: new Date().toISOString()
+    };
+    customStatsState.presets = [newPreset, ...customStatsState.presets].slice(0, 20);
+    customStatsState.activePresetId = newPreset.id;
+    statsCharts.saveCustomStatsPresets(customStatsState.presets);
+    presetSaveRow?.classList.add('hidden');
+    renderCustomStatsPresets();
+    showToast(`已儲存常用條件「${name}」`);
+  };
+
+  document.getElementById('btnConfirmSavePreset')?.addEventListener('click', confirmSavePreset);
+  document.getElementById('btnCancelSavePreset')?.addEventListener('click', () => {
+    presetSaveRow?.classList.add('hidden');
+  });
+  presetNameInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmSavePreset();
+    } else if (e.key === 'Escape') {
+      presetSaveRow?.classList.add('hidden');
+    }
+  });
+
+  // Main search OR / AND toggle (desktop & mobile synced)
+  const bindSearchModePills = (elId) => {
+    document.getElementById(elId)?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-search-mode]');
+      if (!btn) return;
+      const next = btn.dataset.searchMode === 'and' ? 'and' : 'or';
+      if (searchMode === next) return;
+      searchMode = next;
+      syncMobileFilterControls();
+      refreshTasks();
+    });
+  };
+  bindSearchModePills('desktopSearchModePills');
+  bindSearchModePills('mobileSearchModePills');
+
+  // Confirm delete preset modal
+  let pendingDeletePresetId = null;
+  const confirmDelPresetModal = document.getElementById('confirmDeletePresetModal');
+  const confirmDelPresetMsg = document.getElementById('confirmDeletePresetMessage');
+  const closeConfirmDelPresetModal = () => {
+    pendingDeletePresetId = null;
+    confirmDelPresetModal?.classList.add('hidden');
+  };
+  document.getElementById('btnCancelDeletePreset')?.addEventListener('click', closeConfirmDelPresetModal);
+  confirmDelPresetModal?.addEventListener('click', (e) => {
+    if (e.target === confirmDelPresetModal) closeConfirmDelPresetModal();
+  });
+  document.getElementById('btnConfirmDeletePreset')?.addEventListener('click', () => {
+    if (!pendingDeletePresetId) {
+      closeConfirmDelPresetModal();
+      return;
+    }
+    const target = customStatsState.presets.find((p) => p.id === pendingDeletePresetId);
+    const id = pendingDeletePresetId;
+    customStatsState.presets = customStatsState.presets.filter((p) => p.id !== id);
+    if (customStatsState.activePresetId === id) customStatsState.activePresetId = null;
+    statsCharts.saveCustomStatsPresets(customStatsState.presets);
+    renderCustomStatsPresets();
+    closeConfirmDelPresetModal();
+    if (target) showToast(`已刪除常用條件「${target.name}」`);
+  });
+
+  const presetChipsEl = document.getElementById('customPresetChips');
+  presetChipsEl?.addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-del-preset]');
+    if (delBtn) {
+      const id = delBtn.dataset.delPreset;
+      const target = customStatsState.presets.find((p) => p.id === id);
+      if (!target) return;
+      pendingDeletePresetId = id;
+      if (confirmDelPresetMsg) {
+        confirmDelPresetMsg.textContent = `是否刪除常用條件「${target.name}」？`;
+      }
+      confirmDelPresetModal?.classList.remove('hidden');
+      return;
+    }
+    const applyBtn = e.target.closest('[data-apply-preset]');
+    if (applyBtn) {
+      const id = applyBtn.dataset.applyPreset;
+      const preset = customStatsState.presets.find((p) => p.id === id);
+      if (!preset) return;
+      customStatsState.categoryKeys = [...preset.categoryKeys];
+      customStatsState.tags = [...preset.tags];
+      customStatsState.tagMode = preset.tagMode === 'and' ? 'and' : (preset.tagMode === 'cmb' ? 'cmb' : 'or');
+      customStatsState.tagGroups = statsCharts.normalizeTagGroups(preset.tagGroups || []);
+      customStatsState.activeCmbGroupId = customStatsState.tagGroups[0]?.id || null;
+      customStatsState.activePresetId = preset.id;
+      customStatsState.activeCatSlice = -1;
+      customStatsState.activeTagSlice = -1;
+      customStatsState.activeTrendIdx = -1;
+      if (window.matchMedia('(max-width: 900px)').matches) {
+        customStatsState.filterExpanded = false;
+      }
+      persistCustomFilterState();
+      renderCustomStatsSection();
+    }
+  });
+  presetChipsEl?.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      presetChipsEl.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  // Custom Donut metric switcher & mobile donut dimension switcher
+  document.getElementById('customDonutMetricPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-custom-donut-metric]');
+    if (!btn) return;
+    customStatsState.donutMetric = btn.dataset.customDonutMetric;
+    customStatsState.activeCatSlice = -1;
+    customStatsState.activeTagSlice = -1;
+    document.querySelectorAll('#customDonutMetricPills [data-custom-donut-metric]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.customDonutMetric === customStatsState.donutMetric);
+    });
+    renderCustomStatsDonuts();
+  });
+
+  document.getElementById('customMobileDonutTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-custom-donut-tab]');
+    if (!btn) return;
+    customStatsState.mobileDonutTab = btn.dataset.customDonutTab;
+    const sec = document.getElementById('statsCustomSection');
+    if (sec) sec.dataset.customDonutTab = customStatsState.mobileDonutTab;
+    document.querySelectorAll('#customMobileDonutTabs [data-custom-donut-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.customDonutTab === customStatsState.mobileDonutTab);
+    });
+  });
+
+  // Custom Donut slice hover / click highlight
+  const customDonutsGrid = document.getElementById('customDonutsGrid');
+  if (customDonutsGrid) {
+    customDonutsGrid.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-slice-idx]');
+      if (!target) return;
+      const chart = target.dataset.chart;
+      const idx = Number(target.dataset.sliceIdx);
+      if (chart === 'custom-cat') {
+        customStatsState.activeCatSlice = customStatsState.activeCatSlice === idx ? -1 : idx;
+      } else if (chart === 'custom-tag') {
+        customStatsState.activeTagSlice = customStatsState.activeTagSlice === idx ? -1 : idx;
+      }
+      renderCustomStatsDonuts();
+    });
+    customDonutsGrid.addEventListener('mouseover', (e) => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      const target = e.target.closest('[data-slice-idx]');
+      if (!target) return;
+      const chart = target.dataset.chart;
+      const idx = Number(target.dataset.sliceIdx);
+      if (chart === 'custom-cat' && customStatsState.activeCatSlice !== idx) {
+        customStatsState.activeCatSlice = idx;
+        renderCustomStatsDonuts();
+      } else if (chart === 'custom-tag' && customStatsState.activeTagSlice !== idx) {
+        customStatsState.activeTagSlice = idx;
+        renderCustomStatsDonuts();
+      }
+    });
+    customDonutsGrid.addEventListener('mouseleave', () => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      if (customStatsState.activeCatSlice !== -1 || customStatsState.activeTagSlice !== -1) {
+        customStatsState.activeCatSlice = -1;
+        customStatsState.activeTagSlice = -1;
+        renderCustomStatsDonuts();
+      }
+    });
+  }
+
+  // Custom Trend view (total / multi), dimension (category / tag), metric (focus / completed)
+  document.getElementById('customTrendViewPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-custom-trend-view]');
+    if (!btn) return;
+    customStatsState.trendView = btn.dataset.customTrendView;
+    customStatsState.activeTrendIdx = -1;
+    renderCustomStatsTrend();
+  });
+
+  document.getElementById('customTrendDimPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-custom-trend-dim]');
+    if (!btn) return;
+    customStatsState.trendDim = btn.dataset.customTrendDim;
+    customStatsState.activeTrendIdx = -1;
+    renderCustomStatsTrend();
+  });
+
+  document.getElementById('customTrendMetricPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-custom-trend-metric]');
+    if (!btn) return;
+    customStatsState.trendMetric = btn.dataset.customTrendMetric;
+    customStatsState.activeTrendIdx = -1;
+    renderCustomStatsTrend();
+  });
+
+  // Custom Trend chart hover / click tooltip (supports both total & multi-line hit attrs)
+  const customTrendMount = document.getElementById('customTrendChartMount');
+  if (customTrendMount) {
+    const selectCustomTrendPoint = (e) => {
+      const hit = e.target.closest('[data-custom-trend-idx], [data-trend-idx]');
+      if (!hit) return;
+      const raw = hit.dataset.customTrendIdx !== undefined ? hit.dataset.customTrendIdx : hit.dataset.trendIdx;
+      const idx = Number(raw);
+      if (customStatsState.activeTrendIdx !== idx) {
+        customStatsState.activeTrendIdx = idx;
+        renderCustomStatsTrend();
+      }
+    };
+    customTrendMount.addEventListener('click', selectCustomTrendPoint);
+    customTrendMount.addEventListener('mouseover', (e) => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      selectCustomTrendPoint(e);
+    });
+    customTrendMount.addEventListener('mouseleave', () => {
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      if (customStatsState.activeTrendIdx !== -1) {
+        customStatsState.activeTrendIdx = -1;
+        renderCustomStatsTrend();
+      }
+    });
+  }
+
   // Mobile Bottom Sheet swipe-down to close for Stats Modal
   const statsCardEl = document.getElementById('statsModalCard');
   const statsBodyEl = document.getElementById('statsModalBody');
@@ -4633,7 +5748,7 @@ async function init() {
   const catAllBtn = document.getElementById('catChipAll');
   if (catAllBtn) {
     catAllBtn.addEventListener('click', () => {
-      selectedCategoryFilter = null;
+      selectedCategoryFilters.clear();
       renderCategoryUI();
       refreshTasks();
     });
