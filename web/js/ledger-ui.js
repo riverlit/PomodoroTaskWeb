@@ -455,8 +455,14 @@ export function createLedgerUI(deps) {
 
             <!-- Conditional Reminder Days (when status === 'planned') -->
             <div class="field hidden" id="ldRemindWrap">
-              <label for="ldRemindDays">提前提醒（到期前幾天顯示待繳提醒）</label>
-              <input type="number" id="ldRemindDays" min="0" max="365" inputmode="numeric" placeholder="例：3（留空＝到期當天提醒）">
+              <label for="ldRemindDays">提前提醒</label>
+              <div class="est-input-wrap full-width">
+                <input type="number" id="ldRemindDays" class="est-input detail-est-desktop" min="0" max="365" inputmode="numeric" placeholder="不提示（0＝當天）">
+                <button type="button" id="ldRemindTrigger" class="est-touch-trigger" aria-haspopup="listbox" aria-expanded="false" title="點選或長按上下滑動選擇提前提醒時間">
+                  <span id="ldRemindTriggerText">當天</span>
+                  <span class="cs-caret" aria-hidden="true">▾</span>
+                </button>
+              </div>
             </div>
 
             <!-- Row 4: Colored-Dot Category Dropdown (matches Task .custom-select) -->
@@ -491,7 +497,7 @@ export function createLedgerUI(deps) {
             <div class="field-row">
               <button type="button" class="btn danger sm hidden" id="btnLdDelete">🗑 刪除</button>
               <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄">📋 另存新紀錄</button>
-              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">✓ 已繳費</button>
+              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">轉已實</button>
             </div>
             <button type="submit" class="btn primary" id="btnLdSave">儲存變更</button>
           </div>
@@ -868,6 +874,7 @@ export function createLedgerUI(deps) {
         state.drawerStatus = btn.dataset.ldStatus === 'planned' ? 'planned' : 'actual';
         syncDrawerStatusUI();
         syncDrawerRepeatUI();
+        syncInstallmentTriggers();
       });
     });
     $('ldCurrency').addEventListener('change', (e) => {
@@ -892,8 +899,10 @@ export function createLedgerUI(deps) {
     $('ldRepeatMaxCount').addEventListener('change', syncInstallmentTriggers);
     $('ldRepeatCurrentIndex').addEventListener('input', syncInstallmentTriggers);
     $('ldRepeatCurrentIndex').addEventListener('change', syncInstallmentTriggers);
+    $('ldRemindDays').addEventListener('input', syncInstallmentTriggers);
+    $('ldRemindDays').addEventListener('change', syncInstallmentTriggers);
 
-    // Tap + Long-press touch slide pickers for installment max count & current index
+    // Tap + Long-press touch slide pickers for installment max count, current index & reminder days
     wireEstStyleTouchTrigger({
       trigEl: $('ldRepeatMaxTrigger'),
       inputEl: $('ldRepeatMaxCount'),
@@ -926,6 +935,37 @@ export function createLedgerUI(deps) {
         const opts = [];
         for (let i = 1; i <= upper; i++) opts.push({ value: String(i), label: `第 ${i} 期` });
         return opts;
+      }
+    });
+    wireEstStyleTouchTrigger({
+      trigEl: $('ldRemindTrigger'),
+      inputEl: $('ldRemindDays'),
+      getOptions: () => [
+        { value: '', label: '不提示' },
+        { value: '0', label: '當天' },
+        { value: '1', label: '前一天' },
+        { value: '2', label: '前二天' },
+        { value: '3', label: '前三天' },
+        { value: '4', label: '前四天' },
+        { value: '5', label: '前五天' },
+        { value: '6', label: '前六天' },
+        { value: '7', label: '前七天' },
+        { value: '14', label: '前 14 天' },
+        { value: '30', label: '前 30 天' },
+        { value: '__manual__', label: '手動輸入…' }
+      ],
+      onManualPrompt: () => {
+        const cur = $('ldRemindDays').value.trim();
+        const raw = window.prompt('請輸入提前提醒天數（0 為當天，1～365 為前 N 天，留空為不提示）：', cur);
+        if (raw === null) return;
+        const t = raw.trim();
+        if (!t) {
+          $('ldRemindDays').value = '';
+        } else {
+          const n = Math.max(0, Math.min(365, Math.round(Number(t))));
+          if (Number.isFinite(n)) $('ldRemindDays').value = String(n);
+        }
+        syncInstallmentTriggers();
       }
     });
 
@@ -1026,8 +1066,8 @@ export function createLedgerUI(deps) {
 
     $('btnLdMarkPaid').addEventListener('click', async () => {
       if (!state.editingId) return;
-      await handleMarkPaid(state.editingId);
-      closeDrawer();
+      const done = await handleMarkPaid(state.editingId);
+      if (done) closeDrawer();
     });
 
     // Mobile Filter Sheet
@@ -1359,6 +1399,25 @@ export function createLedgerUI(deps) {
     });
   }
 
+  function formatRemindDaysLabel(rawVal) {
+    const s = String(rawVal ?? '').trim();
+    if (!s) return '不提示';
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) return '不提示';
+    const d = Math.round(n);
+    const fixed = {
+      0: '當天',
+      1: '前一天',
+      2: '前二天',
+      3: '前三天',
+      4: '前四天',
+      5: '前五天',
+      6: '前六天',
+      7: '前七天'
+    };
+    return fixed[d] || `前 ${d} 天`;
+  }
+
   function syncInstallmentTriggers() {
     const maxInput = $('ldRepeatMaxCount');
     const maxText = $('ldRepeatMaxTriggerText');
@@ -1371,6 +1430,11 @@ export function createLedgerUI(deps) {
     if (curInput && curText) {
       const rawCur = curInput.value.trim() || '1';
       curText.textContent = `第 ${rawCur} 期`;
+    }
+    const remInput = $('ldRemindDays');
+    const remText = $('ldRemindTriggerText');
+    if (remInput && remText) {
+      remText.textContent = formatRemindDaysLabel(remInput.value);
     }
   }
 
@@ -1858,7 +1922,9 @@ export function createLedgerUI(deps) {
     $('ldRepeatInterval').value = entry ? (entry.repeatInterval || 30) : 30;
     $('ldRepeatMaxCount').value = entry && entry.repeatMaxCount != null ? String(entry.repeatMaxCount) : '';
     $('ldRepeatCurrentIndex').value = entry && entry.repeatCurrentIndex != null ? String(entry.repeatCurrentIndex) : '';
-    $('ldRemindDays').value = entry && entry.remindDaysBefore != null ? String(entry.remindDaysBefore) : '';
+    $('ldRemindDays').value = (!entry || entry.status !== 'planned')
+      ? '0'
+      : (entry.remindDaysBefore != null ? String(entry.remindDaysBefore) : '');
 
     syncDrawerTypeUI(entry ? (entry.categoryId ?? null) : null);
     syncDrawerRepeatUI();
@@ -2233,6 +2299,28 @@ export function createLedgerUI(deps) {
   }
 
   async function handleMarkPaid(id) {
+    const entry = (state.lastResult?.entries || []).find((x) => x.id === id)
+      || (state.lastResult?.dueReminders || []).find((x) => x.id === id);
+    const disp = entry ? getCategoryDisplay(entry.categoryId) : null;
+    const sign = entry?.entryType === 'income' ? '+' : '-';
+    const summary = entry
+      ? `${disp.fullName} ${sign}${currencyPrefix(entry.currency)}${formatAmount(entry.amount)}`
+      : '此筆預約';
+    const isRepeat = Boolean(entry && entry.repeatRule && entry.repeatRule !== 'none');
+    const msg = isRepeat
+      ? `確認將此筆預約轉為已實收支？\n${summary}（日期將更新為今天，並自動產生下一期預約）`
+      : `確認將此筆預約轉為已實收支？\n${summary}（日期將更新為今天）`;
+
+    if (typeof confirmAction === 'function') {
+      const ok = await confirmAction({
+        message: msg,
+        backLabel: '取消',
+        okLabel: '確認轉已實',
+        okClass: 'primary'
+      });
+      if (!ok) return false;
+    }
+
     try {
       const today = getTodayStr();
       const { nextEntry } = await db.markLedgerEntryPaid(id, today);
@@ -2240,13 +2328,15 @@ export function createLedgerUI(deps) {
         const idxText = nextEntry.repeatMaxCount
           ? `（第 ${nextEntry.repeatCurrentIndex}/${nextEntry.repeatMaxCount} 期）`
           : '';
-        showToast(`已標記為已繳費 ✓ 並自動產生下一期 ${nextEntry.entryDate}${idxText}`);
+        showToast(`已轉為已實收支 ✓ 並自動產生下一期 ${nextEntry.entryDate}${idxText}`);
       } else {
-        showToast('已標記為已實收支 ✓');
+        showToast('已轉為已實收支 ✓');
       }
       await refresh();
+      return true;
     } catch (err) {
       showToast(err.message || '操作失敗');
+      return false;
     }
   }
 
@@ -2995,7 +3085,7 @@ export function createLedgerUI(deps) {
               </div>
               <div class="ledger-reminder-right">
                 <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
-                <button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">✓ 已繳費</button>
+                <button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">轉已實</button>
               </div>
             </div>
           `;
@@ -3136,7 +3226,7 @@ export function createLedgerUI(deps) {
                     </div>
                   </div>
                   <div class="ledger-row-right">
-                    ${isPlanned ? `<button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">✓ 已繳費</button>` : ''}
+                    ${isPlanned ? `<button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">轉已實</button>` : ''}
                     <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
                   </div>
                 </div>

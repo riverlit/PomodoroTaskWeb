@@ -519,6 +519,8 @@ button.btn.sm {
   font-weight: 500;
   color: var(--text);
   text-align: center;
+  white-space: pre-line;
+  line-height: 1.5;
 }
 
 .confirm-modal-actions {
@@ -6842,6 +6844,18 @@ body.is-dragging-ledger * {
 
 .ledger-amt.income {
   color: #059669;
+}
+
+.ledger-row.is-planned .ledger-amt.expense,
+.ledger-reminder-row .ledger-amt.expense {
+  color: #e88b8b;
+  font-weight: 600;
+}
+
+.ledger-row.is-planned .ledger-amt.income,
+.ledger-reminder-row .ledger-amt.income {
+  color: #6bc4a2;
+  font-weight: 600;
 }
 
 .btn.success {

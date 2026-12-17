@@ -2329,7 +2329,7 @@ function finishCatManageConfirm(result) {
   if (typeof res === 'function') res(Boolean(result));
 }
 
-function openCatManageConfirm({ message, okLabel = '確認', okClass = 'primary' } = {}) {
+function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '確認', okClass = 'primary' } = {}) {
   const modal = document.getElementById('confirmCatManageModal');
   const msgEl = document.getElementById('confirmCatManageMessage');
   const backBtn = document.getElementById('btnConfirmCatManageBack');
@@ -2352,6 +2352,7 @@ function openCatManageConfirm({ message, okLabel = '確認', okClass = 'primary'
   }
   if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
   msgEl.textContent = message || '';
+  backBtn.textContent = backLabel;
   okBtn.textContent = okLabel;
   okBtn.className = `btn ${okClass}`;
   modal.classList.remove('hidden');

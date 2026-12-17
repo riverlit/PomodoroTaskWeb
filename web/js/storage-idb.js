@@ -3589,9 +3589,11 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
   const dueReminders = activeEntries
     .filter((e) => {
       if (e.status !== 'planned') return false;
+      if (e.remindDaysBefore == null) return false;
+      const remindDays = Number(e.remindDaysBefore);
+      if (!Number.isFinite(remindDays) || remindDays < 0) return false;
       const d = parseYmd(e.entryDate);
       if (!d) return false;
-      const remindDays = e.remindDaysBefore != null ? Number(e.remindDaysBefore) : 0;
       const thresholdStr = formatYmd(addDays(todayObj, remindDays));
       return e.entryDate <= thresholdStr;
     })
