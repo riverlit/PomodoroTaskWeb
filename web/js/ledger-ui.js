@@ -33,6 +33,134 @@ function currencyPrefix(cur) {
   return map[cur] || `${cur} `;
 }
 
+function normalizeCalcInput(raw) {
+  return String(raw ?? '')
+    .replace(/[\s,，]/g, '')
+    .replace(/[×xX✕✖]/g, '*')
+    .replace(/[÷／]/g, '/')
+    .replace(/＋/g, '+')
+    .replace(/[－−—]/g, '-');
+}
+
+function hasCalcOperator(raw) {
+  const expr = normalizeCalcInput(raw);
+  if (!expr) return false;
+  const body = (expr[0] === '-' || expr[0] === '+') ? expr.slice(1) : expr;
+  return /[+\-*/]/.test(body);
+}
+
+function formatPrettyExpr(raw) {
+  const expr = normalizeCalcInput(raw);
+  if (!expr) return '0';
+  let out = '';
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if ((ch === '+' || ch === '-' || ch === '*' || ch === '/') && i > 0) {
+      const dispOp = ch === '*' ? '×' : (ch === '/' ? '÷' : ch);
+      out += ` ${dispOp} `;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function evaluateCalcExpression(raw, { allowTrailingOp = true } = {}) {
+  let expr = normalizeCalcInput(raw);
+  if (allowTrailingOp) {
+    expr = expr.replace(/[+\-*/]+$/, '');
+  }
+  if (!expr) return { ok: false, empty: true, error: '請輸入金額' };
+  if (/[^0-9.+\-*/]/.test(expr)) {
+    return { ok: false, error: '金額算式格式不正確' };
+  }
+
+  const tokens = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/') {
+      tokens.push({ type: 'op', value: ch });
+      i++;
+    } else {
+      let numStr = '';
+      let dotCount = 0;
+      while (i < expr.length && (/[0-9]/.test(expr[i]) || expr[i] === '.')) {
+        if (expr[i] === '.') {
+          dotCount += 1;
+          if (dotCount > 1) return { ok: false, error: '金額小數點格式不正確' };
+        }
+        numStr += expr[i];
+        i++;
+      }
+      if (!numStr || numStr === '.') return { ok: false, error: '金額算式格式不正確' };
+      const numVal = Number(numStr);
+      if (!Number.isFinite(numVal)) return { ok: false, error: '金額數值無效' };
+      tokens.push({ type: 'num', value: numVal });
+    }
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos] || null;
+  const consume = () => tokens[pos++];
+
+  const parseFactor = () => {
+    const tok = peek();
+    if (!tok) return { ok: false, error: '金額算式未完成' };
+    if (tok.type === 'op' && (tok.value === '+' || tok.value === '-')) {
+      consume();
+      const inner = parseFactor();
+      if (!inner.ok) return inner;
+      return { ok: true, value: tok.value === '-' ? -inner.value : inner.value };
+    }
+    if (tok.type === 'num') {
+      consume();
+      return { ok: true, value: tok.value };
+    }
+    return { ok: false, error: '金額算式格式不正確' };
+  };
+
+  const parseTerm = () => {
+    let left = parseFactor();
+    if (!left.ok) return left;
+    while (peek() && peek().type === 'op' && (peek().value === '*' || peek().value === '/')) {
+      const op = consume().value;
+      const right = parseFactor();
+      if (!right.ok) return right;
+      if (op === '*') {
+        left = { ok: true, value: left.value * right.value };
+      } else {
+        if (Math.abs(right.value) < 1e-12) {
+          return { ok: false, error: '除數不可為 0' };
+        }
+        left = { ok: true, value: left.value / right.value };
+      }
+    }
+    return left;
+  };
+
+  const parseExpr = () => {
+    let left = parseTerm();
+    if (!left.ok) return left;
+    while (peek() && peek().type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const right = parseTerm();
+      if (!right.ok) return right;
+      left = { ok: true, value: op === '+' ? left.value + right.value : left.value - right.value };
+    }
+    return left;
+  };
+
+  const res = parseExpr();
+  if (!res.ok) return res;
+  if (pos < tokens.length) return { ok: false, error: '金額算式格式不正確' };
+  if (!Number.isFinite(res.value)) return { ok: false, error: '金額計算結果超出範圍' };
+
+  const rounded = Math.round((res.value + Number.EPSILON) * 100) / 100;
+  const cleanVal = Object.is(rounded, -0) ? 0 : rounded;
+  return { ok: true, value: cleanVal, formatted: String(cleanVal) };
+}
+
 function addDaysYmd(ymd, delta) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
   const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
@@ -112,7 +240,9 @@ export function createLedgerUI(deps) {
     drawerType: 'expense',
     drawerStatus: 'actual',
     drawerCategoryId: null,
+    drawerCatExpanded: false,
     drawerNotesReadonly: false,
+    calcOpen: false,
     // Category modal state
     catModalOpen: false,
     catModalKind: 'expense',
@@ -389,11 +519,31 @@ export function createLedgerUI(deps) {
               </div>
             </div>
 
-            <!-- Row 2: Unified Amount + Divider + (Optional Custom Currency) + Currency Select -->
+            <!-- Row 2: Collapsible Single-select Category Chips (expanded on create, collapsed on edit) -->
+            <div class="field filter-collapsible ledger-drawer-cat-collapsible" id="ldCatSection">
+              <button type="button" class="filter-collapse-head" id="btnToggleLdCat" aria-expanded="false">
+                <span class="filter-section-label">帳本分類</span>
+                <span class="filter-collapse-summary">
+                  <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                  <span class="filter-collapse-val" id="ldCatSummary">未分類</span>
+                </span>
+              </button>
+              <div class="filter-collapse-body hidden" id="ldCatBody">
+                <div class="filter-category-chips ledger-drawer-cat-chips" id="ldCatChips"></div>
+                <div class="ledger-drawer-cat-foot">
+                  <button type="button" class="filter-manage-link" id="btnLdManageCats">+ 管理分類</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 3: Unified Amount + Calc Toggle (Desktop) + Divider + (Optional Custom Currency) + Currency Select -->
             <div class="field">
               <label for="ldAmount">金額與幣別</label>
               <div class="ledger-unified-amount-box" id="ldUnifiedAmountBox">
-                <input type="text" id="ldAmount" class="ledger-unified-amount-input" inputmode="decimal" autocomplete="off" placeholder="0" required>
+                <input type="text" id="ldAmount" class="ledger-unified-amount-input" autocomplete="off" placeholder="0">
+                <button type="button" class="ledger-calc-toggle-btn" id="btnLdCalcToggle" title="開啟計算機鍵盤" aria-label="開啟計算機鍵盤">
+                  <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/><line x1="8" y1="19" x2="8.01" y2="19"/><line x1="12" y1="19" x2="16" y2="19"/></svg>
+                </button>
                 <span class="ledger-unified-divider" aria-hidden="true"></span>
                 <input type="text" id="ldCurrencyCustom" class="ledger-unified-custom-cur hidden" maxlength="8" autocomplete="off" placeholder="代碼">
                 <select id="ldCurrency" class="ledger-unified-cur-select" aria-label="幣別"></select>
@@ -463,12 +613,6 @@ export function createLedgerUI(deps) {
                   <span class="cs-caret" aria-hidden="true">▾</span>
                 </button>
               </div>
-            </div>
-
-            <!-- Row 4: Colored-Dot Category Dropdown (matches Task .custom-select) -->
-            <div class="field">
-              <label>帳本分類（非必選）</label>
-              <div class="custom-select full-width" id="ldCatDropdown"></div>
             </div>
 
             <!-- Row 5: RefCode / #Tags (matches Task .ref-tag-suggestions horizontal scroll) -->
@@ -629,10 +773,44 @@ export function createLedgerUI(deps) {
       <!-- 1-Tap Ledger Date Picker Calendar Popover (portaled to body) -->
       <div class="popover-backdrop ledger-date-backdrop hidden" id="ledgerDatePopoverBackdrop"></div>
       <div class="schedule-popover ledger-date-popover hidden" id="ledgerDatePopover" role="dialog" aria-label="選擇收支日期"></div>
+
+      <!-- Built-in Arithmetic Calculator Keypad (portaled to body) -->
+      <div class="ledger-calc-keypad hidden" id="ledgerCalcKeypad" role="region" aria-label="金額計算機鍵盤">
+        <div class="ledger-calc-bar">
+          <span class="ledger-calc-expr" id="ldCalcExprPreview">0</span>
+          <span class="ledger-calc-preview" id="ldCalcResultPreview"></span>
+          <button type="button" class="ledger-calc-close" id="btnLdCalcClose" aria-label="收起計算機" title="收起鍵盤">▾</button>
+        </div>
+        <div class="ledger-calc-grid">
+          <button type="button" class="calc-key calc-key-util" data-calc-key="C">C</button>
+          <button type="button" class="calc-key calc-key-op" data-calc-key="/">÷</button>
+          <button type="button" class="calc-key calc-key-op" data-calc-key="*">×</button>
+          <button type="button" class="calc-key calc-key-util" data-calc-key="BS" aria-label="倒退">⌫</button>
+
+          <button type="button" class="calc-key" data-calc-key="7">7</button>
+          <button type="button" class="calc-key" data-calc-key="8">8</button>
+          <button type="button" class="calc-key" data-calc-key="9">9</button>
+          <button type="button" class="calc-key calc-key-op" data-calc-key="-">−</button>
+
+          <button type="button" class="calc-key" data-calc-key="4">4</button>
+          <button type="button" class="calc-key" data-calc-key="5">5</button>
+          <button type="button" class="calc-key" data-calc-key="6">6</button>
+          <button type="button" class="calc-key calc-key-op" data-calc-key="+">+</button>
+
+          <button type="button" class="calc-key" data-calc-key="1">1</button>
+          <button type="button" class="calc-key" data-calc-key="2">2</button>
+          <button type="button" class="calc-key" data-calc-key="3">3</button>
+          <button type="button" class="calc-key calc-key-action" id="btnLdCalcAction" data-calc-key="ACTION">完成</button>
+
+          <button type="button" class="calc-key" data-calc-key="00">00</button>
+          <button type="button" class="calc-key" data-calc-key="0">0</button>
+          <button type="button" class="calc-key" data-calc-key=".">.</button>
+        </div>
+      </div>
     `;
 
     // Portal fixed modals & popovers to document.body to avoid drawer transform/compositing hit-test bugs on iOS
-    ['ledgerCatModalBackdrop', 'ledgerDatePopoverBackdrop', 'ledgerDatePopover'].forEach((pid) => {
+    ['ledgerCatModalBackdrop', 'ledgerDatePopoverBackdrop', 'ledgerDatePopover', 'ledgerCalcKeypad'].forEach((pid) => {
       const existingGlobal = document.getElementById(pid);
       const localNode = mountEl.querySelector(`#${pid}`);
       if (existingGlobal && existingGlobal !== localNode) {
@@ -865,8 +1043,14 @@ export function createLedgerUI(deps) {
 
     mountEl.querySelectorAll('[data-ld-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const prevCatId = state.drawerCategoryId;
         state.drawerType = btn.dataset.ldType;
         syncDrawerTypeUI();
+        if (prevCatId != null && state.drawerCategoryId == null) {
+          state.drawerCatExpanded = true;
+          closeCalcKeypad();
+          syncDrawerCatCollapseUI();
+        }
       });
     });
     mountEl.querySelectorAll('[data-ld-status]').forEach((btn) => {
@@ -974,9 +1158,84 @@ export function createLedgerUI(deps) {
     // Pull down to dismiss drawer on mobile
     wireDrawerSwipeDismiss();
 
+    // Category chips toggle, manage link & calculator keypad events
+    $('btnToggleLdCat')?.addEventListener('click', () => {
+      state.drawerCatExpanded = !state.drawerCatExpanded;
+      if (state.drawerCatExpanded) closeCalcKeypad();
+      syncDrawerCatCollapseUI();
+    });
+    $('btnLdManageCats')?.addEventListener('click', () => {
+      closeCalcKeypad();
+      openCategoryModal(state.drawerType);
+    });
+
+    const ldAmtEl = $('ldAmount');
+    ldAmtEl.addEventListener('click', (e) => {
+      if (isMobileViewport()) {
+        e.preventDefault();
+        ldAmtEl.blur();
+        openCalcKeypad();
+      }
+    });
+    ldAmtEl.addEventListener('focus', () => {
+      if (isMobileViewport()) {
+        ldAmtEl.blur();
+        openCalcKeypad();
+      }
+    });
+    ldAmtEl.addEventListener('input', () => {
+      syncCalcDisplay();
+    });
+    ldAmtEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && hasCalcOperator(ldAmtEl.value)) {
+        e.preventDefault();
+        const res = evaluateCalcExpression(ldAmtEl.value);
+        if (!res.ok) {
+          showToast(res.error || '金額算式格式不正確');
+          return;
+        }
+        ldAmtEl.value = res.formatted;
+        syncCalcDisplay();
+      }
+    });
+    ldAmtEl.addEventListener('blur', () => {
+      if (!state.calcOpen && hasCalcOperator(ldAmtEl.value)) {
+        const res = evaluateCalcExpression(ldAmtEl.value);
+        if (res.ok) {
+          ldAmtEl.value = res.formatted;
+          syncCalcDisplay();
+        }
+      }
+    });
+
+    $('btnLdCalcToggle')?.addEventListener('mousedown', (e) => e.preventDefault());
+    $('btnLdCalcToggle')?.addEventListener('click', () => {
+      if (state.calcOpen) closeCalcKeypad();
+      else openCalcKeypad();
+    });
+    $('btnLdCalcClose')?.addEventListener('mousedown', (e) => e.preventDefault());
+    $('btnLdCalcClose')?.addEventListener('click', closeCalcKeypad);
+    $('ledgerCalcKeypad')?.querySelectorAll('[data-calc-key]').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        handleCalcKey(btn.dataset.calcKey);
+      });
+    });
+
+    // Close calc keypad when interacting with other drawer fields
+    ['ldCurrency', 'ldCurrencyCustom', 'ldRepeatRule', 'ldRepeatInterval', 'ldRefCode', 'ldNotes'].forEach((fid) => {
+      $(fid)?.addEventListener('focus', closeCalcKeypad);
+    });
+    ['btnLdDateTrigger', 'ldRepeatMaxTrigger', 'ldRepeatCurTrigger', 'ldRemindTrigger'].forEach((bid) => {
+      $(bid)?.addEventListener('click', closeCalcKeypad);
+    });
+
     $('ldRefCode').addEventListener('input', syncTagSuggestionChipsActive);
 
     $('btnLdToggleNotesMode').addEventListener('click', () => {
+      closeCalcKeypad();
       state.drawerNotesReadonly = !state.drawerNotesReadonly;
       syncDrawerNotesMode();
     });
@@ -1001,21 +1260,38 @@ export function createLedgerUI(deps) {
       showToast('已清空備註');
     });
 
-    document.addEventListener('click', () => {
-      const dd = $('ldCatDropdown');
-      const menu = dd ? dd.querySelector('.custom-select-menu') : null;
-      if (menu) menu.classList.add('hidden');
-    });
-
     $('ledgerDetailForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const rawAmt = $('ldAmount').value.trim();
+      if (!rawAmt) {
+        showToast('請輸入金額');
+        if (isMobileViewport()) openCalcKeypad();
+        else $('ldAmount')?.focus();
+        return;
+      }
+      const evalRes = evaluateCalcExpression(rawAmt);
+      if (!evalRes.ok) {
+        showToast(evalRes.error || '請輸入正確的金額');
+        if (isMobileViewport()) openCalcKeypad();
+        else $('ldAmount')?.focus();
+        return;
+      }
+      if (!(evalRes.value > 0)) {
+        showToast('請輸入大於 0 的金額');
+        if (isMobileViewport()) openCalcKeypad();
+        else $('ldAmount')?.focus();
+        return;
+      }
+      $('ldAmount').value = evalRes.formatted;
+      closeCalcKeypad();
+
       const curSel = $('ldCurrency').value;
       const currency = curSel === '__custom__' ? $('ldCurrencyCustom').value.trim() : curSel;
       const repeatRule = $('ldRepeatRule').value;
       const payload = {
         entryType: state.drawerType,
         status: state.drawerStatus,
-        amount: $('ldAmount').value.trim(),
+        amount: evalRes.value,
         currency: currency || getDefaultCurrency(),
         entryDate: $('ldDate').value || getTodayStr(),
         categoryId: state.drawerCategoryId != null ? Number(state.drawerCategoryId) : null,
@@ -1294,7 +1570,7 @@ export function createLedgerUI(deps) {
         state.drawerCategoryId = null;
       }
     }
-    renderLedgerCategoryDropdown();
+    renderLedgerCategoryChips();
   }
 
   function syncDrawerStatusUI() {
@@ -1330,73 +1606,227 @@ export function createLedgerUI(deps) {
     return ordered;
   }
 
-  function renderLedgerCategoryDropdown() {
-    const containerEl = $('ldCatDropdown');
+  function isMobileViewport() {
+    return window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+  }
+
+  function syncAmountInputMode() {
+    const amtEl = $('ldAmount');
+    if (!amtEl) return;
+    const mobile = isMobileViewport();
+    amtEl.readOnly = mobile;
+    amtEl.inputMode = mobile ? 'none' : 'decimal';
+  }
+
+  function syncCalcDisplay() {
+    const raw = $('ldAmount')?.value || '';
+    const hasOp = hasCalcOperator(raw);
+    const exprEl = $('ldCalcExprPreview');
+    const previewEl = $('ldCalcResultPreview');
+    const actionBtn = $('btnLdCalcAction');
+
+    if (exprEl) {
+      exprEl.textContent = raw.trim() ? formatPrettyExpr(raw) : '0';
+    }
+    if (previewEl) {
+      if (hasOp) {
+        const res = evaluateCalcExpression(raw, { allowTrailingOp: true });
+        if (res.ok) {
+          previewEl.textContent = `= ${res.formatted}`;
+          previewEl.classList.remove('is-error');
+        } else {
+          previewEl.textContent = res.error || '錯誤';
+          previewEl.classList.add('is-error');
+        }
+      } else {
+        previewEl.textContent = '';
+        previewEl.classList.remove('is-error');
+      }
+    }
+    if (actionBtn) {
+      actionBtn.textContent = hasOp ? '=' : '完成';
+      actionBtn.classList.toggle('is-eval', hasOp);
+    }
+  }
+
+  function openCalcKeypad() {
+    const keypad = $('ledgerCalcKeypad');
+    if (!keypad) return;
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    closeLedgerDatePopover();
+    state.calcOpen = true;
+    keypad.classList.remove('hidden');
+    $('ledgerDetailDrawer')?.classList.add('calc-open');
+    $('ldUnifiedAmountBox')?.classList.add('calc-focused');
+    syncCalcDisplay();
+    setTimeout(() => {
+      $('ldUnifiedAmountBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
+  }
+
+  function closeCalcKeypad() {
+    state.calcOpen = false;
+    $('ledgerCalcKeypad')?.classList.add('hidden');
+    $('ledgerDetailDrawer')?.classList.remove('calc-open');
+    $('ldUnifiedAmountBox')?.classList.remove('calc-focused');
+  }
+
+  function handleCalcKey(key) {
+    const amtEl = $('ldAmount');
+    if (!amtEl) return;
+    let cur = normalizeCalcInput(amtEl.value).replace(/[*/]/g, (m) => (m === '*' ? '×' : '÷'));
+
+    if (key === 'C') {
+      amtEl.value = '';
+      syncCalcDisplay();
+      return;
+    }
+    if (key === 'BS') {
+      amtEl.value = cur.slice(0, -1);
+      syncCalcDisplay();
+      return;
+    }
+    if (key === 'ACTION') {
+      if (hasCalcOperator(cur)) {
+        const res = evaluateCalcExpression(cur, { allowTrailingOp: true });
+        if (!res.ok) {
+          showToast(res.error || '金額算式格式不正確');
+          return;
+        }
+        amtEl.value = res.formatted;
+        syncCalcDisplay();
+      } else {
+        if (cur.trim()) {
+          const res = evaluateCalcExpression(cur, { allowTrailingOp: true });
+          if (res.ok) amtEl.value = res.formatted;
+        }
+        closeCalcKeypad();
+      }
+      return;
+    }
+
+    if (key === '+' || key === '-' || key === '*' || key === '/') {
+      const dispOp = key === '*' ? '×' : (key === '/' ? '÷' : key);
+      if (!cur) return;
+      if (/[+\-×÷]$/.test(cur)) {
+        cur = cur.slice(0, -1) + dispOp;
+      } else if (cur.endsWith('.')) {
+        cur = cur.slice(0, -1) + dispOp;
+      } else {
+        cur += dispOp;
+      }
+      amtEl.value = cur;
+      syncCalcDisplay();
+      return;
+    }
+
+    const segments = cur.split(/[+\-×÷]/);
+    const lastSeg = segments[segments.length - 1] || '';
+
+    if (key === '.') {
+      if (lastSeg.includes('.')) return;
+      cur += lastSeg === '' ? '0.' : '.';
+      amtEl.value = cur;
+      syncCalcDisplay();
+      return;
+    }
+
+    if (key === '00') {
+      if (lastSeg === '') {
+        cur += '0';
+      } else if (lastSeg !== '0') {
+        cur += '00';
+      }
+      amtEl.value = cur;
+      syncCalcDisplay();
+      return;
+    }
+
+    if (/^[0-9]$/.test(key)) {
+      if (lastSeg === '0') {
+        cur = cur.slice(0, -1) + key;
+      } else {
+        cur += key;
+      }
+      amtEl.value = cur;
+      syncCalcDisplay();
+    }
+  }
+
+  function syncDrawerCatCollapseUI() {
+    const sec = $('ldCatSection');
+    const body = $('ldCatBody');
+    const btn = $('btnToggleLdCat');
+    const summaryEl = $('ldCatSummary');
+    if (sec) sec.classList.toggle('is-open', state.drawerCatExpanded);
+    if (body) body.classList.toggle('hidden', !state.drawerCatExpanded);
+    if (btn) btn.setAttribute('aria-expanded', state.drawerCatExpanded ? 'true' : 'false');
+    if (summaryEl) {
+      const hasCat = state.drawerCategoryId != null && state.categories.some((c) => c.id === state.drawerCategoryId);
+      if (hasCat) {
+        const disp = getCategoryDisplay(state.drawerCategoryId);
+        summaryEl.innerHTML = `<span class="color-dot" style="background:${escapeHtml(disp.color)}"></span><span class="ld-cat-summary-text">${escapeHtml(disp.fullName)}</span>`;
+        summaryEl.classList.add('has-value');
+      } else {
+        summaryEl.textContent = '未分類';
+        summaryEl.classList.remove('has-value');
+      }
+    }
+  }
+
+  function renderLedgerCategoryChips() {
+    const containerEl = $('ldCatChips');
     if (!containerEl) return;
     const kind = state.drawerType;
-    const ordered = getOrderedKindCategories(kind);
     const selectedId = state.drawerCategoryId;
-    const selectedCat = selectedId != null ? ordered.find((x) => x.cat.id === selectedId)?.cat || null : null;
-    const parentOfSelected = (selectedCat && selectedCat.parentSyncId)
-      ? state.categories.find((c) => c.syncId === selectedCat.parentSyncId)
-      : null;
+    const ordered = getOrderedKindCategories(kind).filter(
+      (item) => (!item.cat.isHidden && !(item.parent && item.parent.isHidden)) || item.cat.id === selectedId
+    );
 
-    const triggerDot = selectedCat
-      ? `<span class="color-dot" style="background:${escapeHtml(selectedCat.color || '#4a89dc')}"></span>`
-      : '';
-    const triggerLabel = selectedCat
-      ? escapeHtml(parentOfSelected ? `${parentOfSelected.name} › ${selectedCat.name}` : selectedCat.name)
-      : '無分類';
-
-    let optionsHtml = `
-      <div class="custom-select-option ${selectedId == null ? 'selected' : ''}" data-val="">
-        <span>無分類</span>
-      </div>
-    `;
-    for (const item of ordered) {
-      const c = item.cat;
-      const prefix = item.isChild ? '<span class="cs-child-prefix">↳</span>' : '';
-      optionsHtml += `
-        <div class="custom-select-option ${item.isChild ? 'is-child-opt' : 'is-root-opt'} ${selectedId === c.id ? 'selected' : ''}" data-val="${c.id}">
-          ${prefix}
-          <span class="color-dot" style="background:${escapeHtml(c.color || '#4a89dc')}"></span>
-          <span>${escapeHtml(c.name)}</span>
-        </div>
-      `;
+    if (!ordered.length) {
+      containerEl.innerHTML = `<div style="color:#646e82;font-size:12.5px;">尚無${kind === 'income' ? '收入' : '支出'}分類，可點下方「+ 管理分類」新增</div>`;
+      syncDrawerCatCollapseUI();
+      return;
     }
-    optionsHtml += `
-      <div class="custom-select-option manage-opt" data-val="__manage__">
-        <span>+ 管理分類…</span>
-      </div>
-    `;
 
-    containerEl.innerHTML = `
-      <button type="button" class="custom-select-trigger">
-        ${triggerDot}
-        <span class="cs-label">${triggerLabel}</span>
-      </button>
-      <div class="custom-select-menu hidden">${optionsHtml}</div>
-    `;
+    containerEl.innerHTML = ordered.map((item) => {
+      const c = item.cat;
+      const isSel = selectedId === c.id;
+      const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
+      const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
+      return `
+        <button type="button" class="chip${childClass}${isSel ? ' active' : ''}" data-ld-cat="${c.id}">
+          ${prefix}<span class="color-dot" style="background:${escapeHtml(c.color || '#4a89dc')}"></span>
+          ${escapeHtml(c.name)}
+        </button>
+      `;
+    }).join('');
 
-    const trigger = containerEl.querySelector('.custom-select-trigger');
-    const menu = containerEl.querySelector('.custom-select-menu');
-    trigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      menu.classList.toggle('hidden');
-    });
-    menu.querySelectorAll('.custom-select-option').forEach((opt) => {
-      opt.addEventListener('click', (e) => {
-        e.stopPropagation();
-        menu.classList.add('hidden');
-        const raw = opt.dataset.val;
-        if (raw === '__manage__') {
-          openCategoryModal(state.drawerType);
-        } else {
-          state.drawerCategoryId = raw === '' ? null : Number(raw);
-          renderLedgerCategoryDropdown();
+    containerEl.querySelectorAll('[data-ld-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = Number(btn.dataset.ldCat);
+        if (state.drawerCategoryId === cid) {
+          state.drawerCategoryId = null;
+          state.drawerCatExpanded = false;
+          renderLedgerCategoryChips();
+          return;
+        }
+        state.drawerCategoryId = cid;
+        state.drawerCatExpanded = false;
+        renderLedgerCategoryChips();
+        if (!state.editingId && !$('ldAmount')?.value.trim()) {
+          if (isMobileViewport()) {
+            openCalcKeypad();
+          } else {
+            $('ldAmount')?.focus();
+          }
         }
       });
     });
+
+    syncDrawerCatCollapseUI();
   }
 
   function formatRemindDaysLabel(rawVal) {
@@ -1898,6 +2328,8 @@ export function createLedgerUI(deps) {
     $('ledgerDrawerTitle').textContent = entry ? '收支詳情' : '新增收支';
     $('btnLdSave').textContent = entry ? '儲存變更' : '新增收支';
     $('ldAmount').value = entry ? String(entry.amount) : '';
+    syncAmountInputMode();
+    closeCalcKeypad();
 
     const curVal = entry ? entry.currency : getDefaultCurrency();
     const { html, isCustom } = buildCurrencyOptionsHtml(curVal, false);
@@ -1926,6 +2358,7 @@ export function createLedgerUI(deps) {
       ? '0'
       : (entry.remindDaysBefore != null ? String(entry.remindDaysBefore) : '');
 
+    state.drawerCatExpanded = !entry;
     syncDrawerTypeUI(entry ? (entry.categoryId ?? null) : null);
     syncDrawerRepeatUI();
     syncInstallmentTriggers();
@@ -1938,13 +2371,8 @@ export function createLedgerUI(deps) {
 
     backdropEl.classList.remove('hidden');
     drawerEl.classList.remove('hidden');
-
-    if (!entry) {
-      setTimeout(() => {
-        const amtInput = $('ldAmount');
-        if (amtInput) amtInput.focus();
-      }, 60);
-    }
+    const drawerBody = drawerEl?.querySelector('.drawer-body');
+    if (drawerBody) drawerBody.scrollTop = 0;
   }
 
   function syncDrawerDateDisplay() {
@@ -2220,6 +2648,7 @@ export function createLedgerUI(deps) {
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
       document.activeElement.blur();
     }
+    closeCalcKeypad();
     const pop = $('ledgerDatePopover');
     const backdrop = $('ledgerDatePopoverBackdrop');
     const trig = triggerEl || (purpose === 'range' ? $('ledgerDatePickerWrap') : $('btnLdDateTrigger'));
@@ -2280,6 +2709,7 @@ export function createLedgerUI(deps) {
 
   function closeDrawer() {
     closeLedgerDatePopover();
+    closeCalcKeypad();
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
     const drawerEl = $('ledgerDetailDrawer');
@@ -2686,6 +3116,7 @@ export function createLedgerUI(deps) {
       document.activeElement.blur();
     }
     closeLedgerDatePopover();
+    closeCalcKeypad();
     catSaving = false;
     state.catModalOpen = true;
     state.catModalKind = kind === 'income' ? 'income' : 'expense';
@@ -3330,6 +3761,7 @@ export function createLedgerUI(deps) {
   function deactivate() {
     state.active = false;
     closeLedgerDatePopover();
+    closeCalcKeypad();
     if (state.drawerOpen) closeDrawer();
     if (state.filterSheetOpen) closeFilterSheet();
     if (state.catModalOpen) closeCategoryModal();

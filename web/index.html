@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=60">
+  <link rel="stylesheet" href="./css/app.css?v=64">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -93,6 +93,22 @@
 
       <div class="pomo-progress-track">
         <div class="pomo-progress-fill" id="pomoProgressFill"></div>
+      </div>
+
+      <div class="app-signature mobile-pomo-signature" aria-label="作者署名">
+        <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
+        <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
+          <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.3 9.2H17.7L16.3 20.1C16.2 21 15.4 21.7 14.5 21.7H9.5C8.6 21.7 7.8 21 7.7 20.1L6.3 9.2Z" fill="#ebd1a7" stroke="#a68363" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M6.7 12.2H17.3L16.8 9.2H7.2L6.7 12.2Z" fill="#f9f2e6"/>
+          <line x1="5.4" y1="9.2" x2="18.6" y2="9.2" stroke="#a68363" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="9.6" cy="18.8" r="1.25" fill="#4e342e"/>
+          <circle cx="12.2" cy="19.3" r="1.25" fill="#4e342e"/>
+          <circle cx="14.5" cy="18.5" r="1.25" fill="#4e342e"/>
+          <circle cx="11.1" cy="16.7" r="1.15" fill="#5d4037"/>
+          <circle cx="13.8" cy="16.3" r="1.1" fill="#5d4037"/>
+        </svg>
       </div>
     </header>
 
@@ -245,9 +261,20 @@
             <span style="font-size:13px;">天重複一次</span>
           </div>
 
-          <div class="field">
-            <label>任務分類（非必選）</label>
-            <div class="custom-select full-width" id="detailCatDropdown"></div>
+          <div class="field filter-collapsible ledger-drawer-cat-collapsible" id="detailCatSection">
+            <button type="button" class="filter-collapse-head" id="btnToggleDetailCat" aria-expanded="false">
+              <span class="filter-section-label">任務分類</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="detailCatSummary">未分類</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="detailCatBody">
+              <div class="filter-category-chips ledger-drawer-cat-chips" id="detailCatChips"></div>
+              <div class="ledger-drawer-cat-foot">
+                <button type="button" class="filter-manage-link" id="btnDetailManageCats">+ 管理分類</button>
+              </div>
+            </div>
           </div>
 
           <div class="field">
@@ -384,6 +411,23 @@
 
     <!-- Independent Ledger View Mount (Phase 6.1, lazily populated on first open) -->
     <div class="ledger-view-mount hidden" id="ledgerViewMount"></div>
+
+    <!-- Desktop Ultra-Slim Centered Author Footer -->
+    <footer class="app-signature desktop-app-footer" aria-label="作者署名">
+      <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
+      <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
+        <path d="M6.3 9.2H17.7L16.3 20.1C16.2 21 15.4 21.7 14.5 21.7H9.5C8.6 21.7 7.8 21 7.7 20.1L6.3 9.2Z" fill="#ebd1a7" stroke="#a68363" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M6.7 12.2H17.3L16.8 9.2H7.2L6.7 12.2Z" fill="#f9f2e6"/>
+        <line x1="5.4" y1="9.2" x2="18.6" y2="9.2" stroke="#a68363" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="9.6" cy="18.8" r="1.25" fill="#4e342e"/>
+        <circle cx="12.2" cy="19.3" r="1.25" fill="#4e342e"/>
+        <circle cx="14.5" cy="18.5" r="1.25" fill="#4e342e"/>
+        <circle cx="11.1" cy="16.7" r="1.15" fill="#5d4037"/>
+        <circle cx="13.8" cy="16.3" r="1.1" fill="#5d4037"/>
+      </svg>
+    </footer>
 
     <!-- Mobile Bottom Tab Navigation (<= 900px only, minimalist 2D SVG icons) -->
     <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="主分頁導覽">
@@ -1271,6 +1315,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=60"></script></script>
+  <script type="module" src="./js/app.js?v=64"></script></script></script></script></script></script>
 </body>
 </html>

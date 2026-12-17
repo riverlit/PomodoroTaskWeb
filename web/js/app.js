@@ -48,6 +48,7 @@ let selectedTaskId = null;
 let drawerMode = 'edit'; // 'edit' | 'copy'
 let newTaskCatId = null;
 let detailCatId = null;
+let detailCatExpanded = false;
 let newTaskSchedule = { type: 'day', date: anchorDate };
 let detailSchedule = { type: 'none', date: null };
 let activePopoverCallback = null;
@@ -1058,15 +1059,72 @@ function renderCategoryUI() {
       }
     }
   );
-  renderCustomCategoryDropdown(
-    document.getElementById('detailCatDropdown'),
-    detailCatId,
-    false,
-    (val) => {
-      detailCatId = val;
-      renderCategoryUI();
+  renderDetailCategoryChips();
+}
+
+function syncDetailCatCollapseUI() {
+  const sec = document.getElementById('detailCatSection');
+  const body = document.getElementById('detailCatBody');
+  const btn = document.getElementById('btnToggleDetailCat');
+  const summaryEl = document.getElementById('detailCatSummary');
+  if (sec) sec.classList.toggle('is-open', detailCatExpanded);
+  if (body) body.classList.toggle('hidden', !detailCatExpanded);
+  if (btn) btn.setAttribute('aria-expanded', detailCatExpanded ? 'true' : 'false');
+  if (summaryEl) {
+    const cat = detailCatId != null ? getCategoryById(detailCatId) : null;
+    if (cat) {
+      const parent = cat.parentSyncId ? categories.find((c) => c.syncId === cat.parentSyncId) : null;
+      const fullLabel = parent ? `${parent.name} / ${cat.name}` : cat.name;
+      summaryEl.innerHTML = `<span class="color-dot" style="background:${escapeHtml(cat.color || '#4a89dc')}"></span><span class="ld-cat-summary-text">${escapeHtml(fullLabel)}</span>`;
+      summaryEl.classList.add('has-value');
+    } else {
+      summaryEl.textContent = '未分類';
+      summaryEl.classList.remove('has-value');
     }
+  }
+}
+
+function renderDetailCategoryChips() {
+  const containerEl = document.getElementById('detailCatChips');
+  if (!containerEl) return;
+  const ordered = getOrderedCategoriesHierarchy(categories).filter(
+    (item) => (!item.cat.isHidden && !(item.parent && item.parent.isHidden)) || item.cat.id === detailCatId
   );
+
+  if (!ordered.length) {
+    containerEl.innerHTML = `<div style="color:#646e82;font-size:12.5px;">尚無自訂分類，可點下方「+ 管理分類」新增</div>`;
+    syncDetailCatCollapseUI();
+    return;
+  }
+
+  containerEl.innerHTML = ordered.map((item) => {
+    const c = item.cat;
+    const isSel = detailCatId === c.id;
+    const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
+    const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
+    return `
+      <button type="button" class="chip${childClass}${isSel ? ' active' : ''}" data-detail-cat="${c.id}">
+        ${prefix}<span class="color-dot" style="background:${escapeHtml(c.color || '#4a89dc')}"></span>
+        ${escapeHtml(c.name)}
+      </button>
+    `;
+  }).join('');
+
+  containerEl.querySelectorAll('[data-detail-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = Number(btn.dataset.detailCat);
+      if (detailCatId === cid) {
+        detailCatId = null;
+        detailCatExpanded = false;
+      } else {
+        detailCatId = cid;
+        detailCatExpanded = false;
+      }
+      renderDetailCategoryChips();
+    });
+  });
+
+  syncDetailCatCollapseUI();
 }
 
 function updateCategoryScrollArrows() {
@@ -2052,6 +2110,7 @@ function openNewTaskDrawer() {
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   const singlePosCat = [...selectedCategoryFilters].filter((id) => id > 0);
   detailCatId = singlePosCat.length === 1 ? singlePosCat[0] : null;
+  detailCatExpanded = false;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = '';
   document.getElementById('detailRepeatRule').value = 'none';
@@ -2088,6 +2147,7 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
     : { type: 'none', date: null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   detailCatId = sourceTask.categoryId || null;
+  detailCatExpanded = false;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = sourceTask.refCode || '';
   document.getElementById('detailRepeatRule').value = keepAll ? (sourceTask.repeatRule || 'none') : 'none';
@@ -2122,6 +2182,7 @@ async function openDetailDrawer(taskId) {
   detailSchedule = { type: stype, date: task.scheduledDate || null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   detailCatId = task.categoryId || null;
+  detailCatExpanded = false;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = task.refCode || '';
   document.getElementById('detailRepeatRule').value = task.repeatRule || 'none';
@@ -2926,6 +2987,13 @@ function isMobileFilterDrawerOpen() {
 
 // ---------- Event Wiring ----------
 function wireEvents() {
+  // Auto-update copyright year range in signature footer
+  const curYear = new Date().getFullYear();
+  const sigYearText = curYear > 2026 ? `2026–${curYear}` : '2026';
+  document.querySelectorAll('.sig-year').forEach((el) => {
+    el.textContent = sigYearText;
+  });
+
   // Online / Offline indicator
   const syncOfflineBadge = () => {
     const badge = document.getElementById('offlineBadge');
@@ -3021,6 +3089,11 @@ function wireEvents() {
   document.getElementById('btnApplyMobileFilters')?.addEventListener('click', closeMobileFilterDrawer);
   document.getElementById('btnResetMobileFilters')?.addEventListener('click', resetAllFilters);
   document.getElementById('btnMobileClearFilters')?.addEventListener('click', resetAllFilters);
+  document.getElementById('btnToggleDetailCat')?.addEventListener('click', () => {
+    detailCatExpanded = !detailCatExpanded;
+    syncDetailCatCollapseUI();
+  });
+  document.getElementById('btnDetailManageCats')?.addEventListener('click', openCategoryModal);
   document.getElementById('btnManageCatsDrawer')?.addEventListener('click', () => {
     closeMobileFilterDrawer();
     openCategoryModal();
