@@ -2835,6 +2835,15 @@ function renderMobileActiveFilters() {
   });
 }
 
+function setMobileStatusSectionOpen(open) {
+  const sec = document.getElementById('mobileStatusSection');
+  const body = document.getElementById('mobileStatusBody');
+  const btn = document.getElementById('btnToggleMobileStatus');
+  if (sec) sec.classList.toggle('is-open', Boolean(open));
+  if (body) body.classList.toggle('hidden', !open);
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
 function syncMobileFilterControls() {
   const desktopSearch = document.getElementById('searchInput');
   const mobileSearch = document.getElementById('mobileSearchInput');
@@ -2848,6 +2857,13 @@ function syncMobileFilterControls() {
   document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.status === statusFilter);
   });
+  const statusSummaryEl = document.getElementById('mobileStatusSummary');
+  if (statusSummaryEl) {
+    statusSummaryEl.textContent = statusFilter === 'active'
+      ? '進行中'
+      : (statusFilter === 'completed' ? '已完成' : '全部');
+    statusSummaryEl.classList.toggle('has-value', statusFilter !== 'all');
+  }
   document.querySelectorAll('#desktopSearchModePills [data-search-mode], #mobileSearchModePills [data-search-mode]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.searchMode === searchMode);
   });
@@ -2869,6 +2885,7 @@ function openMobileFilterDrawer() {
   const backdrop = document.getElementById('mobileFilterBackdrop');
   const filterTabBtn = document.getElementById('btnMobileFilterTab');
   if (!drawer) return;
+  setMobileStatusSectionOpen(false);
   syncMobileFilterControls();
   renderCategoryUI();
   drawer.style.transform = '';
@@ -3021,6 +3038,12 @@ function wireEvents() {
     renderMobileActiveFilters();
     refreshTasks();
     document.getElementById('mobileSearchInput')?.focus();
+  });
+
+  document.getElementById('btnToggleMobileStatus')?.addEventListener('click', () => {
+    const body = document.getElementById('mobileStatusBody');
+    const isHidden = body ? body.classList.contains('hidden') : true;
+    setMobileStatusSectionOpen(isHidden);
   });
 
   document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {

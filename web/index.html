@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=58">
+  <link rel="stylesheet" href="./css/app.css?v=59">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -351,12 +351,20 @@
             <div class="mobile-filter-tag-chips" id="mobileFilterTagChips"></div>
           </div>
 
-          <div class="filter-section">
-            <span class="filter-section-label">任務狀態</span>
-            <div class="filter-status-pills" id="mobileStatusPills">
-              <button type="button" class="filter-pill active" data-status="all">全部</button>
-              <button type="button" class="filter-pill" data-status="active">進行中</button>
-              <button type="button" class="filter-pill" data-status="completed">已完成</button>
+          <div class="filter-section filter-collapsible" id="mobileStatusSection">
+            <button type="button" class="filter-collapse-head" id="btnToggleMobileStatus" aria-expanded="false">
+              <span class="filter-section-label">任務狀態</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="mobileStatusSummary">全部</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="mobileStatusBody">
+              <div class="filter-status-pills" id="mobileStatusPills">
+                <button type="button" class="filter-pill active" data-status="all">全部</button>
+                <button type="button" class="filter-pill" data-status="active">進行中</button>
+                <button type="button" class="filter-pill" data-status="completed">已完成</button>
+              </div>
             </div>
           </div>
 
@@ -1263,6 +1271,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=58"></script>
+  <script type="module" src="./js/app.js?v=59"></script>
 </body>
 </html>

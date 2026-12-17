@@ -3395,12 +3395,12 @@ function extractTagsFromText(text) {
   return out;
 }
 
-function matchesLedgerFilters(e, hiddenCatIds, catFilterSet, kwTokens, selectedTagKeysLower, searchMode, entryTypeFilter, statusFilter, currencyFilter) {
+function matchesLedgerFilters(e, hiddenCatIds, catFilterSet, kwTokens, selectedTagKeysLower, searchMode, entryTypeSet, statusSet, currencyFilter) {
   if (e.deletedAt) return false;
   if (e.categoryId != null && hiddenCatIds.has(e.categoryId)) return false;
 
-  if (entryTypeFilter && entryTypeFilter !== 'all' && e.entryType !== entryTypeFilter) return false;
-  if (statusFilter && statusFilter !== 'all' && e.status !== statusFilter) return false;
+  if (entryTypeSet && entryTypeSet.size > 0 && !entryTypeSet.has(e.entryType)) return false;
+  if (statusSet && statusSet.size > 0 && !statusSet.has(e.status)) return false;
   if (currencyFilter && currencyFilter !== 'all' && e.currency !== currencyFilter) return false;
 
   if (catFilterSet && catFilterSet.size > 0) {
@@ -3597,6 +3597,24 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
     })
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || (a.id - b.id));
 
+  const entryTypeSet = new Set();
+  if (Array.isArray(q.entryTypes)) {
+    for (const t of q.entryTypes) {
+      if (t === 'expense' || t === 'income') entryTypeSet.add(t);
+    }
+  } else if (q.entryType === 'expense' || q.entryType === 'income') {
+    entryTypeSet.add(q.entryType);
+  }
+
+  const statusSet = new Set();
+  if (Array.isArray(q.statuses)) {
+    for (const s of q.statuses) {
+      if (s === 'actual' || s === 'planned') statusSet.add(s);
+    }
+  } else if (q.status === 'actual' || q.status === 'planned') {
+    statusSet.add(q.status);
+  }
+
   const baseEntries = allEntriesRaw.filter((e) =>
     matchesLedgerFilters(
       e,
@@ -3605,8 +3623,8 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
       kwTokens,
       selectedTagKeysLower,
       searchMode,
-      q.entryType || 'all',
-      q.status || 'all',
+      entryTypeSet,
+      statusSet,
       q.currency || 'all'
     )
   );

@@ -3640,6 +3640,91 @@ body.is-dragging-task * {
     border-radius: 18px;
   }
 
+  .filter-collapsible {
+    gap: 6px;
+  }
+
+  .filter-collapse-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #f8fafc;
+    cursor: pointer;
+    touch-action: manipulation;
+    text-align: left;
+  }
+
+  .filter-collapse-head:active {
+    background: #eef2f8;
+  }
+
+  .filter-collapse-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+
+  .filter-collapse-chevron {
+    display: inline-block;
+    font-size: 15px;
+    line-height: 1;
+    color: #8c96a8;
+    transition: transform 0.16s ease;
+    flex-shrink: 0;
+  }
+
+  .filter-collapsible.is-open .filter-collapse-chevron {
+    transform: rotate(90deg);
+  }
+
+  .filter-collapse-val {
+    max-width: 175px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .filter-collapse-val.has-value {
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .filter-collapse-body {
+    padding-top: 2px;
+  }
+
+  .filter-status-pills-4 {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+  }
+
+  .filter-category-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .filter-cat-subgroup {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .filter-cat-sublabel {
+    font-size: 12px;
+    font-weight: 700;
+    color: #7c879b;
+    padding-left: 2px;
+  }
+
   .filter-drawer-footer {
     padding: 10px 16px 12px;
     border-top: 1px solid var(--border);

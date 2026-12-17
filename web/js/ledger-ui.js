@@ -92,11 +92,12 @@ export function createLedgerUI(deps) {
     active: false,
     range: 'monthly', // daily | weekly | monthly | yearly | all
     anchorDate: null,
-    entryType: 'all', // all | expense | income
-    status: 'all', // all | actual | planned
+    entryTypes: [], // empty = all; subset of ['expense', 'income']
+    statuses: [], // empty = all; subset of ['actual', 'planned']
     currency: 'all',
     categoryIds: [], // empty = all
     tags: [],
+    tagDisplayMap: new Map(),
     search: '',
     searchMode: 'or',
     remindersExpanded: true,
@@ -116,7 +117,9 @@ export function createLedgerUI(deps) {
     catModalOpen: false,
     catModalKind: 'expense',
     // Mobile filter sheet
-    filterSheetOpen: false
+    filterSheetOpen: false,
+    typeStatusExpanded: false,
+    currencyExpanded: false
   };
 
   let mountEl = null;
@@ -163,8 +166,8 @@ export function createLedgerUI(deps) {
 
   function countActiveFilters() {
     let n = 0;
-    if (state.entryType !== 'all') n += 1;
-    if (state.status !== 'all') n += 1;
+    if (state.entryTypes.length > 0) n += 1;
+    if (state.statuses.length > 0) n += 1;
     if (state.currency !== 'all') n += 1;
     if (state.categoryIds.length > 0) n += 1;
     if (state.tags.length > 0) n += 1;
@@ -534,27 +537,35 @@ export function createLedgerUI(deps) {
             <div class="mobile-filter-tag-chips" id="lmTagChips"></div>
           </div>
 
-          <div class="filter-section">
-            <span class="filter-section-label">收支類型</span>
-            <div class="filter-status-pills" id="lmTypeGroup">
-              <button type="button" class="filter-pill active" data-lm-type="all">全部</button>
-              <button type="button" class="filter-pill" data-lm-type="expense">支出</button>
-              <button type="button" class="filter-pill" data-lm-type="income">收入</button>
+          <div class="filter-section filter-collapsible" id="lmTypeStatusSection">
+            <button type="button" class="filter-collapse-head" id="btnToggleLmTypeStatus" aria-expanded="false">
+              <span class="filter-section-label">收支類型與狀態</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="lmTypeStatusSummary">全部</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="lmTypeStatusBody">
+              <div class="filter-status-pills filter-status-pills-4" id="lmTypeStatusGroup">
+                <button type="button" class="filter-pill" data-lm-type="expense">支出</button>
+                <button type="button" class="filter-pill" data-lm-type="income">收入</button>
+                <button type="button" class="filter-pill" data-lm-status="actual">已實</button>
+                <button type="button" class="filter-pill" data-lm-status="planned">預約</button>
+              </div>
             </div>
           </div>
 
-          <div class="filter-section">
-            <span class="filter-section-label">收支狀態</span>
-            <div class="filter-status-pills" id="lmStatusGroup">
-              <button type="button" class="filter-pill active" data-lm-status="all">全部</button>
-              <button type="button" class="filter-pill" data-lm-status="actual">已實收支</button>
-              <button type="button" class="filter-pill" data-lm-status="planned">預約收支</button>
+          <div class="filter-section filter-collapsible" id="lmCurrencySection">
+            <button type="button" class="filter-collapse-head" id="btnToggleLmCurrency" aria-expanded="false">
+              <span class="filter-section-label">幣別</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="lmCurrencySummary">全部幣別</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="lmCurrencyBody">
+              <div class="filter-category-chips" id="lmCurrencyPills"></div>
             </div>
-          </div>
-
-          <div class="filter-section">
-            <span class="filter-section-label">幣別</span>
-            <div class="filter-category-chips" id="lmCurrencyPills"></div>
           </div>
 
           <div class="filter-section">
@@ -562,7 +573,7 @@ export function createLedgerUI(deps) {
               <span class="filter-section-label">帳本分類（可複選）</span>
               <button type="button" class="filter-manage-link" id="btnLmManageCats">管理分類</button>
             </div>
-            <div class="filter-category-chips" id="lmCategoryChips"></div>
+            <div class="filter-category-groups" id="lmCategoryChips"></div>
           </div>
         </div>
         <div class="filter-drawer-footer">
@@ -679,11 +690,13 @@ export function createLedgerUI(deps) {
       });
     });
     $('ledgerTypeFilter').addEventListener('change', (e) => {
-      state.entryType = e.target.value;
+      const val = e.target.value;
+      state.entryTypes = val === 'all' ? [] : [val];
       refresh();
     });
     $('ledgerStatusFilter').addEventListener('change', (e) => {
-      state.status = e.target.value;
+      const val = e.target.value;
+      state.statuses = val === 'all' ? [] : [val];
       refresh();
     });
     $('ledgerCurrencyFilter').addEventListener('change', (e) => {
@@ -695,7 +708,9 @@ export function createLedgerUI(deps) {
       state.categoryIds = [];
       refresh();
     });
-    $('btnLedgerManageCats').addEventListener('click', () => openCategoryModal(state.entryType === 'income' ? 'income' : 'expense'));
+    $('btnLedgerManageCats').addEventListener('click', () => openCategoryModal(
+      state.entryTypes.length === 1 && state.entryTypes[0] === 'income' ? 'income' : 'expense'
+    ));
 
     // Mobile filter button & active filter clear
     $('btnLedgerMobileFilter').addEventListener('click', openFilterSheet);
@@ -1039,23 +1054,41 @@ export function createLedgerUI(deps) {
         refresh();
       });
     });
+    $('btnToggleLmTypeStatus').addEventListener('click', () => {
+      state.typeStatusExpanded = !state.typeStatusExpanded;
+      syncFilterSheetUI();
+    });
+    $('btnToggleLmCurrency').addEventListener('click', () => {
+      state.currencyExpanded = !state.currencyExpanded;
+      syncFilterSheetUI();
+    });
     mountEl.querySelectorAll('[data-lm-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.entryType = btn.dataset.lmType;
+        const val = btn.dataset.lmType;
+        if (state.entryTypes.includes(val)) {
+          state.entryTypes = state.entryTypes.filter((x) => x !== val);
+        } else {
+          state.entryTypes = [...state.entryTypes, val];
+        }
         syncFilterSheetUI();
         refresh();
       });
     });
     mountEl.querySelectorAll('[data-lm-status]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.status = btn.dataset.lmStatus;
+        const val = btn.dataset.lmStatus;
+        if (state.statuses.includes(val)) {
+          state.statuses = state.statuses.filter((x) => x !== val);
+        } else {
+          state.statuses = [...state.statuses, val];
+        }
         syncFilterSheetUI();
         refresh();
       });
     });
     $('btnLmManageCats').addEventListener('click', () => {
       closeFilterSheet();
-      openCategoryModal(state.entryType === 'income' ? 'income' : 'expense');
+      openCategoryModal(state.entryTypes.length === 1 && state.entryTypes[0] === 'income' ? 'income' : 'expense');
     });
     $('btnLmClearAll').addEventListener('click', () => {
       clearAllFilters();
@@ -1169,12 +1202,13 @@ export function createLedgerUI(deps) {
   }
 
   function clearAllFilters() {
-    state.entryType = 'all';
-    state.status = 'all';
+    state.entryTypes = [];
+    state.statuses = [];
     state.currency = 'all';
     state.categoryIds = [];
     state.tags = [];
     state.search = '';
+    state.searchMode = 'or';
     refresh();
   }
 
@@ -2218,6 +2252,8 @@ export function createLedgerUI(deps) {
 
   function openFilterSheet() {
     state.filterSheetOpen = true;
+    state.typeStatusExpanded = false;
+    state.currencyExpanded = false;
     $('lmSearchInput').value = state.search;
     $('btnClearLmSearch').classList.toggle('hidden', !state.search.trim());
     syncFilterSheetUI();
@@ -2236,20 +2272,57 @@ export function createLedgerUI(deps) {
     mountEl.querySelectorAll('[data-lmsearch-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lmsearchMode === state.searchMode);
     });
+
+    // Collapsible Type & Status
+    const tsSec = $('lmTypeStatusSection');
+    const tsBody = $('lmTypeStatusBody');
+    const tsBtn = $('btnToggleLmTypeStatus');
+    const tsSummary = $('lmTypeStatusSummary');
+    if (tsSec) tsSec.classList.toggle('is-open', state.typeStatusExpanded);
+    if (tsBody) tsBody.classList.toggle('hidden', !state.typeStatusExpanded);
+    if (tsBtn) tsBtn.setAttribute('aria-expanded', state.typeStatusExpanded ? 'true' : 'false');
+    if (tsSummary) {
+      const selectedLabels = [];
+      if (state.entryTypes.includes('expense')) selectedLabels.push('支出');
+      if (state.entryTypes.includes('income')) selectedLabels.push('收入');
+      if (state.statuses.includes('actual')) selectedLabels.push('已實');
+      if (state.statuses.includes('planned')) selectedLabels.push('預約');
+      tsSummary.textContent = selectedLabels.length > 0 ? selectedLabels.join('、') : '全部';
+      tsSummary.classList.toggle('has-value', selectedLabels.length > 0);
+    }
+
     mountEl.querySelectorAll('[data-lm-type]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.lmType === state.entryType);
+      b.classList.toggle('active', state.entryTypes.includes(b.dataset.lmType));
     });
     mountEl.querySelectorAll('[data-lm-status]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.lmStatus === state.status);
+      b.classList.toggle('active', state.statuses.includes(b.dataset.lmStatus));
     });
 
-    // Tags
+    // Tags (matched 1:1 with Task mobileFilterTagChips: selected first, no count)
     const tagBox = $('lmTagChips');
     const topTags = state.lastResult?.topTags || [];
-    $('lmTagField').classList.toggle('hidden', topTags.length === 0);
-    tagBox.innerHTML = topTags.map((t) => {
+    for (const t of topTags) {
+      state.tagDisplayMap.set(t.key, t.tag);
+    }
+    const combinedTags = [];
+    const seenTags = new Set();
+    for (const k of state.tags) {
+      seenTags.add(k);
+      combinedTags.push({
+        key: k,
+        tag: state.tagDisplayMap.get(k) || `#${k}`
+      });
+    }
+    for (const t of topTags) {
+      if (!seenTags.has(t.key) && combinedTags.length < 12) {
+        seenTags.add(t.key);
+        combinedTags.push({ key: t.key, tag: t.tag });
+      }
+    }
+    $('lmTagField').classList.toggle('hidden', combinedTags.length === 0);
+    tagBox.innerHTML = combinedTags.map((t) => {
       const active = state.tags.includes(t.key);
-      return `<button type="button" class="chip${active ? ' active' : ''}" data-lm-tag="${escapeHtml(t.key)}">${escapeHtml(t.tag)} <span class="tag-count">${t.count}</span></button>`;
+      return `<button type="button" class="chip mobile-tag-chip${active ? ' active' : ''}" data-lm-tag="${escapeHtml(t.key)}">${escapeHtml(t.tag)}</button>`;
     }).join('');
     tagBox.querySelectorAll('[data-lm-tag]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2261,7 +2334,19 @@ export function createLedgerUI(deps) {
       });
     });
 
-    // Currency pills
+    // Collapsible Currency pills
+    const curSec = $('lmCurrencySection');
+    const curBody = $('lmCurrencyBody');
+    const curBtn = $('btnToggleLmCurrency');
+    const curSummary = $('lmCurrencySummary');
+    if (curSec) curSec.classList.toggle('is-open', state.currencyExpanded);
+    if (curBody) curBody.classList.toggle('hidden', !state.currencyExpanded);
+    if (curBtn) curBtn.setAttribute('aria-expanded', state.currencyExpanded ? 'true' : 'false');
+    if (curSummary) {
+      curSummary.textContent = state.currency === 'all' ? '全部幣別' : state.currency;
+      curSummary.classList.toggle('has-value', state.currency !== 'all');
+    }
+
     const curBox = $('lmCurrencyPills');
     const curList = [...new Set([getDefaultCurrency(), ...PRESET_CURRENCIES, ...(state.lastResult?.availableCurrencies || [])])];
     curBox.innerHTML = [
@@ -2276,21 +2361,51 @@ export function createLedgerUI(deps) {
       });
     });
 
-    // Categories
+    // Categories (2-level Task-matched hierarchy, split into Expense / Income sections)
     const catBox = $('lmCategoryChips');
-    const visibleCats = state.categories.filter((c) => !c.isHidden && (state.entryType === 'all' || c.kind === state.entryType));
-    const chips = [
-      `<button type="button" class="chip${state.categoryIds.length === 0 ? ' active' : ''}" data-lm-cat="all">全部</button>`,
-      `<button type="button" class="chip${state.categoryIds.includes(-1) ? ' active' : ''}" data-lm-cat="-1">未分類</button>`
-    ];
-    for (const c of visibleCats) {
-      const active = state.categoryIds.includes(c.id);
-      const disp = getCategoryDisplay(c.id);
-      chips.push(
-        `<button type="button" class="chip${active ? ' active' : ''}" data-lm-cat="${c.id}"><span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>${escapeHtml(disp.fullName)}</button>`
+    const showExpense = state.entryTypes.length === 0 || state.entryTypes.includes('expense');
+    const showIncome = state.entryTypes.length === 0 || state.entryTypes.includes('income');
+
+    const renderKindChips = (kind) => {
+      const visible = getOrderedKindCategories(kind).filter(
+        (item) => !item.cat.isHidden && !(item.parent && item.parent.isHidden)
       );
+      if (!visible.length) return '';
+      return visible.map((item) => {
+        const c = item.cat;
+        const active = state.categoryIds.includes(c.id);
+        const childClass = item.isChild ? ' chip-child' : (item.hasChildren ? ' chip-parent' : '');
+        const prefix = item.isChild ? '<span class="chip-child-arrow">↳</span>' : '';
+        return `<button type="button" class="chip${childClass}${active ? ' active' : ''}" data-lm-cat="${c.id}">${prefix}<span class="color-dot" style="background:${escapeHtml(c.color || '#4a89dc')}"></span>${escapeHtml(c.name)}</button>`;
+      }).join('');
+    };
+
+    const expHtml = showExpense ? renderKindChips('expense') : '';
+    const incHtml = showIncome ? renderKindChips('income') : '';
+
+    const sectionsHtml = [
+      `<div class="filter-category-chips">
+        <button type="button" class="chip${state.categoryIds.length === 0 ? ' active' : ''}" data-lm-cat="all">全部</button>
+        <button type="button" class="chip${state.categoryIds.includes(-1) ? ' active' : ''}" data-lm-cat="-1">未分類</button>
+      </div>`
+    ];
+    if (expHtml) {
+      sectionsHtml.push(`
+        <div class="filter-cat-subgroup">
+          <div class="filter-cat-sublabel">支出分類</div>
+          <div class="filter-category-chips">${expHtml}</div>
+        </div>
+      `);
     }
-    catBox.innerHTML = chips.join('');
+    if (incHtml) {
+      sectionsHtml.push(`
+        <div class="filter-cat-subgroup">
+          <div class="filter-cat-sublabel">收入分類</div>
+          <div class="filter-category-chips">${incHtml}</div>
+        </div>
+      `);
+    }
+    catBox.innerHTML = sectionsHtml.join('');
     catBox.querySelectorAll('[data-lm-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const raw = btn.dataset.lmCat;
@@ -2708,7 +2823,9 @@ export function createLedgerUI(deps) {
   function renderCategoryBar() {
     $('ledgerCatAll').classList.toggle('active', state.categoryIds.length === 0);
     const chipsEl = $('ledgerCategoryChips');
-    const visibleCats = state.categories.filter((c) => !c.isHidden && (state.entryType === 'all' || c.kind === state.entryType));
+    const visibleCats = state.categories.filter(
+      (c) => !c.isHidden && (state.entryTypes.length === 0 || state.entryTypes.includes(c.kind))
+    );
     const items = [
       `<button type="button" class="chip${state.categoryIds.includes(-1) ? ' active' : ''}" data-lcat-chip="-1">未分類</button>`
     ];
@@ -2734,19 +2851,107 @@ export function createLedgerUI(deps) {
     const strip = $('ledgerMobileActiveFilters');
     const chipsBox = $('ledgerMobileActiveFilterChips');
     const pills = [];
-    if (state.entryType !== 'all') pills.push(state.entryType === 'income' ? '收入' : '支出');
-    if (state.status !== 'all') pills.push(state.status === 'planned' ? '預約收支' : '已實收支');
-    if (state.currency !== 'all') pills.push(state.currency);
-    if (state.categoryIds.length > 0) pills.push(`${state.categoryIds.length} 個分類`);
-    if (state.tags.length > 0) pills.push(state.tags.map((t) => `#${t}`).join(' '));
-    if (state.search.trim()) pills.push(`「${state.search.trim()}」`);
+
+    for (const cid of state.categoryIds) {
+      if (cid === -1) {
+        pills.push(`
+          <button type="button" class="active-filter-chip" data-remove-lfilter="category" data-remove-val="-1">
+            <span class="active-filter-chip-text">未分類</span>
+            <span class="active-filter-chip-x" aria-hidden="true">×</span>
+          </button>
+        `);
+      } else {
+        const cat = state.categories.find((c) => c.id === cid);
+        if (cat) {
+          const disp = getCategoryDisplay(cid);
+          pills.push(`
+            <button type="button" class="active-filter-chip" data-remove-lfilter="category" data-remove-val="${cid}">
+              <span class="color-dot" style="background:${escapeHtml(disp.color)}"></span>
+              <span class="active-filter-chip-text">${escapeHtml(cat.name)}</span>
+              <span class="active-filter-chip-x" aria-hidden="true">×</span>
+            </button>
+          `);
+        }
+      }
+    }
+
+    for (const tk of state.tags) {
+      const disp = state.tagDisplayMap.get(tk) || `#${tk}`;
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-lfilter="tag" data-remove-val="${escapeHtml(tk)}">
+          <span class="active-filter-chip-text">${escapeHtml(disp)}</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    }
+
+    for (const t of state.entryTypes) {
+      const label = t === 'income' ? '收入' : '支出';
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-lfilter="entryType" data-remove-val="${escapeHtml(t)}">
+          <span class="active-filter-chip-text">${label}</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    }
+
+    for (const s of state.statuses) {
+      const label = s === 'planned' ? '預約' : '已實';
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-lfilter="status" data-remove-val="${escapeHtml(s)}">
+          <span class="active-filter-chip-text">${label}</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    }
+
+    if (state.currency !== 'all') {
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-lfilter="currency">
+          <span class="active-filter-chip-text">${escapeHtml(state.currency)}</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    }
+
+    const kw = state.search.trim();
+    if (kw) {
+      pills.push(`
+        <button type="button" class="active-filter-chip" data-remove-lfilter="search">
+          <span class="active-filter-chip-text">「${escapeHtml(kw)}」</span>
+          <span class="active-filter-chip-x" aria-hidden="true">×</span>
+        </button>
+      `);
+    }
 
     if (pills.length === 0) {
       strip.classList.add('hidden');
       chipsBox.innerHTML = '';
     } else {
+      chipsBox.innerHTML = pills.join('');
       strip.classList.remove('hidden');
-      chipsBox.innerHTML = pills.map((p) => `<span class="mobile-active-pill">${escapeHtml(p)}</span>`).join('');
+      chipsBox.querySelectorAll('.active-filter-chip[data-remove-lfilter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.removeLfilter;
+          const val = btn.dataset.removeVal;
+          if (kind === 'category') {
+            const cid = Number(val);
+            state.categoryIds = state.categoryIds.filter((x) => x !== cid);
+          } else if (kind === 'tag') {
+            state.tags = state.tags.filter((x) => x !== val);
+          } else if (kind === 'entryType') {
+            state.entryTypes = state.entryTypes.filter((x) => x !== val);
+          } else if (kind === 'status') {
+            state.statuses = state.statuses.filter((x) => x !== val);
+          } else if (kind === 'currency') {
+            state.currency = 'all';
+          } else if (kind === 'search') {
+            state.search = '';
+          }
+          if (state.filterSheetOpen) syncFilterSheetUI();
+          refresh();
+        });
+      });
     }
 
     const badge = $('ledgerMobileFilterBadge');
@@ -2965,8 +3170,8 @@ export function createLedgerUI(deps) {
     const res = await db.queryLedgerEntries({
       range: state.range,
       anchorDate: getAnchor(),
-      entryType: state.entryType,
-      status: state.status,
+      entryTypes: state.entryTypes,
+      statuses: state.statuses,
       currency: state.currency,
       categoryIds: state.categoryIds,
       tags: state.tags,
@@ -2990,8 +3195,8 @@ export function createLedgerUI(deps) {
     mountEl.querySelectorAll('[data-lsearch-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lsearchMode === state.searchMode);
     });
-    $('ledgerTypeFilter').value = state.entryType;
-    $('ledgerStatusFilter').value = state.status;
+    $('ledgerTypeFilter').value = state.entryTypes.length === 1 ? state.entryTypes[0] : 'all';
+    $('ledgerStatusFilter').value = state.statuses.length === 1 ? state.statuses[0] : 'all';
     const { html: curFilterHtml } = buildCurrencyOptionsHtml(state.currency, true);
     $('ledgerCurrencyFilter').innerHTML = curFilterHtml;
 
