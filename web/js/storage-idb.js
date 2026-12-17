@@ -600,6 +600,178 @@ export async function deleteCategory(id) {
   notifyLocalMutation('category');
 }
 
+export async function saveCategoriesBatch(draftList) {
+  const rawList = Array.isArray(draftList) ? draftList : [];
+  const indexed = rawList.map((item, idx) => ({ item, idx }));
+  indexed.sort((a, b) => ((Number(a.item.sortOrder) || 0) - (Number(b.item.sortOrder) || 0)) || (a.idx - b.idx));
+
+  const tempToRealSyncId = new Map();
+  for (const { item } of indexed) {
+    const idNum = Number(item.id);
+    if (!(idNum > 0)) {
+      const tmpKey = item.syncId ? String(item.syncId) : '';
+      const realSyncId = generateSyncId();
+      if (tmpKey) tempToRealSyncId.set(tmpKey, realSyncId);
+      item._resolvedSyncId = realSyncId;
+    } else {
+      item._resolvedSyncId = String(item.syncId || '').trim();
+    }
+  }
+
+  const seenNames = new Set();
+  const normalized = [];
+  for (const { item } of indexed) {
+    const cleanName = String(item.name || '').trim();
+    if (!cleanName) throw new Error('分類名稱不可空白');
+    if (seenNames.has(cleanName)) {
+      throw new Error(`已存在相同名稱的分類「${cleanName}」`);
+    }
+    seenNames.add(cleanName);
+
+    const rawParent = item.parentSyncId ? String(item.parentSyncId).trim() : null;
+    const resolvedParent = rawParent ? (tempToRealSyncId.get(rawParent) || rawParent) : null;
+    normalized.push({
+      id: Number(item.id) > 0 ? Number(item.id) : 0,
+      syncId: item._resolvedSyncId,
+      name: cleanName,
+      color: item.color || '#4a89dc',
+      isHidden: Boolean(item.isHidden),
+      parentSyncId: resolvedParent || null
+    });
+  }
+
+  const bySyncId = new Map(normalized.map((c) => [c.syncId, c]));
+  const childParents = new Set();
+  for (const c of normalized) {
+    if (c.parentSyncId) {
+      if (c.parentSyncId === c.syncId) {
+        throw new Error('分類不可將自己設為上層大類');
+      }
+      const parent = bySyncId.get(c.parentSyncId);
+      if (!parent) throw new Error('指定的上層大類不存在');
+      if (parent.parentSyncId) throw new Error('僅支援兩層分類，不可選擇子分類作為上層大類');
+      childParents.add(parent.syncId);
+    }
+  }
+  for (const c of normalized) {
+    if (c.parentSyncId && childParents.has(c.syncId)) {
+      throw new Error('此大類底下已有子分類，不可改為子分類');
+    }
+  }
+
+  // Assign normalized sibling sortOrders
+  const roots = normalized.filter((c) => !c.parentSyncId);
+  roots.forEach((c, idx) => { c.sortOrder = (idx + 1) * 10; });
+  const childrenByParent = new Map();
+  for (const c of normalized) {
+    if (c.parentSyncId) {
+      if (!childrenByParent.has(c.parentSyncId)) childrenByParent.set(c.parentSyncId, []);
+      childrenByParent.get(c.parentSyncId).push(c);
+    }
+  }
+  for (const kids of childrenByParent.values()) {
+    kids.forEach((c, idx) => { c.sortOrder = (idx + 1) * 10; });
+  }
+
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction(['categories', 'tasks'], 'readwrite');
+  const catStore = tx.objectStore('categories');
+  const taskStore = tx.objectStore('tasks');
+  const [allCats, allTasks] = await Promise.all([
+    reqToPromise(catStore.getAll()),
+    reqToPromise(taskStore.getAll())
+  ]);
+
+  const catById = new Map(allCats.map((c) => [c.id, c]));
+  const keptIds = new Set(normalized.filter((c) => c.id > 0).map((c) => c.id));
+  const deletedIds = new Set();
+  const hiddenIds = new Set();
+  const deletedFallbackById = new Map();
+
+  for (const existing of allCats) {
+    if (!existing.deletedAt && !keptIds.has(existing.id)) {
+      let fallbackParentId = null;
+      let fallbackParentSyncId = null;
+      if (existing.parentSyncId) {
+        const parentCat = allCats.find(
+          (p) => !p.deletedAt && keptIds.has(p.id) && p.syncId === existing.parentSyncId
+        );
+        if (parentCat) {
+          fallbackParentId = parentCat.id;
+          fallbackParentSyncId = parentCat.syncId || null;
+        }
+      }
+      deletedFallbackById.set(existing.id, {
+        categoryId: fallbackParentId,
+        categorySyncId: fallbackParentSyncId
+      });
+      existing.deletedAt = now;
+      existing.updatedAt = now;
+      catStore.put(existing);
+      deletedIds.add(existing.id);
+    }
+  }
+
+  if (deletedFallbackById.size > 0) {
+    for (const t of allTasks) {
+      if (!t.deletedAt && deletedFallbackById.has(t.categoryId)) {
+        const fb = deletedFallbackById.get(t.categoryId);
+        t.categoryId = fb.categoryId;
+        t.categorySyncId = fb.categorySyncId;
+        t.updatedAt = now;
+        taskStore.put(t);
+      }
+    }
+  }
+
+  for (const item of normalized) {
+    if (item.id > 0) {
+      if (item.isHidden) hiddenIds.add(item.id);
+      const existing = catById.get(item.id);
+      if (!existing || existing.deletedAt) {
+        throw new Error('找不到指定的分類');
+      }
+      const nextSyncId = item.syncId || existing.syncId || generateSyncId();
+      const changed = (
+        existing.name !== item.name ||
+        (existing.color || '').toLowerCase() !== String(item.color).toLowerCase() ||
+        Boolean(existing.isHidden) !== item.isHidden ||
+        (existing.parentSyncId || null) !== item.parentSyncId ||
+        (Number(existing.sortOrder) || 0) !== item.sortOrder ||
+        existing.syncId !== nextSyncId
+      );
+      if (changed) {
+        catStore.put({
+          ...existing,
+          syncId: nextSyncId,
+          name: item.name,
+          color: item.color,
+          isHidden: item.isHidden,
+          parentSyncId: item.parentSyncId,
+          sortOrder: item.sortOrder,
+          updatedAt: now
+        });
+      }
+    } else {
+      catStore.add({
+        syncId: item.syncId,
+        name: item.name,
+        color: item.color,
+        sortOrder: item.sortOrder,
+        isHidden: item.isHidden,
+        parentSyncId: item.parentSyncId,
+        updatedAt: now,
+        deletedAt: null
+      });
+    }
+  }
+
+  await txDone(tx);
+  notifyLocalMutation('category');
+  return { deletedIds: Array.from(deletedIds), hiddenIds: Array.from(hiddenIds) };
+}
+
 // ---------- Tasks ----------
 
 export async function getTask(id) {
@@ -2787,6 +2959,173 @@ export async function moveLedgerCategoryUp(id) {
   [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
   await reorderLedgerCategories(ids);
   return true;
+}
+
+export async function saveLedgerCategoriesBatch(draftList) {
+  const rawList = Array.isArray(draftList) ? draftList : [];
+  const indexed = rawList.map((item, idx) => ({ item, idx }));
+  indexed.sort((a, b) => ((Number(a.item.sortOrder) || 0) - (Number(b.item.sortOrder) || 0)) || (a.idx - b.idx));
+
+  const tempToRealSyncId = new Map();
+  for (const { item } of indexed) {
+    const idNum = Number(item.id);
+    if (!(idNum > 0)) {
+      const tmpKey = item.syncId ? String(item.syncId) : '';
+      const realSyncId = generateSyncId();
+      if (tmpKey) tempToRealSyncId.set(tmpKey, realSyncId);
+      item._resolvedSyncId = realSyncId;
+    } else {
+      item._resolvedSyncId = String(item.syncId || '').trim();
+    }
+  }
+
+  const normalized = [];
+  for (const { item } of indexed) {
+    const cleanName = String(item.name || '').trim().slice(0, 100);
+    if (!cleanName) throw new Error('分類名稱不可空白');
+    const cleanKind = item.kind === 'income' ? 'income' : 'expense';
+    const rawParent = item.parentSyncId ? String(item.parentSyncId).trim() : null;
+    const resolvedParent = rawParent ? (tempToRealSyncId.get(rawParent) || rawParent) : null;
+    normalized.push({
+      id: Number(item.id) > 0 ? Number(item.id) : 0,
+      syncId: item._resolvedSyncId,
+      name: cleanName,
+      kind: cleanKind,
+      color: item.color || (cleanKind === 'income' ? '#10b981' : '#ef4444'),
+      isHidden: Boolean(item.isHidden),
+      parentSyncId: resolvedParent || null
+    });
+  }
+
+  const bySyncId = new Map(normalized.map((c) => [c.syncId, c]));
+  const childParents = new Set();
+  const groupKeys = new Set();
+  for (const c of normalized) {
+    if (c.parentSyncId) {
+      if (c.parentSyncId === c.syncId) throw new Error('不可將分類設為自己的子分類');
+      const parent = bySyncId.get(c.parentSyncId);
+      if (!parent || parent.parentSyncId) throw new Error('上層分類不合法');
+      if (parent.kind !== c.kind) throw new Error('子分類須與上層大類同為支出或收入');
+      childParents.add(parent.syncId);
+    }
+    const gKey = `${c.kind}::${c.parentSyncId || ''}::${c.name.toLowerCase()}`;
+    if (groupKeys.has(gKey)) {
+      throw new Error(`同層已有相同名稱的帳本分類「${c.name}」`);
+    }
+    groupKeys.add(gKey);
+  }
+  for (const c of normalized) {
+    if (c.parentSyncId && childParents.has(c.syncId)) {
+      throw new Error('此大類已有子分類，無法移至其他大類下');
+    }
+  }
+
+  // Assign normalized sibling sortOrders per (kind, parentSyncId)
+  const siblingBuckets = new Map();
+  for (const c of normalized) {
+    const bKey = `${c.kind}::${c.parentSyncId || ''}`;
+    if (!siblingBuckets.has(bKey)) siblingBuckets.set(bKey, []);
+    siblingBuckets.get(bKey).push(c);
+  }
+  for (const bucket of siblingBuckets.values()) {
+    bucket.forEach((c, idx) => { c.sortOrder = (idx + 1) * 10; });
+  }
+
+  const now = formatDateTime();
+  const db = await openDb();
+  const tx = db.transaction(['ledger_categories', 'ledger_entries'], 'readwrite');
+  const catStore = tx.objectStore('ledger_categories');
+  const entryStore = tx.objectStore('ledger_entries');
+  const [allCats, allEntries] = await Promise.all([
+    reqToPromise(catStore.getAll()),
+    reqToPromise(entryStore.getAll())
+  ]);
+
+  const catById = new Map(allCats.map((c) => [c.id, c]));
+  const keptIds = new Set(normalized.filter((c) => c.id > 0).map((c) => c.id));
+  const deletedIds = new Set();
+  const deletedFallbackById = new Map();
+  const deletedFallbackBySyncId = new Map();
+
+  for (const existing of allCats) {
+    if (!existing.deletedAt && !keptIds.has(existing.id)) {
+      const parentCat = existing.parentSyncId
+        ? allCats.find((p) => !p.deletedAt && keptIds.has(p.id) && p.syncId === existing.parentSyncId)
+        : null;
+      const fb = {
+        categoryId: parentCat ? parentCat.id : null,
+        categorySyncId: parentCat ? parentCat.syncId : null
+      };
+      deletedFallbackById.set(existing.id, fb);
+      if (existing.syncId) deletedFallbackBySyncId.set(existing.syncId, fb);
+      catStore.put({ ...existing, deletedAt: now, updatedAt: now });
+      deletedIds.add(existing.id);
+    }
+  }
+
+  if (deletedFallbackById.size > 0 || deletedFallbackBySyncId.size > 0) {
+    for (const e of allEntries) {
+      if (!e.deletedAt) {
+        const fb = deletedFallbackById.get(e.categoryId) || deletedFallbackBySyncId.get(e.categorySyncId);
+        if (fb) {
+          entryStore.put({
+            ...e,
+            categoryId: fb.categoryId,
+            categorySyncId: fb.categorySyncId,
+            updatedAt: now
+          });
+        }
+      }
+    }
+  }
+
+  for (const item of normalized) {
+    if (item.id > 0) {
+      const existing = catById.get(item.id);
+      if (!existing || existing.deletedAt) {
+        throw new Error('找不到該帳本分類');
+      }
+      const nextSyncId = item.syncId || existing.syncId || generateSyncId();
+      const changed = (
+        existing.name !== item.name ||
+        existing.kind !== item.kind ||
+        (existing.color || '').toLowerCase() !== String(item.color).toLowerCase() ||
+        Boolean(existing.isHidden) !== item.isHidden ||
+        (existing.parentSyncId || null) !== item.parentSyncId ||
+        (Number(existing.sortOrder) || 0) !== item.sortOrder ||
+        existing.syncId !== nextSyncId
+      );
+      if (changed) {
+        catStore.put({
+          ...existing,
+          syncId: nextSyncId,
+          name: item.name,
+          kind: item.kind,
+          color: item.color,
+          sortOrder: item.sortOrder,
+          isHidden: item.isHidden,
+          parentSyncId: item.parentSyncId,
+          updatedAt: now
+        });
+      }
+    } else {
+      catStore.add({
+        syncId: item.syncId,
+        name: item.name,
+        kind: item.kind,
+        color: item.color,
+        sortOrder: item.sortOrder,
+        isHidden: item.isHidden,
+        parentSyncId: item.parentSyncId,
+        updatedAt: now,
+        deletedAt: null
+      });
+    }
+  }
+
+  await txDone(tx);
+  notifyLocalMutation('ledger_category_update');
+  return { deletedIds: Array.from(deletedIds) };
 }
 
 export async function createLedgerEntry(input) {

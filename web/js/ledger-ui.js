@@ -85,7 +85,7 @@ function linkifyNotesHtml(text, escapeHtml) {
 }
 
 export function createLedgerUI(deps) {
-  const { db, getSettings, getTodayStr, showToast, escapeHtml } = deps;
+  const { db, getSettings, getTodayStr, showToast, escapeHtml, confirmAction } = deps;
 
   const state = {
     initialized: false,
@@ -122,6 +122,10 @@ export function createLedgerUI(deps) {
   let mountEl = null;
   let searchTimer = null;
   let ledgerCalSuppressClickUntil = 0;
+  let catDraft = [];
+  let catInitialSnap = '';
+  let catTempIdSeq = -1;
+  let catSaving = false;
   const ledgerCalState = {
     purpose: 'entry', // 'entry' | 'range'
     mode: 'day', // 'day' | 'week' | 'month' | 'year'
@@ -568,7 +572,7 @@ export function createLedgerUI(deps) {
 
       <!-- Ledger Category Management Modal (aligned 1:1 with Task Category Manager, portaled to body) -->
       <div class="modal-backdrop ledger-cat-modal-backdrop hidden" id="ledgerCatModalBackdrop">
-        <div class="modal sm ledger-cat-modal">
+        <div class="modal sm cat-manage-modal ledger-cat-modal">
           <div class="modal-header">
             <h3 class="modal-title-with-icon">
               <svg class="ui-icon modal-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
@@ -578,26 +582,29 @@ export function createLedgerUI(deps) {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>
-          <div class="modal-body">
+          <div class="ledger-cat-tabs-bar">
             <div class="ledger-seg-group full" id="lCatKindTabs">
               <button type="button" class="ledger-seg-btn active expense" data-lcat-kind="expense">支出分類</button>
               <button type="button" class="ledger-seg-btn income" data-lcat-kind="income">收入分類</button>
             </div>
-            <div id="lCatList" style="display:flex;flex-direction:column;gap:2px;"></div>
-            <div style="border-top:1px solid #e2e6ec;padding-top:10px;">
-              <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
-              <form class="cat-manage-row cat-add-row" id="lCatAddForm" novalidate>
-                <input type="color" id="lCatNewColor" value="#ef4444">
-                <input type="text" id="lCatNewName" placeholder="輸入分類名稱（例如：外食、咖啡）" maxlength="40">
-                <select id="lCatNewParent" class="cat-parent-select" title="上層大類（選填）">
-                  <option value="">設為大類</option>
-                </select>
-                <button type="button" class="btn primary sm" id="btnAddLedgerCatSubmit">+ 新增</button>
-              </form>
-            </div>
           </div>
-          <div class="modal-footer">
-            <button type="button" class="btn primary" id="btnFinishLedgerCategories">完成</button>
+          <div class="modal-body">
+            <div id="lCatList" style="display:flex;flex-direction:column;gap:2px;"></div>
+          </div>
+          <div class="cat-add-dock">
+            <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
+            <form class="cat-manage-row cat-add-row" id="lCatAddForm" novalidate>
+              <input type="color" id="lCatNewColor" value="#ef4444">
+              <input type="text" id="lCatNewName" placeholder="輸入分類名稱（例如：外食、咖啡）" maxlength="40">
+              <select id="lCatNewParent" class="cat-parent-select" title="上層大類（選填）">
+                <option value="">設為大類</option>
+              </select>
+              <button type="button" class="btn primary sm" id="btnAddLedgerCatSubmit">+ 新增</button>
+            </form>
+          </div>
+          <div class="modal-footer cat-manage-footer">
+            <button type="button" class="btn" id="btnCancelLedgerCategories">取消</button>
+            <button type="button" class="btn primary" id="btnSaveLedgerCategories" disabled>存檔</button>
           </div>
         </div>
       </div>
@@ -1062,96 +1069,88 @@ export function createLedgerUI(deps) {
       refresh();
     });
 
-    // Category Modal (guard X / 完成 / +新增 against iOS keyboard-collapse shift before click fires)
+    // Category Modal (draft + cross-tab snapshot + Cancel/Save double confirm)
     const catCloseBtn = $('btnCloseLedgerCatModal');
-    const handleCatCloseTap = (e) => {
+    catCloseBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    catCloseBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      closeCategoryModal();
-    };
-    catCloseBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+      requestCloseCategoryModal();
     });
-    catCloseBtn.addEventListener('touchstart', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    }, { passive: false });
-    catCloseBtn.addEventListener('touchend', handleCatCloseTap, { passive: false });
-    catCloseBtn.addEventListener('click', handleCatCloseTap);
 
-    const catFinishBtn = $('btnFinishLedgerCategories');
-    catFinishBtn.addEventListener('mousedown', (e) => {
+    const catCancelBtn = $('btnCancelLedgerCategories');
+    catCancelBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    catCancelBtn.addEventListener('click', (e) => {
       e.preventDefault();
+      requestCloseCategoryModal();
     });
-    catFinishBtn.addEventListener('click', async () => {
-      catFinishBtn.disabled = true;
-      try {
-        const result = await flushLedgerCategoryEdits({ skipRefresh: true });
-        if (!result || !result.ok) return;
-        closeCategoryModal();
-        if (result.updatedCount > 0) {
-          refresh();
-        }
-      } finally {
-        catFinishBtn.disabled = false;
-      }
-    });
+
+    const catSaveBtn = $('btnSaveLedgerCategories');
+    catSaveBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    catSaveBtn.addEventListener('click', handleSaveLedgerCategories);
 
     $('ledgerCatModalBackdrop').addEventListener('click', (e) => {
-      if (e.target === $('ledgerCatModalBackdrop')) closeCategoryModal();
+      if (e.target === $('ledgerCatModalBackdrop')) requestCloseCategoryModal();
     });
 
     $('ledgerCatModalBackdrop').querySelectorAll('[data-lcat-kind]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         if (state.catModalKind === btn.dataset.lcatKind) return;
-        btn.disabled = true;
-        try {
-          const result = await flushLedgerCategoryEdits({ skipRefresh: true });
-          if (!result || !result.ok) return;
-          state.catModalKind = btn.dataset.lcatKind;
-          renderCategoryModalBody();
-          if (result.updatedCount > 0) refresh();
-        } finally {
-          btn.disabled = false;
+        state.catModalKind = btn.dataset.lcatKind === 'income' ? 'income' : 'expense';
+        const newColorEl = $('lCatNewColor');
+        if (newColorEl) {
+          newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
         }
+        const newParentEl = $('lCatNewParent');
+        if (newParentEl) newParentEl.value = '';
+        renderCategoryModalBody();
       });
     });
 
-    let addingCat = false;
-    const handleAddLedgerCategory = async () => {
-      if (addingCat) return;
+    const handleAddLedgerCategory = () => {
       const nameInput = $('lCatNewName');
-      const submitBtn = $('btnAddLedgerCatSubmit');
       const name = nameInput.value.trim();
-      const color = $('lCatNewColor').value || '#4a89dc';
+      const color = ($('lCatNewColor').value || (state.catModalKind === 'income' ? '#10b981' : '#ef4444')).toLowerCase();
       const parentSyncId = $('lCatNewParent').value || null;
       if (!name) {
         showToast('請輸入分類名稱');
         nameInput.focus();
         return;
       }
-      addingCat = true;
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        await db.createLedgerCategory({
-          name,
-          kind: state.catModalKind,
-          color,
-          parentSyncId
-        });
-        nameInput.value = '';
-        await reloadCategories();
-        renderCategoryModalBody();
-        if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-        showToast('已新增帳本分類 ✓');
-        refresh();
-      } catch (err) {
-        showToast(err.message || '新增分類失敗');
-      } finally {
-        addingCat = false;
-        if (submitBtn) submitBtn.disabled = false;
+      const sameGroup = catDraft.filter(
+        (c) => c.kind === state.catModalKind && (c.parentSyncId || null) === parentSyncId
+      );
+      if (sameGroup.some((c) => c.name.trim().toLowerCase() === name.toLowerCase())) {
+        showToast('同層已有相同名稱的帳本分類');
+        nameInput.focus();
+        return;
       }
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      resetMobileViewportScrollSoon();
+
+      const seqNum = Math.abs(catTempIdSeq);
+      const tmpSyncId = `tmp_lcat_${Date.now()}_${seqNum}`;
+      const newId = catTempIdSeq--;
+      const maxOrder = sameGroup.reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+      catDraft.push({
+        id: newId,
+        syncId: tmpSyncId,
+        name: name.slice(0, 100),
+        kind: state.catModalKind,
+        color,
+        isHidden: false,
+        parentSyncId,
+        sortOrder: maxOrder + 10
+      });
+      nameInput.value = '';
+      renderCategoryModalBody();
+      const addedKey = `tmp:${tmpSyncId}`;
+      const addedRow = Array.from($('lCatList')?.querySelectorAll('.cat-manage-row') || [])
+        .find((r) => r.dataset.catKey === addedKey);
+      if (addedRow) addedRow.scrollIntoView({ block: 'nearest' });
+      showToast('已加入清單（請點「存檔」生效）');
     };
 
     const addCatBtn = $('btnAddLedgerCatSubmit');
@@ -1163,6 +1162,10 @@ export function createLedgerUI(deps) {
       e.preventDefault();
       handleAddLedgerCategory();
     });
+    $('lCatNewName')?.addEventListener('blur', resetMobileViewportScrollSoon);
+    $('lCatNewParent')?.addEventListener('change', resetMobileViewportScrollSoon);
+    $('lCatNewParent')?.addEventListener('blur', resetMobileViewportScrollSoon);
+    $('lCatNewColor')?.addEventListener('change', resetMobileViewportScrollSoon);
   }
 
   function clearAllFilters() {
@@ -2307,53 +2310,170 @@ export function createLedgerUI(deps) {
     $('btnLmApply').textContent = `查看結果（${total} 筆）`;
   }
 
-  async function flushLedgerCategoryEdits({ skipRefresh = false } = {}) {
-    const listEl = $('lCatList');
-    if (!listEl) return { ok: true, updatedCount: 0 };
-    const rows = listEl.querySelectorAll('.cat-manage-row[data-cat-id]');
-    let updatedCount = 0;
-    for (const row of rows) {
-      const id = Number(row.dataset.catId);
-      const origName = row.dataset.origName || '';
-      const origColor = (row.dataset.origColor || '').toLowerCase();
-      const origHidden = row.dataset.origHidden === '1';
-      const origParent = row.dataset.origParent || '';
-      const name = row.querySelector('.edit-cat-name').value.trim();
-      const color = row.querySelector('.edit-cat-color').value.toLowerCase();
-      const isHidden = row.querySelector('.edit-cat-hidden').checked;
-      const parentSelect = row.querySelector('.edit-cat-parent');
-      const parentSyncId = parentSelect && !parentSelect.disabled ? (parentSelect.value || '') : origParent;
-      if (!name) {
-        showToast('分類名稱不可空白');
-        return { ok: false, updatedCount: 0 };
+  function resetMobileViewportScrollSoon() {
+    setTimeout(() => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
       }
-      if (name !== origName || color !== origColor || isHidden !== origHidden || parentSyncId !== origParent) {
-        try {
-          await db.updateLedgerCategory({
-            id,
-            name,
-            color,
-            isHidden,
-            parentSyncId: parentSyncId || null
-          });
-          row.dataset.origName = name;
-          row.dataset.origColor = color;
-          row.dataset.origHidden = isHidden ? '1' : '0';
-          row.dataset.origParent = parentSyncId;
-          updatedCount += 1;
-        } catch (err) {
-          showToast(String(err.message || err));
-          return { ok: false, updatedCount: 0 };
+    }, 60);
+  }
+
+  function getLedgerCatKey(c) {
+    return Number(c.id) > 0 ? `id:${c.id}` : `tmp:${c.syncId}`;
+  }
+
+  function cloneLedgerCatDraft(list = state.categories) {
+    return (list || []).map((c, idx) => ({
+      id: Number(c.id) || 0,
+      syncId: c.syncId || `lcat_${c.id || idx}`,
+      name: String(c.name || ''),
+      kind: c.kind === 'income' ? 'income' : 'expense',
+      color: String(c.color || (c.kind === 'income' ? '#10b981' : '#ef4444')).toLowerCase(),
+      isHidden: Boolean(c.isHidden),
+      parentSyncId: c.parentSyncId ? String(c.parentSyncId) : null,
+      sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : ((idx + 1) * 10)
+    }));
+  }
+
+  function getOrderedKindCategoriesFrom(list, kind) {
+    const cats = (list || [])
+      .filter((c) => c.kind === kind)
+      .map((c, idx) => ({ c, idx }))
+      .sort((a, b) => ((Number(a.c.sortOrder) || 0) - (Number(b.c.sortOrder) || 0)) || (a.idx - b.idx))
+      .map((x) => x.c);
+    const parents = cats.filter((c) => !c.parentSyncId);
+    const parentSyncSet = new Set(parents.map((p) => p.syncId));
+    const childrenByParent = new Map();
+    for (const c of cats) {
+      if (c.parentSyncId && parentSyncSet.has(c.parentSyncId)) {
+        if (!childrenByParent.has(c.parentSyncId)) childrenByParent.set(c.parentSyncId, []);
+        childrenByParent.get(c.parentSyncId).push(c);
+      }
+    }
+    const ordered = [];
+    for (const p of parents) {
+      const kids = childrenByParent.get(p.syncId) || [];
+      ordered.push({ cat: p, isChild: false, parent: null, hasChildren: kids.length > 0 });
+      for (const k of kids) {
+        ordered.push({ cat: k, isChild: true, parent: p, hasChildren: false });
+      }
+    }
+    for (const c of cats) {
+      if (c.parentSyncId && !parentSyncSet.has(c.parentSyncId)) {
+        ordered.push({ cat: c, isChild: false, parent: null, hasChildren: false });
+      }
+    }
+    return ordered;
+  }
+
+  function serializeLedgerCatDraft(list = catDraft) {
+    const result = {};
+    for (const kind of ['expense', 'income']) {
+      const ordered = getOrderedKindCategoriesFrom(list, kind);
+      const keyBySyncId = new Map(ordered.map(({ cat }) => [cat.syncId, getLedgerCatKey(cat)]));
+      let rootRank = 0;
+      const childRankByParent = new Map();
+      result[kind] = ordered.map(({ cat, isChild }) => {
+        const pSync = isChild && cat.parentSyncId ? cat.parentSyncId : '';
+        let rank = 0;
+        if (isChild) {
+          rank = childRankByParent.get(pSync) || 0;
+          childRankByParent.set(pSync, rank + 1);
+        } else {
+          rank = rootRank;
+          rootRank += 1;
+        }
+        return {
+          k: getLedgerCatKey(cat),
+          n: String(cat.name || '').trim(),
+          c: String(cat.color || '#4a89dc').toLowerCase(),
+          h: Boolean(cat.isHidden),
+          p: pSync ? (keyBySyncId.get(pSync) || pSync) : '',
+          r: rank
+        };
+      });
+    }
+    return JSON.stringify(result);
+  }
+
+  function isLedgerCatDirty() {
+    return serializeLedgerCatDraft(catDraft) !== catInitialSnap;
+  }
+
+  function updateLedgerCatSaveBtn() {
+    const saveBtn = $('btnSaveLedgerCategories');
+    if (saveBtn) {
+      saveBtn.disabled = catSaving || !isLedgerCatDirty();
+    }
+  }
+
+  function moveDraftLedgerCategoryUp(catKey, kind) {
+    const ordered = getOrderedKindCategoriesFrom(catDraft, kind);
+    const targetWrap = ordered.find(({ cat }) => getLedgerCatKey(cat) === catKey);
+    if (!targetWrap) return false;
+    const target = targetWrap.cat;
+    const targetParent = targetWrap.isChild ? (target.parentSyncId || '') : '';
+    const siblings = ordered
+      .filter((x) => (x.isChild ? (x.cat.parentSyncId || '') : '') === targetParent)
+      .map((x) => x.cat);
+    const idx = siblings.findIndex((c) => getLedgerCatKey(c) === catKey);
+    if (idx <= 0) return false;
+    [siblings[idx - 1], siblings[idx]] = [siblings[idx], siblings[idx - 1]];
+    siblings.forEach((c, i) => { c.sortOrder = (i + 1) * 10; });
+    return true;
+  }
+
+  async function handleSaveLedgerCategories() {
+    if (catSaving || !isLedgerCatDirty()) return;
+
+    const groupKeys = new Set();
+    for (const c of catDraft) {
+      const cleanName = String(c.name || '').trim().slice(0, 100);
+      if (!cleanName) {
+        showToast('分類名稱不可空白');
+        return;
+      }
+      const gKey = `${c.kind}::${c.parentSyncId || ''}::${cleanName.toLowerCase()}`;
+      if (groupKeys.has(gKey)) {
+        showToast(`同層已有相同名稱的帳本分類「${cleanName}」`);
+        return;
+      }
+      groupKeys.add(gKey);
+    }
+
+    if (typeof confirmAction === 'function') {
+      const confirmed = await confirmAction({
+        message: '確認儲存此次設定變更？',
+        okLabel: '確認儲存',
+        okClass: 'primary'
+      });
+      if (!confirmed) return;
+    }
+
+    catSaving = true;
+    updateLedgerCatSaveBtn();
+    try {
+      const result = await db.saveLedgerCategoriesBatch(catDraft);
+      const deletedSet = new Set(result?.deletedIds || []);
+      if (deletedSet.size > 0) {
+        state.categoryIds = state.categoryIds.filter((x) => !deletedSet.has(x));
+        if (state.drawerCategoryId != null && deletedSet.has(state.drawerCategoryId)) {
+          state.drawerCategoryId = null;
         }
       }
-    }
-    if (updatedCount > 0) {
       await reloadCategories();
+      catDraft = cloneLedgerCatDraft(state.categories);
+      catInitialSnap = serializeLedgerCatDraft(catDraft);
+      renderCategoryModalBody();
       if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-      if (!skipRefresh) await refresh();
-      showToast('分類設定已更新 ✓');
+      await refresh();
+      showToast('已儲存分類設定變更 ✓');
+    } catch (err) {
+      showToast(String(err.message || err));
+    } finally {
+      catSaving = false;
+      updateLedgerCatSaveBtn();
     }
-    return { ok: true, updatedCount };
   }
 
   function openCategoryModal(kind = 'expense') {
@@ -2361,17 +2481,49 @@ export function createLedgerUI(deps) {
       document.activeElement.blur();
     }
     closeLedgerDatePopover();
+    catSaving = false;
     state.catModalOpen = true;
     state.catModalKind = kind === 'income' ? 'income' : 'expense';
+    catDraft = cloneLedgerCatDraft(state.categories);
+    catInitialSnap = serializeLedgerCatDraft(catDraft);
+
+    const newNameEl = $('lCatNewName');
+    if (newNameEl) newNameEl.value = '';
+    const newParentEl = $('lCatNewParent');
+    if (newParentEl) newParentEl.value = '';
+    const newColorEl = $('lCatNewColor');
+    if (newColorEl) {
+      newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
+    }
+
     const drawerEl = $('ledgerDetailDrawer');
     if (drawerEl) drawerEl.classList.add('modal-obscured');
     const backdropEl = $('ledgerCatModalBackdrop');
     renderCategoryModalBody();
+    updateLedgerCatSaveBtn();
     if (backdropEl) {
       backdropEl.classList.remove('hidden');
       const bodyEl = backdropEl.querySelector('.modal-body');
       if (bodyEl) bodyEl.scrollTop = 0;
     }
+  }
+
+  async function requestCloseCategoryModal() {
+    if (catSaving || !state.catModalOpen) return;
+    if (isLedgerCatDirty() && typeof confirmAction === 'function') {
+      const confirmed = await confirmAction({
+        message: '確認取消此次設定變更？',
+        okLabel: '確認取消',
+        okClass: 'danger'
+      });
+      if (!confirmed) return;
+    }
+    catDraft = cloneLedgerCatDraft(state.categories);
+    catInitialSnap = serializeLedgerCatDraft(catDraft);
+    const newNameEl = $('lCatNewName');
+    if (newNameEl) newNameEl.value = '';
+    closeCategoryModal();
+    resetMobileViewportScrollSoon();
   }
 
   function closeCategoryModal() {
@@ -2393,12 +2545,7 @@ export function createLedgerUI(deps) {
       b.classList.toggle('active', b.dataset.lcatKind === state.catModalKind);
     });
 
-    const newColorEl = $('lCatNewColor');
-    if (newColorEl) {
-      newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
-    }
-
-    const ordered = getOrderedKindCategories(state.catModalKind);
+    const ordered = getOrderedKindCategoriesFrom(catDraft, state.catModalKind);
     const topRoots = ordered.filter((x) => !x.isChild).map((x) => x.cat);
 
     // Sync "Add new category" parent selector (matching Task #newCatParent)
@@ -2406,7 +2553,7 @@ export function createLedgerUI(deps) {
     if (parentSel) {
       const prevVal = parentSel.value;
       parentSel.innerHTML = `<option value="">設為大類</option>` + topRoots
-        .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name)}</option>`)
+        .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name || '未命名')}</option>`)
         .join('');
       if (prevVal && topRoots.some((r) => r.syncId === prevVal)) {
         parentSel.value = prevVal;
@@ -2416,6 +2563,7 @@ export function createLedgerUI(deps) {
     const listEl = $('lCatList');
     if (!ordered.length) {
       listEl.innerHTML = `<div style="color:#646e82;font-size:12px;">尚無${state.catModalKind === 'income' ? '收入' : '支出'}分類</div>`;
+      updateLedgerCatSaveBtn();
       return;
     }
 
@@ -2423,7 +2571,8 @@ export function createLedgerUI(deps) {
     const childSeenByParent = new Map();
 
     listEl.innerHTML = ordered.map(({ cat: c, isChild, hasChildren }) => {
-      const origParent = c.parentSyncId || '';
+      const catKey = getLedgerCatKey(c);
+      const origParent = isChild ? (c.parentSyncId || '') : '';
       let isFirstInGroup = false;
       if (isChild) {
         const cnt = childSeenByParent.get(origParent) || 0;
@@ -2439,14 +2588,14 @@ export function createLedgerUI(deps) {
         parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類</option></select>`;
       } else {
         const opts = `<option value="">大類</option>` + topRoots
-          .filter((r) => r.id !== c.id)
-          .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name)}</option>`)
+          .filter((r) => getLedgerCatKey(r) !== catKey)
+          .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name || '未命名')}</option>`)
           .join('');
         parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
       }
 
       return `
-        <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color || '#4a89dc')}" data-orig-hidden="${c.isHidden ? '1' : '0'}" data-orig-parent="${escapeHtml(origParent)}">
+        <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-key="${escapeHtml(catKey)}">
           <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
           <label class="cat-hide-label" title="勾選後此分類的紀錄將隱藏不顯示於帳本清單中">
             <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
@@ -2462,95 +2611,76 @@ export function createLedgerUI(deps) {
     }).join('');
 
     listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
-      const id = Number(row.dataset.catId);
+      const catKey = row.dataset.catKey;
+      const item = catDraft.find((c) => getLedgerCatKey(c) === catKey);
+      if (!item) return;
+
       const upBtn = row.querySelector('.cat-move-up-btn');
       if (upBtn && !upBtn.disabled) {
-        upBtn.addEventListener('click', async () => {
-          upBtn.disabled = true;
-          try {
-            const result = await flushLedgerCategoryEdits({ skipRefresh: true });
-            if (!result || !result.ok) return;
-            const moved = await db.moveLedgerCategoryUp(id);
-            if (moved) {
-              await reloadCategories();
-              renderCategoryModalBody();
-              if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-              refresh();
-            }
-          } catch (err) {
-            showToast(String(err.message || err));
-          } finally {
-            upBtn.disabled = false;
+        upBtn.addEventListener('click', () => {
+          if (moveDraftLedgerCategoryUp(catKey, state.catModalKind)) {
+            renderCategoryModalBody();
           }
         });
       }
 
-      // Persist color & hidden immediately in-place so no extra re-render or delay on 完成
+      const nameInput = row.querySelector('.edit-cat-name');
+      nameInput?.addEventListener('input', () => {
+        item.name = nameInput.value;
+        updateLedgerCatSaveBtn();
+      });
+      nameInput?.addEventListener('blur', resetMobileViewportScrollSoon);
+
       const colorInput = row.querySelector('.edit-cat-color');
-      const hiddenCheck = row.querySelector('.edit-cat-hidden');
-      const saveColorOrHidden = async () => {
-        const name = row.querySelector('.edit-cat-name').value.trim();
-        const color = colorInput.value.toLowerCase();
-        const isHidden = hiddenCheck.checked;
-        if (!name) return;
-        try {
-          await db.updateLedgerCategory({ id, color, isHidden });
-          row.dataset.origColor = color;
-          row.dataset.origHidden = isHidden ? '1' : '0';
-          await reloadCategories();
-          if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-          refresh();
-        } catch (err) {
-          showToast(String(err.message || err));
-        }
+      const onColorUpdate = () => {
+        item.color = (colorInput.value || '#4a89dc').toLowerCase();
+        updateLedgerCatSaveBtn();
       };
-      colorInput?.addEventListener('change', saveColorOrHidden);
-      hiddenCheck?.addEventListener('change', saveColorOrHidden);
+      colorInput?.addEventListener('input', onColorUpdate);
+      colorInput?.addEventListener('change', () => {
+        onColorUpdate();
+        resetMobileViewportScrollSoon();
+      });
+
+      const hiddenCheck = row.querySelector('.edit-cat-hidden');
+      hiddenCheck?.addEventListener('change', () => {
+        item.isHidden = Boolean(hiddenCheck.checked);
+        updateLedgerCatSaveBtn();
+      });
 
       const parentSel = row.querySelector('.edit-cat-parent');
       if (parentSel && !parentSel.disabled) {
-        parentSel.addEventListener('change', async () => {
-          const name = row.querySelector('.edit-cat-name').value.trim();
-          const color = row.querySelector('.edit-cat-color').value;
-          const isHidden = row.querySelector('.edit-cat-hidden').checked;
+        parentSel.addEventListener('change', () => {
           const nextParent = parentSel.value || null;
-          if (!name) {
-            showToast('分類名稱不可空白');
-            renderCategoryModalBody();
-            return;
-          }
-          try {
-            await db.updateLedgerCategory({ id, name, color, isHidden, parentSyncId: nextParent });
-            await reloadCategories();
-            renderCategoryModalBody();
-            if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-            await refresh();
-          } catch (err) {
-            showToast(String(err.message || err));
-            renderCategoryModalBody();
-          }
+          item.parentSyncId = nextParent;
+          const sameGroup = catDraft.filter(
+            (c) => c !== item && c.kind === item.kind && (c.parentSyncId || null) === nextParent
+          );
+          const maxOrder = sameGroup.reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+          item.sortOrder = maxOrder + 10;
+          resetMobileViewportScrollSoon();
+          renderCategoryModalBody();
         });
+        parentSel.addEventListener('blur', resetMobileViewportScrollSoon);
       }
 
-      const delBtn = row.querySelector('.del-cat-btn');
-      delBtn.addEventListener('click', async () => {
-        delBtn.disabled = true;
-        try {
-          await db.deleteLedgerCategory(id);
-          state.categoryIds = state.categoryIds.filter((x) => x !== id);
-          if (state.drawerCategoryId === id) state.drawerCategoryId = null;
-          await reloadCategories();
-          renderCategoryModalBody();
-          if (state.drawerOpen) syncDrawerTypeUI(state.drawerCategoryId);
-          await refresh();
-          showToast('已刪除分類（子分類已升格、原屬紀錄已歸回未分類）');
-        } catch (err) {
-          showToast(String(err.message || err));
-        } finally {
-          delBtn.disabled = false;
-        }
+      row.querySelector('.del-cat-btn')?.addEventListener('click', () => {
+        catDraft = catDraft.filter((c) => getLedgerCatKey(c) !== catKey);
+        let maxRootOrder = catDraft
+          .filter((c) => c.kind === item.kind && !c.parentSyncId)
+          .reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+        catDraft.forEach((c) => {
+          if (c.parentSyncId && c.parentSyncId === item.syncId) {
+            c.parentSyncId = null;
+            maxRootOrder += 10;
+            c.sortOrder = maxRootOrder;
+          }
+        });
+        renderCategoryModalBody();
       });
     });
+
+    updateLedgerCatSaveBtn();
   }
 
   function renderSummaryText(summaryByCurrency) {

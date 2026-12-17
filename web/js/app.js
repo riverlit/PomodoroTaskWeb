@@ -2305,10 +2305,142 @@ function collectSettingsFromModal() {
   };
 }
 
-// ---------- Category Manager Modal ----------
+// ---------- Category Manager Modal (Draft + Snapshot + Double Confirm) ----------
+let taskCatInitialSnap = '';
+let taskCatDraft = [];
+let taskCatTempIdSeq = -1;
+let taskCatSaving = false;
+let catConfirmResolve = null;
+let catConfirmBound = false;
+
+function resetMobileViewportScrollSoon() {
+  setTimeout(() => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+  }, 60);
+}
+
+function finishCatManageConfirm(result) {
+  const modal = document.getElementById('confirmCatManageModal');
+  if (modal) modal.classList.add('hidden');
+  const res = catConfirmResolve;
+  catConfirmResolve = null;
+  if (typeof res === 'function') res(Boolean(result));
+}
+
+function openCatManageConfirm({ message, okLabel = '確認', okClass = 'primary' } = {}) {
+  const modal = document.getElementById('confirmCatManageModal');
+  const msgEl = document.getElementById('confirmCatManageMessage');
+  const backBtn = document.getElementById('btnConfirmCatManageBack');
+  const okBtn = document.getElementById('btnConfirmCatManageOk');
+  if (!modal || !msgEl || !backBtn || !okBtn) {
+    return Promise.resolve(true);
+  }
+  if (!catConfirmBound) {
+    catConfirmBound = true;
+    backBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    backBtn.addEventListener('click', () => finishCatManageConfirm(false));
+    okBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    okBtn.addEventListener('click', () => finishCatManageConfirm(true));
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) finishCatManageConfirm(false);
+    });
+  }
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+  if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+  msgEl.textContent = message || '';
+  okBtn.textContent = okLabel;
+  okBtn.className = `btn ${okClass}`;
+  modal.classList.remove('hidden');
+  return new Promise((resolve) => {
+    catConfirmResolve = resolve;
+  });
+}
+
+function getTaskCatKey(c) {
+  return Number(c.id) > 0 ? `id:${c.id}` : `tmp:${c.syncId}`;
+}
+
+function cloneCategoriesToDraft(list = categories) {
+  return (list || []).map((c, idx) => ({
+    id: Number(c.id) || 0,
+    syncId: c.syncId || `cat_${c.id || idx}`,
+    name: String(c.name || ''),
+    color: String(c.color || '#4a89dc').toLowerCase(),
+    isHidden: Boolean(c.isHidden),
+    parentSyncId: c.parentSyncId ? String(c.parentSyncId) : null,
+    sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : ((idx + 1) * 10)
+  }));
+}
+
+function getSortedDraftHierarchy(list = taskCatDraft) {
+  const sorted = (list || [])
+    .map((c, idx) => ({ c, idx }))
+    .sort((a, b) => ((Number(a.c.sortOrder) || 0) - (Number(b.c.sortOrder) || 0)) || (a.idx - b.idx))
+    .map((x) => x.c);
+  return getOrderedCategoriesHierarchy(sorted);
+}
+
+function serializeTaskCatDraft(list = taskCatDraft) {
+  const ordered = getSortedDraftHierarchy(list);
+  const keyBySyncId = new Map(ordered.map(({ cat }) => [cat.syncId, getTaskCatKey(cat)]));
+  let rootRank = 0;
+  const childRankByParent = new Map();
+  const normalized = ordered.map(({ cat, isChild }) => {
+    const pSync = isChild && cat.parentSyncId ? cat.parentSyncId : '';
+    let rank = 0;
+    if (isChild) {
+      rank = childRankByParent.get(pSync) || 0;
+      childRankByParent.set(pSync, rank + 1);
+    } else {
+      rank = rootRank;
+      rootRank += 1;
+    }
+    return {
+      k: getTaskCatKey(cat),
+      n: String(cat.name || '').trim(),
+      c: String(cat.color || '#4a89dc').toLowerCase(),
+      h: Boolean(cat.isHidden),
+      p: pSync ? (keyBySyncId.get(pSync) || pSync) : '',
+      r: rank
+    };
+  });
+  return JSON.stringify(normalized);
+}
+
+function isTaskCatDirty() {
+  return serializeTaskCatDraft(taskCatDraft) !== taskCatInitialSnap;
+}
+
+function updateTaskCatSaveBtn() {
+  const saveBtn = document.getElementById('btnSaveCategories');
+  if (saveBtn) {
+    saveBtn.disabled = taskCatSaving || !isTaskCatDirty();
+  }
+}
+
+function moveDraftCategoryUp(catKey) {
+  const ordered = getSortedDraftHierarchy(taskCatDraft);
+  const targetWrap = ordered.find(({ cat }) => getTaskCatKey(cat) === catKey);
+  if (!targetWrap) return false;
+  const target = targetWrap.cat;
+  const targetParent = targetWrap.isChild ? (target.parentSyncId || '') : '';
+  const siblings = ordered
+    .filter((x) => (x.isChild ? (x.cat.parentSyncId || '') : '') === targetParent)
+    .map((x) => x.cat);
+  const idx = siblings.findIndex((c) => getTaskCatKey(c) === catKey);
+  if (idx <= 0) return false;
+  [siblings[idx - 1], siblings[idx]] = [siblings[idx], siblings[idx - 1]];
+  siblings.forEach((c, i) => { c.sortOrder = (i + 1) * 10; });
+  return true;
+}
+
 function renderCategoryManageList() {
   const listEl = document.getElementById('categoryManageList');
-  const ordered = getOrderedCategoriesHierarchy(categories);
+  const ordered = getSortedDraftHierarchy(taskCatDraft);
   const topRoots = ordered.filter((x) => !x.isChild).map((x) => x.cat);
 
   // Sync "Add new category" parent selector
@@ -2316,7 +2448,7 @@ function renderCategoryManageList() {
   if (newParentEl) {
     const prevVal = newParentEl.value;
     newParentEl.innerHTML = `<option value="">設為大類</option>` + topRoots
-      .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name)}</option>`)
+      .map((r) => `<option value="${escapeHtml(r.syncId)}">歸屬：${escapeHtml(r.name || '未命名')}</option>`)
       .join('');
     if (prevVal && topRoots.some((r) => r.syncId === prevVal)) {
       newParentEl.value = prevVal;
@@ -2325,6 +2457,7 @@ function renderCategoryManageList() {
 
   if (!ordered.length) {
     listEl.innerHTML = `<div style="color:#646e82;font-size:12px;">尚無自訂分類</div>`;
+    updateTaskCatSaveBtn();
     return;
   }
 
@@ -2332,7 +2465,8 @@ function renderCategoryManageList() {
   const childSeenByParent = new Map();
 
   listEl.innerHTML = ordered.map(({ cat: c, isChild, hasChildren }) => {
-    const origParent = c.parentSyncId || '';
+    const catKey = getTaskCatKey(c);
+    const origParent = isChild ? (c.parentSyncId || '') : '';
     let isFirstInGroup = false;
     if (isChild) {
       const cnt = childSeenByParent.get(origParent) || 0;
@@ -2348,19 +2482,19 @@ function renderCategoryManageList() {
       parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" disabled title="此大類底下已有子分類，不可改為子分類"><option value="">大類</option></select>`;
     } else {
       const opts = `<option value="">大類</option>` + topRoots
-        .filter((r) => r.id !== c.id)
-        .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name)}</option>`)
+        .filter((r) => getTaskCatKey(r) !== catKey)
+        .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name || '未命名')}</option>`)
         .join('');
       parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
     }
 
     return `
-      <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-id="${c.id}" data-orig-name="${escapeHtml(c.name)}" data-orig-color="${escapeHtml(c.color)}" data-orig-hidden="${c.isHidden ? '1' : '0'}" data-orig-parent="${escapeHtml(origParent)}">
+      <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-key="${escapeHtml(catKey)}">
         <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
         <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
           <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
         </label>
-        <input type="color" class="edit-cat-color" value="${escapeHtml(c.color)}">
+        <input type="color" class="edit-cat-color" value="${escapeHtml(c.color || '#4a89dc')}">
         <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
         ${parentSelectHtml}
         <button type="button" class="del-cat-btn" title="刪除分類" aria-label="刪除分類">
@@ -2371,63 +2505,118 @@ function renderCategoryManageList() {
   }).join('');
 
   listEl.querySelectorAll('.cat-manage-row').forEach((row) => {
-    const id = Number(row.dataset.catId);
+    const catKey = row.dataset.catKey;
+    const item = taskCatDraft.find((c) => getTaskCatKey(c) === catKey);
+    if (!item) return;
+
     const upBtn = row.querySelector('.cat-move-up-btn');
     if (upBtn && !upBtn.disabled) {
-      upBtn.addEventListener('click', async () => {
-        try {
-          const moved = await db.moveCategoryUp(id);
-          if (moved) {
-            await refreshCategories();
-            renderCategoryManageList();
-          }
-        } catch (err) {
-          showToast(String(err.message || err));
-        }
-      });
-    }
-    const parentSel = row.querySelector('.edit-cat-parent');
-    if (parentSel && !parentSel.disabled) {
-      parentSel.addEventListener('change', async () => {
-        const name = row.querySelector('.edit-cat-name').value.trim();
-        const color = row.querySelector('.edit-cat-color').value;
-        const isHidden = row.querySelector('.edit-cat-hidden').checked;
-        const nextParent = parentSel.value || null;
-        if (!name) {
-          showToast('分類名稱不可空白');
-          renderCategoryManageList();
-          return;
-        }
-        try {
-          await db.updateCategory(id, name, color, isHidden, nextParent);
-          await refreshCategories();
-          await refreshTasks();
-          renderCategoryManageList();
-        } catch (err) {
-          showToast(String(err.message || err));
+      upBtn.addEventListener('click', () => {
+        if (moveDraftCategoryUp(catKey)) {
           renderCategoryManageList();
         }
       });
     }
 
-    row.querySelector('.del-cat-btn').addEventListener('click', async () => {
-      try {
-        await db.deleteCategory(id);
-        selectedCategoryFilters.delete(id);
-        await refreshCategories();
-        await refreshTasks();
+    const nameInput = row.querySelector('.edit-cat-name');
+    nameInput?.addEventListener('input', () => {
+      item.name = nameInput.value;
+      updateTaskCatSaveBtn();
+    });
+    nameInput?.addEventListener('blur', resetMobileViewportScrollSoon);
+
+    const colorInput = row.querySelector('.edit-cat-color');
+    const onColorUpdate = () => {
+      item.color = (colorInput.value || '#4a89dc').toLowerCase();
+      updateTaskCatSaveBtn();
+    };
+    colorInput?.addEventListener('input', onColorUpdate);
+    colorInput?.addEventListener('change', () => {
+      onColorUpdate();
+      resetMobileViewportScrollSoon();
+    });
+
+    const hiddenCheck = row.querySelector('.edit-cat-hidden');
+    hiddenCheck?.addEventListener('change', () => {
+      item.isHidden = Boolean(hiddenCheck.checked);
+      updateTaskCatSaveBtn();
+    });
+
+    const parentSel = row.querySelector('.edit-cat-parent');
+    if (parentSel && !parentSel.disabled) {
+      parentSel.addEventListener('change', () => {
+        const nextParent = parentSel.value || null;
+        item.parentSyncId = nextParent;
+        const sameGroup = taskCatDraft.filter((c) => c !== item && (c.parentSyncId || null) === nextParent);
+        const maxOrder = sameGroup.reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+        item.sortOrder = maxOrder + 10;
+        resetMobileViewportScrollSoon();
         renderCategoryManageList();
-        showToast('已刪除分類（子分類已升格、原屬任務已歸回未分類）');
-      } catch (err) {
-        showToast(String(err.message || err));
-      }
+      });
+      parentSel.addEventListener('blur', resetMobileViewportScrollSoon);
+    }
+
+    row.querySelector('.del-cat-btn')?.addEventListener('click', () => {
+      taskCatDraft = taskCatDraft.filter((c) => getTaskCatKey(c) !== catKey);
+      let maxRootOrder = taskCatDraft
+        .filter((c) => !c.parentSyncId)
+        .reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+      taskCatDraft.forEach((c) => {
+        if (c.parentSyncId && c.parentSyncId === item.syncId) {
+          c.parentSyncId = null;
+          maxRootOrder += 10;
+          c.sortOrder = maxRootOrder;
+        }
+      });
+      renderCategoryManageList();
     });
   });
+
+  updateTaskCatSaveBtn();
 }
 
 function openCategoryModal() {
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+  taskCatSaving = false;
+  taskCatDraft = cloneCategoriesToDraft(categories);
+  taskCatInitialSnap = serializeTaskCatDraft(taskCatDraft);
+  const newNameEl = document.getElementById('newCatName');
+  if (newNameEl) newNameEl.value = '';
+  const newParentEl = document.getElementById('newCatParent');
+  if (newParentEl) newParentEl.value = '';
   renderCategoryManageList();
-  document.getElementById('categoryModal').classList.remove('hidden');
+  updateTaskCatSaveBtn();
+  document.getElementById('detailDrawer')?.classList.add('modal-obscured');
+  const modalEl = document.getElementById('categoryModal');
+  modalEl.classList.remove('hidden');
+  const bodyEl = modalEl.querySelector('.modal-body');
+  if (bodyEl) bodyEl.scrollTop = 0;
+}
+
+async function requestCloseCategoryModal() {
+  if (taskCatSaving) return;
+  const modalEl = document.getElementById('categoryModal');
+  if (!modalEl || modalEl.classList.contains('hidden')) return;
+  if (isTaskCatDirty()) {
+    const confirmed = await openCatManageConfirm({
+      message: '確認取消此次設定變更？',
+      okLabel: '確認取消',
+      okClass: 'danger'
+    });
+    if (!confirmed) return;
+  }
+  taskCatDraft = cloneCategoriesToDraft(categories);
+  taskCatInitialSnap = serializeTaskCatDraft(taskCatDraft);
+  const newNameEl = document.getElementById('newCatName');
+  if (newNameEl) newNameEl.value = '';
+  if (document.activeElement && modalEl.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+  modalEl.classList.add('hidden');
+  document.getElementById('detailDrawer')?.classList.remove('modal-obscured');
+  resetMobileViewportScrollSoon();
 }
 
 // ---------- Data Fetching ----------
@@ -3627,57 +3816,125 @@ function wireEvents() {
     });
   }
 
-  // Category manager
-  document.getElementById('btnAddCategory').addEventListener('click', async () => {
+  // Category manager (draft + snapshot + double confirm)
+  const handleAddDraftTaskCategory = () => {
     const nameEl = document.getElementById('newCatName');
-    const color = document.getElementById('newCatColor').value;
-    const parentSyncId = document.getElementById('newCatParent')?.value || null;
+    const color = (document.getElementById('newCatColor').value || '#3b82f6').toLowerCase();
+    const parentSelectEl = document.getElementById('newCatParent');
+    const parentSyncId = parentSelectEl?.value || null;
     const name = nameEl.value.trim();
-    if (!name) return;
-    try {
-      await db.createCategory(name, color, parentSyncId);
-      nameEl.value = '';
-      await refreshCategories();
-      renderCategoryManageList();
-      showToast('已新增分類');
-    } catch (err) {
-      showToast(String(err.message || err));
+    if (!name) {
+      showToast('請輸入分類名稱');
+      nameEl.focus();
+      return;
+    }
+    if (taskCatDraft.some((c) => c.name.trim() === name)) {
+      showToast('已存在相同名稱的分類');
+      nameEl.focus();
+      return;
+    }
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    resetMobileViewportScrollSoon();
+
+    const seqNum = Math.abs(taskCatTempIdSeq);
+    const tmpSyncId = `tmp_cat_${Date.now()}_${seqNum}`;
+    const newId = taskCatTempIdSeq--;
+    const sameGroup = taskCatDraft.filter((c) => (c.parentSyncId || null) === (parentSyncId || null));
+    const maxOrder = sameGroup.reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), 0);
+    taskCatDraft.push({
+      id: newId,
+      syncId: tmpSyncId,
+      name,
+      color,
+      isHidden: false,
+      parentSyncId: parentSyncId || null,
+      sortOrder: maxOrder + 10
+    });
+    nameEl.value = '';
+    renderCategoryManageList();
+    const addedKey = `tmp:${tmpSyncId}`;
+    const addedRow = Array.from(document.querySelectorAll('#categoryManageList .cat-manage-row'))
+      .find((r) => r.dataset.catKey === addedKey);
+    if (addedRow) addedRow.scrollIntoView({ block: 'nearest' });
+    showToast('已加入清單（請點「存檔」生效）');
+  };
+
+  const addCatBtn = document.getElementById('btnAddCategory');
+  addCatBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  addCatBtn.addEventListener('click', handleAddDraftTaskCategory);
+
+  const newCatNameEl = document.getElementById('newCatName');
+  newCatNameEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddDraftTaskCategory();
+    }
+  });
+  newCatNameEl?.addEventListener('blur', resetMobileViewportScrollSoon);
+  document.getElementById('newCatParent')?.addEventListener('change', resetMobileViewportScrollSoon);
+  document.getElementById('newCatParent')?.addEventListener('blur', resetMobileViewportScrollSoon);
+  document.getElementById('newCatColor')?.addEventListener('change', resetMobileViewportScrollSoon);
+
+  const closeCatBtn = document.getElementById('btnCloseCategoryModal');
+  closeCatBtn?.addEventListener('mousedown', (e) => e.preventDefault());
+  closeCatBtn?.addEventListener('click', requestCloseCategoryModal);
+
+  const cancelCatBtn = document.getElementById('btnCancelCategories');
+  cancelCatBtn?.addEventListener('mousedown', (e) => e.preventDefault());
+  cancelCatBtn?.addEventListener('click', requestCloseCategoryModal);
+
+  document.getElementById('categoryModal')?.addEventListener('click', (e) => {
+    if (e.target === document.getElementById('categoryModal')) {
+      requestCloseCategoryModal();
     }
   });
 
-  document.getElementById('btnFinishCategories').addEventListener('click', async () => {
-    const rows = document.querySelectorAll('#categoryManageList .cat-manage-row');
-    let updatedCount = 0;
-    for (const row of rows) {
-      const id = Number(row.dataset.catId);
-      const origName = row.dataset.origName || '';
-      const origColor = (row.dataset.origColor || '').toLowerCase();
-      const origHidden = row.dataset.origHidden === '1';
-      const origParent = row.dataset.origParent || '';
-      const name = row.querySelector('.edit-cat-name').value.trim();
-      const color = row.querySelector('.edit-cat-color').value.toLowerCase();
-      const isHidden = row.querySelector('.edit-cat-hidden').checked;
-      const parentSelect = row.querySelector('.edit-cat-parent');
-      const parentSyncId = parentSelect && !parentSelect.disabled ? (parentSelect.value || '') : origParent;
-      if (!name) {
+  const saveCatBtn = document.getElementById('btnSaveCategories');
+  saveCatBtn?.addEventListener('mousedown', (e) => e.preventDefault());
+  saveCatBtn?.addEventListener('click', async () => {
+    if (taskCatSaving || !isTaskCatDirty()) return;
+
+    const seenNames = new Set();
+    for (const c of taskCatDraft) {
+      const cleanName = String(c.name || '').trim();
+      if (!cleanName) {
         showToast('分類名稱不可空白');
         return;
       }
-      if (name !== origName || color !== origColor || isHidden !== origHidden || parentSyncId !== origParent) {
-        try {
-          await db.updateCategory(id, name, color, isHidden, parentSyncId || null);
-          updatedCount += 1;
-          if (isHidden) selectedCategoryFilters.delete(id);
-        } catch (err) {
-          showToast(String(err.message || err));
-          return;
-        }
+      if (seenNames.has(cleanName)) {
+        showToast(`已存在相同名稱的分類「${cleanName}」`);
+        return;
       }
+      seenNames.add(cleanName);
     }
-    await refreshCategories();
-    await refreshTasks();
-    document.getElementById('categoryModal').classList.add('hidden');
-    if (updatedCount > 0) showToast(`已自動儲存 ${updatedCount} 項分類變更`);
+
+    const confirmed = await openCatManageConfirm({
+      message: '確認儲存此次設定變更？',
+      okLabel: '確認儲存',
+      okClass: 'primary'
+    });
+    if (!confirmed) return;
+
+    taskCatSaving = true;
+    updateTaskCatSaveBtn();
+    try {
+      const result = await db.saveCategoriesBatch(taskCatDraft);
+      for (const id of result.deletedIds || []) selectedCategoryFilters.delete(id);
+      for (const id of result.hiddenIds || []) selectedCategoryFilters.delete(id);
+      await refreshCategories();
+      await refreshTasks();
+      taskCatDraft = cloneCategoriesToDraft(categories);
+      taskCatInitialSnap = serializeTaskCatDraft(taskCatDraft);
+      renderCategoryManageList();
+      showToast('已儲存分類設定變更 ✓');
+    } catch (err) {
+      showToast(String(err.message || err));
+    } finally {
+      taskCatSaving = false;
+      updateTaskCatSaveBtn();
+    }
   });
 
   // Export CSV / JSON
@@ -4301,7 +4558,8 @@ const ledgerUI = createLedgerUI({
   getSettings: () => pomoSettings,
   getTodayStr: () => todayStr(),
   escapeHtml,
-  showToast
+  showToast,
+  confirmAction: openCatManageConfirm
 });
 
 const ensureStatsSnapshot = (forceReload = false) => statsUI.ensureStatsSnapshot(forceReload);
