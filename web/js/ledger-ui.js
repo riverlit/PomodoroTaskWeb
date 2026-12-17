@@ -3,11 +3,10 @@
  * Completely decoupled from task/pomodoro logic; mounted lazily into #ledgerViewMount.
  */
 
+import { MORANDI_PALETTE, openColorPickerPopover, closeColorPickerPopover, normalizeHexColor } from './color-picker.js';
+
 const PRESET_CURRENCIES = ['NTD', 'JPY', 'USD', 'CNY', 'EUR', 'HKD'];
-const COLOR_SWATCHES = [
-  '#ef4444', '#f97316', '#f59e0b', '#10b981', '#14b8a6',
-  '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'
-];
+const COLOR_SWATCHES = MORANDI_PALETTE.map((c) => c.hex);
 
 const REPEAT_LABELS = {
   none: '不重複',
@@ -641,7 +640,7 @@ export function createLedgerUI(deps) {
             <div class="field-row">
               <button type="button" class="btn danger sm hidden" id="btnLdDelete">🗑 刪除</button>
               <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄">📋 另存新紀錄</button>
-              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">轉已實</button>
+              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">✓ 轉已實</button>
             </div>
             <button type="submit" class="btn primary" id="btnLdSave">儲存變更</button>
           </div>
@@ -755,7 +754,7 @@ export function createLedgerUI(deps) {
           <div class="cat-add-dock">
             <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
             <form class="cat-manage-row cat-add-row" id="lCatAddForm" novalidate>
-              <input type="color" id="lCatNewColor" value="#ef4444">
+              <button type="button" class="cat-color-btn" id="lCatNewColor" data-color="#6685b2" style="background:#6685b2;" title="選擇分類顏色" aria-label="選擇分類顏色"></button>
               <input type="text" id="lCatNewName" placeholder="輸入分類名稱（例如：外食、咖啡）" maxlength="40">
               <select id="lCatNewParent" class="cat-parent-select" title="上層大類（選填）">
                 <option value="">設為大類</option>
@@ -1446,10 +1445,7 @@ export function createLedgerUI(deps) {
       btn.addEventListener('click', () => {
         if (state.catModalKind === btn.dataset.lcatKind) return;
         state.catModalKind = btn.dataset.lcatKind === 'income' ? 'income' : 'expense';
-        const newColorEl = $('lCatNewColor');
-        if (newColorEl) {
-          newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
-        }
+        setLedgerNewColorBtn('#6685b2');
         const newParentEl = $('lCatNewParent');
         if (newParentEl) newParentEl.value = '';
         renderCategoryModalBody();
@@ -1459,7 +1455,7 @@ export function createLedgerUI(deps) {
     const handleAddLedgerCategory = () => {
       const nameInput = $('lCatNewName');
       const name = nameInput.value.trim();
-      const color = ($('lCatNewColor').value || (state.catModalKind === 'income' ? '#10b981' : '#ef4444')).toLowerCase();
+      const color = normalizeHexColor($('lCatNewColor')?.dataset.color, '#6685b2');
       const parentSyncId = $('lCatNewParent').value || null;
       if (!name) {
         showToast('請輸入分類名稱');
@@ -1514,7 +1510,18 @@ export function createLedgerUI(deps) {
     $('lCatNewName')?.addEventListener('blur', resetMobileViewportScrollSoon);
     $('lCatNewParent')?.addEventListener('change', resetMobileViewportScrollSoon);
     $('lCatNewParent')?.addEventListener('blur', resetMobileViewportScrollSoon);
-    $('lCatNewColor')?.addEventListener('change', resetMobileViewportScrollSoon);
+    $('lCatNewColor')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      openColorPickerPopover({
+        anchorEl: btn,
+        value: btn.dataset.color || '#6685b2',
+        theme: 'ledger',
+        onSelect: (hex) => {
+          setLedgerNewColorBtn(hex);
+        }
+      });
+    });
   }
 
   function clearAllFilters() {
@@ -2963,7 +2970,7 @@ export function createLedgerUI(deps) {
       syncId: c.syncId || `lcat_${c.id || idx}`,
       name: String(c.name || ''),
       kind: c.kind === 'income' ? 'income' : 'expense',
-      color: String(c.color || (c.kind === 'income' ? '#10b981' : '#ef4444')).toLowerCase(),
+      color: normalizeHexColor(c.color, '#6685b2'),
       isHidden: Boolean(c.isHidden),
       parentSyncId: c.parentSyncId ? String(c.parentSyncId) : null,
       sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : ((idx + 1) * 10)
@@ -3111,6 +3118,15 @@ export function createLedgerUI(deps) {
     }
   }
 
+  function setLedgerNewColorBtn(hex) {
+    const btn = $('lCatNewColor');
+    const clean = normalizeHexColor(hex, '#6685b2');
+    if (btn) {
+      btn.dataset.color = clean;
+      btn.style.background = clean;
+    }
+  }
+
   function openCategoryModal(kind = 'expense') {
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
       document.activeElement.blur();
@@ -3127,10 +3143,7 @@ export function createLedgerUI(deps) {
     if (newNameEl) newNameEl.value = '';
     const newParentEl = $('lCatNewParent');
     if (newParentEl) newParentEl.value = '';
-    const newColorEl = $('lCatNewColor');
-    if (newColorEl) {
-      newColorEl.value = state.catModalKind === 'income' ? '#10b981' : '#ef4444';
-    }
+    setLedgerNewColorBtn('#6685b2');
 
     const drawerEl = $('ledgerDetailDrawer');
     if (drawerEl) drawerEl.classList.add('modal-obscured');
@@ -3164,6 +3177,7 @@ export function createLedgerUI(deps) {
 
   function closeCategoryModal() {
     state.catModalOpen = false;
+    closeColorPickerPopover();
     const backdropEl = $('ledgerCatModalBackdrop');
     if (backdropEl) {
       if (document.activeElement && backdropEl.contains(document.activeElement)) {
@@ -3173,6 +3187,13 @@ export function createLedgerUI(deps) {
     }
     const drawerEl = $('ledgerDetailDrawer');
     if (drawerEl) drawerEl.classList.remove('modal-obscured');
+  }
+
+  function renderCatHideIconSvg(isHidden) {
+    if (isHidden) {
+      return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    }
+    return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   }
 
   function renderCategoryModalBody() {
@@ -3225,18 +3246,19 @@ export function createLedgerUI(deps) {
       } else {
         const opts = `<option value="">大類</option>` + topRoots
           .filter((r) => getLedgerCatKey(r) !== catKey)
-          .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name || '未命名')}</option>`)
+          .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>${escapeHtml(r.name || '未命名')}</option>`)
           .join('');
         parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
       }
 
+      const hidden = Boolean(c.isHidden);
+      const itemColor = normalizeHexColor(c.color, '#6685b2');
       return `
-        <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-key="${escapeHtml(catKey)}">
+        <div class="cat-manage-row${isChild ? ' is-child-row' : ''}${hidden ? ' is-hidden-cat' : ''}" data-cat-key="${escapeHtml(catKey)}">
           <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
-          <label class="cat-hide-label" title="勾選後此分類的紀錄將隱藏不顯示於帳本清單中">
-            <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
-          </label>
-          <input type="color" class="edit-cat-color" value="${escapeHtml(c.color || '#4a89dc')}">
+          <button type="button" class="cat-hide-btn${hidden ? ' is-hidden' : ''}" aria-pressed="${hidden ? 'true' : 'false'}" title="${hidden ? '已隱藏（點擊改為顯示）' : '顯示中（點擊改為隱藏）'}" aria-label="${hidden ? '取消隱藏分類' : '隱藏分類'}">${renderCatHideIconSvg(hidden)}</button>
+          ${isChild ? '<span class="cat-child-branch" aria-hidden="true">↳</span>' : ''}
+          <button type="button" class="cat-color-btn edit-cat-color" data-color="${escapeHtml(itemColor)}" style="background:${escapeHtml(itemColor)};" title="選擇分類顏色" aria-label="選擇分類顏色"></button>
           <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
           ${parentSelectHtml}
           <button type="button" class="del-cat-btn" title="刪除分類" aria-label="刪除分類">
@@ -3267,20 +3289,32 @@ export function createLedgerUI(deps) {
       });
       nameInput?.addEventListener('blur', resetMobileViewportScrollSoon);
 
-      const colorInput = row.querySelector('.edit-cat-color');
-      const onColorUpdate = () => {
-        item.color = (colorInput.value || '#4a89dc').toLowerCase();
-        updateLedgerCatSaveBtn();
-      };
-      colorInput?.addEventListener('input', onColorUpdate);
-      colorInput?.addEventListener('change', () => {
-        onColorUpdate();
-        resetMobileViewportScrollSoon();
+      const colorBtn = row.querySelector('.edit-cat-color');
+      colorBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openColorPickerPopover({
+          anchorEl: colorBtn,
+          value: item.color || '#6685b2',
+          theme: 'ledger',
+          onSelect: (hex) => {
+            item.color = hex;
+            colorBtn.dataset.color = hex;
+            colorBtn.style.background = hex;
+            updateLedgerCatSaveBtn();
+          }
+        });
       });
 
-      const hiddenCheck = row.querySelector('.edit-cat-hidden');
-      hiddenCheck?.addEventListener('change', () => {
-        item.isHidden = Boolean(hiddenCheck.checked);
+      const hideBtn = row.querySelector('.cat-hide-btn');
+      hideBtn?.addEventListener('click', () => {
+        item.isHidden = !item.isHidden;
+        const hidden = Boolean(item.isHidden);
+        row.classList.toggle('is-hidden-cat', hidden);
+        hideBtn.classList.toggle('is-hidden', hidden);
+        hideBtn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+        hideBtn.title = hidden ? '已隱藏（點擊改為顯示）' : '顯示中（點擊改為隱藏）';
+        hideBtn.setAttribute('aria-label', hidden ? '取消隱藏分類' : '隱藏分類');
+        hideBtn.innerHTML = renderCatHideIconSvg(hidden);
         updateLedgerCatSaveBtn();
       });
 
@@ -3319,26 +3353,40 @@ export function createLedgerUI(deps) {
     updateLedgerCatSaveBtn();
   }
 
-  function renderSummaryText(summaryByCurrency) {
+  function renderMarkPaidCircleBtnHtml(entryId) {
+    return `<button type="button" class="ledger-paid-circle-btn" data-mark-paid="${entryId}" aria-label="轉為已實收支" title="轉為已實收支"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></button>`;
+  }
+
+  function renderSummaryText(summaryByCurrency, expenseOnly = false) {
     if (!summaryByCurrency || summaryByCurrency.length === 0) {
-      return '本區間尚無紀錄';
+      return expenseOnly ? '本區間尚無支出紀錄' : '本區間尚無紀錄';
     }
-    return summaryByCurrency.map((s) => {
+    const items = summaryByCurrency.map((s) => {
       const pfx = currencyPrefix(s.currency);
       const parts = [];
-      if (s.actualExpense > 0) parts.push(`支 ${pfx}${formatAmount(s.actualExpense)}`);
-      if (s.actualIncome > 0) parts.push(`收 ${pfx}${formatAmount(s.actualIncome)}`);
-      const netSign = s.actualNet >= 0 ? '+' : '-';
-      if (s.actualExpense > 0 || s.actualIncome > 0) {
-        parts.push(`結餘 ${netSign}${pfx}${formatAmount(Math.abs(s.actualNet))}`);
+      if (expenseOnly) {
+        if (s.actualExpense > 0) parts.push(`支 ${pfx}${formatAmount(s.actualExpense)}`);
+        if (s.plannedExpense > 0) parts.push(`預約 -${pfx}${formatAmount(s.plannedExpense)}`);
+      } else {
+        if (s.actualExpense > 0) parts.push(`支 ${pfx}${formatAmount(s.actualExpense)}`);
+        if (s.actualIncome > 0) parts.push(`收 ${pfx}${formatAmount(s.actualIncome)}`);
+        const netSign = s.actualNet >= 0 ? '+' : '-';
+        if (s.actualExpense > 0 || s.actualIncome > 0) {
+          parts.push(`結餘 ${netSign}${pfx}${formatAmount(Math.abs(s.actualNet))}`);
+        }
+        if (s.plannedExpense > 0 || s.plannedIncome > 0) {
+          const pTotal = s.plannedIncome - s.plannedExpense;
+          const pSign = pTotal >= 0 ? '+' : '-';
+          parts.push(`預約 ${pSign}${pfx}${formatAmount(Math.abs(pTotal))}`);
+        }
       }
-      if (s.plannedExpense > 0 || s.plannedIncome > 0) {
-        const pTotal = s.plannedIncome - s.plannedExpense;
-        const pSign = pTotal >= 0 ? '+' : '-';
-        parts.push(`預約 ${pSign}${pfx}${formatAmount(Math.abs(pTotal))}`);
-      }
+      if (parts.length === 0) return '';
       return `${s.currency}：${parts.join(' · ')}`;
-    }).join(' ｜ ');
+    }).filter(Boolean);
+    if (items.length === 0) {
+      return expenseOnly ? '本區間尚無支出紀錄' : '本區間尚無紀錄';
+    }
+    return items.join(' ｜ ');
   }
 
   function renderCategoryBar() {
@@ -3516,7 +3564,7 @@ export function createLedgerUI(deps) {
               </div>
               <div class="ledger-reminder-right">
                 <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
-                <button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">轉已實</button>
+                ${renderMarkPaidCircleBtnHtml(e.id)}
               </div>
             </div>
           `;
@@ -3657,7 +3705,7 @@ export function createLedgerUI(deps) {
                     </div>
                   </div>
                   <div class="ledger-row-right">
-                    ${isPlanned ? `<button type="button" class="btn sm success ledger-paid-btn" data-mark-paid="${e.id}">轉已實</button>` : ''}
+                    ${isPlanned ? renderMarkPaidCircleBtnHtml(e.id) : ''}
                     <span class="ledger-amt ${e.entryType}">${sign}${escapeHtml(currencyPrefix(e.currency))}${formatAmount(e.amount)}</span>
                   </div>
                 </div>
@@ -3722,8 +3770,10 @@ export function createLedgerUI(deps) {
     $('ledgerCurrencyFilter').innerHTML = curFilterHtml;
 
     // Summary pills (controlled by Settings -> showLedgerSummaryBar)
-    const showSummary = !(getSettings && getSettings()?.showLedgerSummaryBar === false);
-    const sumText = renderSummaryText(res.summaryByCurrency);
+    const ledgerSettings = getSettings ? getSettings() : null;
+    const showSummary = !(ledgerSettings?.showLedgerSummaryBar === false);
+    const expenseOnly = Boolean(ledgerSettings?.ledgerSummaryExpenseOnly);
+    const sumText = renderSummaryText(res.summaryByCurrency, expenseOnly);
     const desktopPill = $('ledgerSummaryPill');
     const mobileBar = $('ledgerMobileSummaryBar');
     if (desktopPill) {

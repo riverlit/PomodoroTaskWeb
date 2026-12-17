@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = {
   statsTimeMode: 'focus', // 'focus' | 'cycle'
   dayStartHour: 0, // 0..6
   showLedgerSummaryBar: true, // Phase 6.1 toggle ledger top summary bar
+  ledgerSummaryExpenseOnly: false, // toggle expense-only in ledger top summary bar
   defaultCurrency: 'NTD', // Phase 6.1 ledger default currency
   // Mobile bridge settings
   iosShortcutEnabled: false,
@@ -321,9 +322,9 @@ export async function initStorage() {
   if (allCats.length === 0) {
     const now = formatDateTime();
     const defaults = [
-      { name: '工作', color: '#3b82f6', sortOrder: 1 },
-      { name: '學習', color: '#8b5cf6', sortOrder: 2 },
-      { name: '生活', color: '#10b981', sortOrder: 3 }
+      { name: '工作', color: '#6685b2', sortOrder: 1 },
+      { name: '學習', color: '#8e7ba8', sortOrder: 2 },
+      { name: '生活', color: '#6e9e83', sortOrder: 3 }
     ];
     const tx = db.transaction('categories', 'readwrite');
     const store = tx.objectStore('categories');
@@ -366,6 +367,7 @@ export function sanitizeSettings(raw) {
   s.statsTimeMode = s.statsTimeMode === 'cycle' ? 'cycle' : 'focus';
   s.dayStartHour = clamp(Math.round(Number(s.dayStartHour) || 0), 0, 6);
   s.showLedgerSummaryBar = s.showLedgerSummaryBar !== false;
+  s.ledgerSummaryExpenseOnly = Boolean(s.ledgerSummaryExpenseOnly);
   s.defaultCurrency = normalizeCurrencyCode(s.defaultCurrency);
   s.iosShortcutEnabled = Boolean(s.iosShortcutEnabled);
   s.iosShortcutName = (typeof s.iosShortcutName === 'string' && s.iosShortcutName.trim())
@@ -2727,15 +2729,15 @@ export function computeNextLedgerDate(entryDateStr, rule, interval = 1) {
 }
 
 const DEFAULT_LEDGER_CATEGORIES = [
-  { name: '餐飲', kind: 'expense', color: '#ef4444', sortOrder: 1 },
-  { name: '交通', kind: 'expense', color: '#3b82f6', sortOrder: 2 },
-  { name: '購物', kind: 'expense', color: '#f59e0b', sortOrder: 3 },
-  { name: '生活帳單', kind: 'expense', color: '#8b5cf6', sortOrder: 4 },
-  { name: '娛樂', kind: 'expense', color: '#ec4899', sortOrder: 5 },
-  { name: '薪資', kind: 'income', color: '#10b981', sortOrder: 1 },
-  { name: '獎金', kind: 'income', color: '#14b8a6', sortOrder: 2 },
-  { name: '投資', kind: 'income', color: '#0ea5e9', sortOrder: 3 },
-  { name: '其他收入', kind: 'income', color: '#64748b', sortOrder: 4 }
+  { name: '餐飲', kind: 'expense', color: '#d0634f', sortOrder: 1 },
+  { name: '交通', kind: 'expense', color: '#6685b2', sortOrder: 2 },
+  { name: '購物', kind: 'expense', color: '#cfa055', sortOrder: 3 },
+  { name: '生活帳單', kind: 'expense', color: '#8e7ba8', sortOrder: 4 },
+  { name: '娛樂', kind: 'expense', color: '#c67b88', sortOrder: 5 },
+  { name: '薪資', kind: 'income', color: '#6e9e83', sortOrder: 1 },
+  { name: '獎金', kind: 'income', color: '#5e9e9a', sortOrder: 2 },
+  { name: '投資', kind: 'income', color: '#5e8ea3', sortOrder: 3 },
+  { name: '其他收入', kind: 'income', color: '#7c8798', sortOrder: 4 }
 ];
 
 export async function ensureDefaultLedgerCategories() {

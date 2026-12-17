@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番茄任務鐘">
   <title>番茄鐘與任務清單 — PomodoroTaskWeb</title>
-  <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./css/app.css?v=64">
+  <link rel="manifest" href="./manifest.webmanifest?v=69">
+  <link rel="icon" href="./icons/favicon.svg?v=69" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=69">
+  <link rel="stylesheet" href="./css/app.css?v=69">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -47,8 +47,15 @@
             <div class="pomo-controls">
               <button type="button" class="btn work-btn" id="btnPomoToggle"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg> 開始</button>
               <button type="button" class="btn hidden" id="btnPomoSettle" title="提前結束本次專注並將已專注時間計入統計（不計入完整番茄顆數）"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.2"/></svg> 結算</button>
-              <button type="button" class="btn" id="btnPomoReset" title="重設目前階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> 重設</button>
-              <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.5 6.2a1 1 0 0 1 1.55-.83l7.45 5.05a1 1 0 0 1 0 1.66l-7.45 5.05a1 1 0 0 1-1.55-.83V6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg> 跳過</button>
+              <button type="button" class="btn" id="btnPomoReset" title="重設目前階段" aria-label="重設目前階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span class="pomo-aux-text"> 重設</span></button>
+              <button type="button" class="btn" id="btnPomoSkip" title="跳至下一階段" aria-label="跳至下一階段"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.5 6.2a1 1 0 0 1 1.55-.83l7.45 5.05a1 1 0 0 1 0 1.66l-7.45 5.05a1 1 0 0 1-1.55-.83V6.2z"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1"/></svg><span class="pomo-aux-text"> 跳過</span></button>
+            </div>
+            <div class="pomo-mobile-slot" id="pomoMobileSlot">
+              <span class="pomo-mobile-cycle" id="mobileCycleInfo">本輪進度：0 / 4 顆番茄</span>
+              <button type="button" class="pomo-mobile-settle-btn hidden" id="btnMobilePomoSettle" title="提前結束本次專注並將已專注時間計入統計（不計入完整番茄顆數）">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.2"/></svg>
+                <span id="mobileSettleLabel">提前結算</span>
+              </button>
             </div>
           </div>
           <!-- Mobile Timer-Tab Inline Stats Summary Card (<= 900px only, between timer & bottom tools) -->
@@ -569,7 +576,11 @@
           <div class="setting-section-title">記帳本設定</div>
           <label class="inline-check-label" style="margin-bottom:6px;">
             <input type="checkbox" id="setShowLedgerSummaryBar" checked>
-            <span>顯示收支列（帳本清單頂部區間收支統計）</span>
+            <span>帳本清單頂部顯示收支統計</span>
+          </label>
+          <label class="inline-check-label setting-sub-check" id="ledgerSummaryExpenseOnlyWrap">
+            <input type="checkbox" id="setLedgerSummaryExpenseOnly">
+            <span>僅顯示支出</span>
           </label>
           <div class="setting-row" style="flex-wrap:wrap;">
             <div class="field-row" style="flex-wrap:wrap;">
@@ -757,7 +768,7 @@
         <div class="clear-local-alert-box">
           <strong>此操作將會永久移除此裝置上的以下資料：</strong>
           <ul>
-            <li>所有任務、分類與番茄鐘專注／休息紀錄</li>
+            <li>所有任務、記帳收支紀錄、分類與番茄鐘專注／休息紀錄</li>
             <li>本機最近 3 份安全快照與所有偏好設定</li>
             <li>雲端登入憑證（將自動登出，<strong>不會刪除雲端資料</strong>）</li>
             <li>目前進行中的計時器暫存狀態</li>
@@ -794,7 +805,7 @@
       <div class="cat-add-dock">
         <div class="setting-section-title" style="margin-bottom:6px;">新增分類（支援最多 2 層：大類 → 子分類）</div>
         <div class="cat-manage-row cat-add-row">
-          <input type="color" id="newCatColor" value="#3b82f6">
+          <button type="button" class="cat-color-btn" id="newCatColor" data-color="#6e9e83" style="background:#6e9e83;" title="選擇分類顏色" aria-label="選擇分類顏色"></button>
           <input type="text" id="newCatName" placeholder="輸入分類名稱（例如：休閒、聽劇）">
           <select id="newCatParent" class="cat-parent-select" title="上層大類（選填）">
             <option value="">設為大類</option>
@@ -1315,6 +1326,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=64"></script></script></script></script></script></script>
+  <script type="module" src="./js/app.js?v=69"></script>
 </body>
 </html>

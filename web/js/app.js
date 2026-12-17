@@ -11,6 +11,7 @@ import { requestNotificationPermission } from './mobile-bridge.js';
 import * as statsCharts from './stats-charts.js';
 import { createStatsUI } from './stats-ui.js';
 import { createLedgerUI } from './ledger-ui.js';
+import { openColorPickerPopover, closeColorPickerPopover, normalizeHexColor } from './color-picker.js';
 
 // ---------- Unified 2D Flat Minimalist SVG Icons ----------
 const UI_ICONS = {
@@ -767,10 +768,10 @@ function renderPomodoro() {
   }
   toggleBtn.className = 'btn ' + (isBreak ? 'break-btn' : 'work-btn');
 
+  const elapsed = Math.max(0, (pomoSnap.totalSeconds || 0) - (pomoSnap.remainingSeconds || 0));
+  const canSettle = pomoSnap.phase === 'work' && pomoSnap.status !== 'idle' && elapsed >= 60;
   const settleBtn = document.getElementById('btnPomoSettle');
   if (settleBtn) {
-    const elapsed = Math.max(0, (pomoSnap.totalSeconds || 0) - (pomoSnap.remainingSeconds || 0));
-    const canSettle = pomoSnap.phase === 'work' && pomoSnap.status !== 'idle' && elapsed >= 60;
     settleBtn.classList.toggle('hidden', !canSettle);
   }
 
@@ -778,8 +779,8 @@ function renderPomodoro() {
   const doneRatio = Math.max(0, Math.min(1, 1 - (pomoSnap.remainingSeconds / total)));
   fillEl.style.width = `${(doneRatio * 100).toFixed(1)}%`;
   fillEl.style.backgroundColor = pomoSnap.status === 'paused'
-    ? '#c79332'
-    : (isBreak ? '#2f9e73' : '#e05a47');
+    ? '#cfa055'
+    : (isBreak ? '#6e9e83' : '#d0634f');
 
   if (pomoSnap.activeTaskId && pomoSnap.activeTaskTitle) {
     const hasEst = pomoSnap.activeTaskEstimatedPomodoros !== null && pomoSnap.activeTaskEstimatedPomodoros !== undefined;
@@ -803,10 +804,25 @@ function renderPomodoro() {
   }
 
   const interval = pomoSettings ? pomoSettings.longBreakInterval : 4;
-  if (pomoSettings && pomoSettings.longBreakEnabled) {
-    cycleInfo.textContent = `本輪進度：${pomoSnap.completedCyclesInRound} / ${interval} 顆番茄`;
-  } else {
-    cycleInfo.textContent = `已完成輪次：${pomoSnap.completedCyclesInRound} 顆番茄`;
+  const cycleText = (pomoSettings && pomoSettings.longBreakEnabled)
+    ? `本輪進度：${pomoSnap.completedCyclesInRound} / ${interval} 顆番茄`
+    : `已完成輪次：${pomoSnap.completedCyclesInRound} 顆番茄`;
+  cycleInfo.textContent = cycleText;
+
+  const mobileCycleEl = document.getElementById('mobileCycleInfo');
+  const mobileSettleBtn = document.getElementById('btnMobilePomoSettle');
+  const mobileSettleLabel = document.getElementById('mobileSettleLabel');
+  if (mobileCycleEl) {
+    mobileCycleEl.textContent = cycleText;
+    mobileCycleEl.classList.toggle('hidden', canSettle);
+  }
+  if (mobileSettleBtn) {
+    mobileSettleBtn.classList.toggle('hidden', !canSettle);
+  }
+  if (mobileSettleLabel && canSettle) {
+    mobileSettleLabel.textContent = (pomoSettings && pomoSettings.longBreakEnabled)
+      ? `提前結算 · ${pomoSnap.completedCyclesInRound}/${interval}`
+      : '提前結算';
   }
 
   const breakQualityRow = document.getElementById('breakQualityRow');
@@ -2248,6 +2264,14 @@ function syncLongBreakInputsDisabled() {
   if (intEl) intEl.disabled = !enabled;
 }
 
+function syncLedgerSummarySubOption() {
+  const showChecked = document.getElementById('setShowLedgerSummaryBar')?.checked !== false;
+  const wrap = document.getElementById('ledgerSummaryExpenseOnlyWrap');
+  const expEl = document.getElementById('setLedgerSummaryExpenseOnly');
+  if (wrap) wrap.classList.toggle('hidden', !showChecked);
+  if (expEl) expEl.disabled = !showChecked;
+}
+
 function syncSettingsModalFields() {
   applyDeviceSettingsVisibility();
   if (!pomoSettings) return;
@@ -2274,6 +2298,9 @@ function syncSettingsModalFields() {
   // Ledger settings
   const showSumEl = document.getElementById('setShowLedgerSummaryBar');
   if (showSumEl) showSumEl.checked = pomoSettings.showLedgerSummaryBar !== false;
+  const expOnlyEl = document.getElementById('setLedgerSummaryExpenseOnly');
+  if (expOnlyEl) expOnlyEl.checked = Boolean(pomoSettings.ledgerSummaryExpenseOnly);
+  syncLedgerSummarySubOption();
   const defCur = (pomoSettings.defaultCurrency || 'NTD').toUpperCase();
   const defCurSel = document.getElementById('setDefaultCurrency');
   const defCurCustom = document.getElementById('setDefaultCurrencyCustom');
@@ -2346,6 +2373,9 @@ function collectSettingsFromModal() {
     showLedgerSummaryBar: document.getElementById('setShowLedgerSummaryBar')
       ? document.getElementById('setShowLedgerSummaryBar').checked
       : (pomoSettings.showLedgerSummaryBar !== false),
+    ledgerSummaryExpenseOnly: document.getElementById('setLedgerSummaryExpenseOnly')
+      ? document.getElementById('setLedgerSummaryExpenseOnly').checked
+      : Boolean(pomoSettings.ledgerSummaryExpenseOnly),
     defaultCurrency: (() => {
       const sel = document.getElementById('setDefaultCurrency');
       const custom = document.getElementById('setDefaultCurrencyCustom');
@@ -2431,7 +2461,7 @@ function cloneCategoriesToDraft(list = categories) {
     id: Number(c.id) || 0,
     syncId: c.syncId || `cat_${c.id || idx}`,
     name: String(c.name || ''),
-    color: String(c.color || '#4a89dc').toLowerCase(),
+    color: normalizeHexColor(c.color, '#6e9e83'),
     isHidden: Boolean(c.isHidden),
     parentSyncId: c.parentSyncId ? String(c.parentSyncId) : null,
     sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : ((idx + 1) * 10)
@@ -2464,7 +2494,7 @@ function serializeTaskCatDraft(list = taskCatDraft) {
     return {
       k: getTaskCatKey(cat),
       n: String(cat.name || '').trim(),
-      c: String(cat.color || '#4a89dc').toLowerCase(),
+      c: normalizeHexColor(cat.color, '#6e9e83'),
       h: Boolean(cat.isHidden),
       p: pSync ? (keyBySyncId.get(pSync) || pSync) : '',
       r: rank
@@ -2498,6 +2528,13 @@ function moveDraftCategoryUp(catKey) {
   [siblings[idx - 1], siblings[idx]] = [siblings[idx], siblings[idx - 1]];
   siblings.forEach((c, i) => { c.sortOrder = (i + 1) * 10; });
   return true;
+}
+
+function renderCatHideIconSvg(isHidden) {
+  if (isHidden) {
+    return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  }
+  return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 }
 
 function renderCategoryManageList() {
@@ -2545,18 +2582,19 @@ function renderCategoryManageList() {
     } else {
       const opts = `<option value="">大類</option>` + topRoots
         .filter((r) => getTaskCatKey(r) !== catKey)
-        .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>↳ ${escapeHtml(r.name || '未命名')}</option>`)
+        .map((r) => `<option value="${escapeHtml(r.syncId)}" ${origParent === r.syncId ? 'selected' : ''}>${escapeHtml(r.name || '未命名')}</option>`)
         .join('');
       parentSelectHtml = `<select class="edit-cat-parent cat-parent-select" title="選擇上層大類">${opts}</select>`;
     }
 
+    const hidden = Boolean(c.isHidden);
+    const itemColor = normalizeHexColor(c.color, '#6e9e83');
     return `
-      <div class="cat-manage-row${isChild ? ' is-child-row' : ''}" data-cat-key="${escapeHtml(catKey)}">
+      <div class="cat-manage-row${isChild ? ' is-child-row' : ''}${hidden ? ' is-hidden-cat' : ''}" data-cat-key="${escapeHtml(catKey)}">
         <button type="button" class="cat-move-up-btn" ${isFirstInGroup ? 'disabled' : ''} title="${isFirstInGroup ? '已為最前項' : '往上移動'}" aria-label="往上移動">↑</button>
-        <label class="cat-hide-label" title="勾選後此分類的任務將隱藏不顯示於任務列表中">
-          <input type="checkbox" class="edit-cat-hidden" ${c.isHidden ? 'checked' : ''}>隱藏
-        </label>
-        <input type="color" class="edit-cat-color" value="${escapeHtml(c.color || '#4a89dc')}">
+        <button type="button" class="cat-hide-btn${hidden ? ' is-hidden' : ''}" aria-pressed="${hidden ? 'true' : 'false'}" title="${hidden ? '已隱藏（點擊改為顯示）' : '顯示中（點擊改為隱藏）'}" aria-label="${hidden ? '取消隱藏分類' : '隱藏分類'}">${renderCatHideIconSvg(hidden)}</button>
+        ${isChild ? '<span class="cat-child-branch" aria-hidden="true">↳</span>' : ''}
+        <button type="button" class="cat-color-btn edit-cat-color" data-color="${escapeHtml(itemColor)}" style="background:${escapeHtml(itemColor)};" title="選擇分類顏色" aria-label="選擇分類顏色"></button>
         <input type="text" class="edit-cat-name" value="${escapeHtml(c.name)}">
         ${parentSelectHtml}
         <button type="button" class="del-cat-btn" title="刪除分類" aria-label="刪除分類">
@@ -2587,20 +2625,32 @@ function renderCategoryManageList() {
     });
     nameInput?.addEventListener('blur', resetMobileViewportScrollSoon);
 
-    const colorInput = row.querySelector('.edit-cat-color');
-    const onColorUpdate = () => {
-      item.color = (colorInput.value || '#4a89dc').toLowerCase();
-      updateTaskCatSaveBtn();
-    };
-    colorInput?.addEventListener('input', onColorUpdate);
-    colorInput?.addEventListener('change', () => {
-      onColorUpdate();
-      resetMobileViewportScrollSoon();
+    const colorBtn = row.querySelector('.edit-cat-color');
+    colorBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openColorPickerPopover({
+        anchorEl: colorBtn,
+        value: item.color || '#6e9e83',
+        theme: 'tasks',
+        onSelect: (hex) => {
+          item.color = hex;
+          colorBtn.dataset.color = hex;
+          colorBtn.style.background = hex;
+          updateTaskCatSaveBtn();
+        }
+      });
     });
 
-    const hiddenCheck = row.querySelector('.edit-cat-hidden');
-    hiddenCheck?.addEventListener('change', () => {
-      item.isHidden = Boolean(hiddenCheck.checked);
+    const hideBtn = row.querySelector('.cat-hide-btn');
+    hideBtn?.addEventListener('click', () => {
+      item.isHidden = !item.isHidden;
+      const hidden = Boolean(item.isHidden);
+      row.classList.toggle('is-hidden-cat', hidden);
+      hideBtn.classList.toggle('is-hidden', hidden);
+      hideBtn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+      hideBtn.title = hidden ? '已隱藏（點擊改為顯示）' : '顯示中（點擊改為隱藏）';
+      hideBtn.setAttribute('aria-label', hidden ? '取消隱藏分類' : '隱藏分類');
+      hideBtn.innerHTML = renderCatHideIconSvg(hidden);
       updateTaskCatSaveBtn();
     });
 
@@ -2637,6 +2687,15 @@ function renderCategoryManageList() {
   updateTaskCatSaveBtn();
 }
 
+function setTaskNewColorBtn(hex) {
+  const btn = document.getElementById('newCatColor');
+  const clean = normalizeHexColor(hex, '#6e9e83');
+  if (btn) {
+    btn.dataset.color = clean;
+    btn.style.background = clean;
+  }
+}
+
 function openCategoryModal() {
   if (document.activeElement && typeof document.activeElement.blur === 'function') {
     document.activeElement.blur();
@@ -2648,6 +2707,7 @@ function openCategoryModal() {
   if (newNameEl) newNameEl.value = '';
   const newParentEl = document.getElementById('newCatParent');
   if (newParentEl) newParentEl.value = '';
+  setTaskNewColorBtn('#6e9e83');
   renderCategoryManageList();
   updateTaskCatSaveBtn();
   document.getElementById('detailDrawer')?.classList.add('modal-obscured');
@@ -2673,6 +2733,7 @@ async function requestCloseCategoryModal() {
   taskCatInitialSnap = serializeTaskCatDraft(taskCatDraft);
   const newNameEl = document.getElementById('newCatName');
   if (newNameEl) newNameEl.value = '';
+  closeColorPickerPopover();
   if (document.activeElement && modalEl.contains(document.activeElement)) {
     document.activeElement.blur();
   }
@@ -3073,6 +3134,10 @@ function wireEvents() {
     setFiltersOpen(!isMobileFilterDrawerOpen());
   });
 
+  document.getElementById('setShowLedgerSummaryBar')?.addEventListener('change', () => {
+    syncLedgerSummarySubOption();
+  });
+
   document.getElementById('setDefaultCurrency')?.addEventListener('change', (e) => {
     const custom = document.getElementById('setDefaultCurrencyCustom');
     if (!custom) return;
@@ -3228,7 +3293,7 @@ function wireEvents() {
 
   // Mobile FAB directly opens full Task Detail Drawer in 'create' mode
   document.getElementById('btnMobileQuickAddFab')?.addEventListener('click', openNewTaskDrawer);
-  document.getElementById('btnPomoSettle').addEventListener('click', async () => {
+  const handlePomoSettle = async () => {
     try {
       const mins = await timer.finishEarly();
       if (selectedTaskId !== null) await loadDetailSessions(selectedTaskId);
@@ -3236,7 +3301,9 @@ function wireEvents() {
     } catch (err) {
       showToast(String(err.message || err));
     }
-  });
+  };
+  document.getElementById('btnPomoSettle').addEventListener('click', handlePomoSettle);
+  document.getElementById('btnMobilePomoSettle')?.addEventListener('click', handlePomoSettle);
   document.getElementById('btnPomoReset').addEventListener('click', () => timer.reset());
   document.getElementById('btnPomoSkip').addEventListener('click', () => timer.skip());
   document.getElementById('btnMiniPomoAux')?.addEventListener('click', async () => {
@@ -3916,7 +3983,7 @@ function wireEvents() {
   // Category manager (draft + snapshot + double confirm)
   const handleAddDraftTaskCategory = () => {
     const nameEl = document.getElementById('newCatName');
-    const color = (document.getElementById('newCatColor').value || '#3b82f6').toLowerCase();
+    const color = normalizeHexColor(document.getElementById('newCatColor')?.dataset.color, '#6e9e83');
     const parentSelectEl = document.getElementById('newCatParent');
     const parentSyncId = parentSelectEl?.value || null;
     const name = nameEl.value.trim();
@@ -3972,7 +4039,18 @@ function wireEvents() {
   newCatNameEl?.addEventListener('blur', resetMobileViewportScrollSoon);
   document.getElementById('newCatParent')?.addEventListener('change', resetMobileViewportScrollSoon);
   document.getElementById('newCatParent')?.addEventListener('blur', resetMobileViewportScrollSoon);
-  document.getElementById('newCatColor')?.addEventListener('change', resetMobileViewportScrollSoon);
+  document.getElementById('newCatColor')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    openColorPickerPopover({
+      anchorEl: btn,
+      value: btn.dataset.color || '#6e9e83',
+      theme: 'tasks',
+      onSelect: (hex) => {
+        setTaskNewColorBtn(hex);
+      }
+    });
+  });
 
   const closeCatBtn = document.getElementById('btnCloseCategoryModal');
   closeCatBtn?.addEventListener('mousedown', (e) => e.preventDefault());
