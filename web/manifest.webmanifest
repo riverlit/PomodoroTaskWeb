@@ -1,23 +1,23 @@
 {
-  "name": "番茄鐘與任務清單 — PomodoroTaskWeb",
-  "short_name": "番茄任務鐘",
-  "description": "離線優先的番茄鐘與任務管理 PWA，與桌面版 PomodoroTaskClock 完全相容。",
+  "name": "番本活力",
+  "short_name": "番本活力",
+  "description": "離線優先的番茄鐘、任務與記帳管理 PWA，與桌面版 PomodoroTaskClock 完全相容。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#f5f6f8",
-  "theme_color": "#e05a47",
+  "theme_color": "#d0634f",
   "lang": "zh-Hant",
   "icons": [
     {
-      "src": "./icons/icon-192.png?v=69",
+      "src": "./icons/icon-192.png?v=74",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "./icons/icon-512.png?v=69",
+      "src": "./icons/icon-512.png?v=74",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

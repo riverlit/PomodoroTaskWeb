@@ -175,9 +175,9 @@ export class TimerEngine {
       const ss = String(snap.remainingSeconds % 60).padStart(2, '0');
       const icon = snap.phase === 'work' ? '🍅' : '☕';
       const pauseMark = snap.status === 'paused' ? '⏸ ' : '';
-      document.title = `${pauseMark}${icon} ${mm}:${ss} — 番茄任務鐘`;
+      document.title = `${pauseMark}${icon} ${mm}:${ss} — 番本活力`;
     } else {
-      document.title = '番茄鐘與任務清單 — PomodoroTaskWeb';
+      document.title = '番本活力';
     }
   }
 
@@ -282,7 +282,7 @@ export class TimerEngine {
     const notifyBody = this.state.phase === 'work'
       ? (wasFreeFocus || !this.state.activeTaskTitle ? '上工啦' : `任務開始：${this.state.activeTaskTitle}`)
       : '休息啦';
-    sendWebNotification('番茄任務鐘', notifyBody, this.settings);
+    sendWebNotification('番本活力', notifyBody, this.settings);
 
     triggerExternalTimerHelpers(this.settings, {
       phase: this.state.phase,

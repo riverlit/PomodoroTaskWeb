@@ -124,7 +124,122 @@ export function buildHiddenCategoryIdSet(categories = []) {
  * Collect distinct `#tags` across all tasks (excluding hidden categories) sorted by
  * most recently used desc, then frequency desc, then name asc.
  */
-export function collectRecentHashTags(tasks, limit = 8, categories = null) {
+export function extractActiveHashPrefix(text, cursorPos = null) {
+  const raw = String(text || '');
+  const pos = (typeof cursorPos === 'number' && cursorPos >= 0) ? Math.min(raw.length, cursorPos) : raw.length;
+  const before = raw.slice(0, pos);
+  const m = /(?:^|[\s,，、;；])(#([^\s,，、;；#]+))$/.exec(before);
+  if (!m) return null;
+  const token = m[1];
+  const prefix = m[2];
+  return {
+    prefix,
+    token,
+    start: before.length - token.length,
+    end: before.length
+  };
+}
+
+function shiftYmdDaysLocal(ymd, delta) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  d.setDate(d.getDate() + delta);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+export function collectAllHashTags(tasks, categories = null) {
+  const hiddenCatIds = categories ? buildHiddenCategoryIdSet(categories) : null;
+  const meta = new Map();
+  for (const t of tasks || []) {
+    if (!t || t.deletedAt || !t.refCode) continue;
+    if (hiddenCatIds && t.categoryId != null && hiddenCatIds.has(t.categoryId)) continue;
+    const tags = extractHashTags(t.refCode);
+    if (!tags.length) continue;
+    const ts = String(t.updatedAt || t.createdAt || t.scheduledDate || '');
+    for (const tag of tags) {
+      const k = tag.toLowerCase();
+      const prev = meta.get(k);
+      if (!prev) {
+        meta.set(k, { display: tag, lastUsed: ts, count: 1 });
+      } else {
+        prev.count += 1;
+        if (ts > prev.lastUsed) {
+          prev.lastUsed = ts;
+          prev.display = tag;
+        }
+      }
+    }
+  }
+  return [...meta.values()]
+    .sort((a, b) =>
+      (b.count - a.count) ||
+      b.lastUsed.localeCompare(a.lastUsed) ||
+      a.display.localeCompare(b.display)
+    )
+    .map((m) => m.display);
+}
+
+export function collectRecentFrequentHashTags(tasks, {
+  limit = 12,
+  days = 30,
+  todayYmd = null,
+  dayStartHour = 0,
+  categories = null
+} = {}) {
+  const hiddenCatIds = categories ? buildHiddenCategoryIdSet(categories) : null;
+  const now = new Date();
+  const fallbackToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const endYmd = /^\d{4}-\d{2}-\d{2}$/.test(String(todayYmd || '')) ? todayYmd : fallbackToday;
+  const cutoff = shiftYmdDaysLocal(endYmd, -(Math.max(1, Number(days) || 30) - 1));
+  const meta = new Map();
+
+  for (const t of tasks || []) {
+    if (!t || t.deletedAt || !t.refCode) continue;
+    if (hiddenCatIds && t.categoryId != null && hiddenCatIds.has(t.categoryId)) continue;
+    const tags = extractHashTags(t.refCode);
+    if (!tags.length) continue;
+
+    const sched = (t.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(t.scheduledDate)) ? t.scheduledDate : null;
+    const compDate = t.completedAt ? logicalDateOfTimestamp(t.completedAt, dayStartHour) : null;
+    const updDate = t.updatedAt ? logicalDateOfTimestamp(t.updatedAt, dayStartHour) : null;
+    const creDate = t.createdAt ? logicalDateOfTimestamp(t.createdAt, dayStartHour) : null;
+    const inWindow = (d) => Boolean(d && d >= cutoff && d <= endYmd);
+    if (!(inWindow(sched) || inWindow(compDate) || inWindow(updDate) || inWindow(creDate))) {
+      continue;
+    }
+
+    const ts = String(t.updatedAt || t.createdAt || t.scheduledDate || '');
+    for (const tag of tags) {
+      const k = tag.toLowerCase();
+      const prev = meta.get(k);
+      if (!prev) {
+        meta.set(k, { display: tag, lastUsed: ts, count: 1 });
+      } else {
+        prev.count += 1;
+        if (ts > prev.lastUsed) {
+          prev.lastUsed = ts;
+          prev.display = tag;
+        }
+      }
+    }
+  }
+  return [...meta.values()]
+    .sort((a, b) =>
+      (b.count - a.count) ||
+      b.lastUsed.localeCompare(a.lastUsed) ||
+      a.display.localeCompare(b.display)
+    )
+    .slice(0, limit)
+    .map((m) => m.display);
+}
+
+/**
+ * Collect top `#tag` chips ordered by frequency desc, then lastUsed desc.
+ */
+export function collectRecentHashTags(tasks, limit = 12, categories = null) {
   const hiddenCatIds = categories ? buildHiddenCategoryIdSet(categories) : null;
   const meta = new Map();
   for (const t of tasks || []) {
@@ -1471,7 +1586,7 @@ export function collectRangeTopHashTags({
   range = 'weekly',
   anchorDate,
   dayStartHour = 0,
-  limit = 10
+  limit = 12
 }) {
   const win = getRangeWindow(range, anchorDate);
   const hiddenCatIds = buildHiddenCategoryIdSet(categories);
@@ -1664,7 +1779,7 @@ export function computeCustomStatsData({
     range,
     anchorDate,
     dayStartHour,
-    limit: 10
+    limit: 12
   });
 
   if (!hasAnyFilter) {

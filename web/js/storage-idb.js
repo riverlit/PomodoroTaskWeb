@@ -3652,30 +3652,49 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
 
   const summaryByCurrency = summarizeLedgerByCurrency(entries);
 
-  // Top 12 recent & frequent #tags in active entries (matches task collectRecentHashTags)
-  const tagCounts = new Map();
+  // Recent 30-day top 12 frequent #tags + full historical tag list (hidden categories already excluded in activeEntries)
+  const cutoff30 = formatYmd(addDays(todayObj, -29));
+  const tagCounts30 = new Map();
+  const tagCountsAll = new Map();
   for (const e of activeEntries) {
     const ts = String(e.updatedAt || e.createdAt || e.entryDate || '');
+    const updYmd = String(e.updatedAt || '').slice(0, 10);
+    const creYmd = String(e.createdAt || '').slice(0, 10);
+    const inRecent30 = (e.entryDate && e.entryDate >= cutoff30 && e.entryDate <= todayStr)
+      || (updYmd >= cutoff30 && updYmd <= todayStr)
+      || (creYmd >= cutoff30 && creYmd <= todayStr);
     for (const { tag, key } of extractTagsFromText(e.refCode)) {
-      const prev = tagCounts.get(key);
-      if (prev) {
-        prev.count += 1;
-        if (ts > prev.lastUsed) {
-          prev.lastUsed = ts;
-          prev.tag = tag;
+      const prevAll = tagCountsAll.get(key);
+      if (prevAll) {
+        prevAll.count += 1;
+        if (ts > prevAll.lastUsed) {
+          prevAll.lastUsed = ts;
+          prevAll.tag = tag;
         }
       } else {
-        tagCounts.set(key, { tag, key, count: 1, lastUsed: ts });
+        tagCountsAll.set(key, { tag, key, count: 1, lastUsed: ts });
+      }
+      if (inRecent30) {
+        const prev30 = tagCounts30.get(key);
+        if (prev30) {
+          prev30.count += 1;
+          if (ts > prev30.lastUsed) {
+            prev30.lastUsed = ts;
+            prev30.tag = tag;
+          }
+        } else {
+          tagCounts30.set(key, { tag, key, count: 1, lastUsed: ts });
+        }
       }
     }
   }
-  const topTags = [...tagCounts.values()]
-    .sort((a, b) =>
-      b.lastUsed.localeCompare(a.lastUsed) ||
-      (b.count - a.count) ||
-      a.tag.localeCompare(b.tag)
-    )
-    .slice(0, 12);
+  const sortLedgerTags = (a, b) => (
+    (b.count - a.count) ||
+    b.lastUsed.localeCompare(a.lastUsed) ||
+    a.tag.localeCompare(b.tag)
+  );
+  const topTags = [...tagCounts30.values()].sort(sortLedgerTags).slice(0, 12);
+  const allTags = [...tagCountsAll.values()].sort(sortLedgerTags);
 
   const monthSummaries = [];
   if (range === 'yearly') {
@@ -3700,7 +3719,8 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
     monthSummaries,
     rangeCounts,
     availableCurrencies,
-    topTags
+    topTags,
+    allTags
   };
 }
 

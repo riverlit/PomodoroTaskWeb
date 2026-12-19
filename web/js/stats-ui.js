@@ -71,8 +71,24 @@ export function createStatsUI(deps) {
 
     try {
       const snap = await ensureStatsSnapshot(false);
-      const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 8, snap.categories);
-      if (!recentTags.length) {
+      const activePrefix = statsCharts.extractActiveHashPrefix(input.value, input.selectionStart);
+      let displayTags = [];
+      if (activePrefix) {
+        const pLower = activePrefix.prefix.toLowerCase();
+        displayTags = statsCharts.collectAllHashTags(snap.tasks, snap.categories)
+          .filter((tg) => tg.toLowerCase().startsWith(pLower))
+          .slice(0, 12);
+      } else {
+        displayTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
+          limit: 12,
+          days: 30,
+          todayYmd: getTodayStr(),
+          dayStartHour: getDayStartHour(),
+          categories: snap.categories
+        });
+      }
+
+      if (!displayTags.length) {
         container.classList.add('hidden');
         container.innerHTML = '';
         return;
@@ -81,7 +97,7 @@ export function createStatsUI(deps) {
       const currentTagsLower = new Set(
         statsCharts.extractHashTags(input.value).map((t) => t.toLowerCase())
       );
-      container.innerHTML = recentTags
+      container.innerHTML = displayTags
         .map((tag) => {
           const isActive = currentTagsLower.has(tag.toLowerCase());
           return `<button type="button" class="ref-tag-chip${isActive ? ' active' : ''}" data-suggest-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>`;
@@ -97,6 +113,22 @@ export function createStatsUI(deps) {
     const input = document.getElementById('detailRefCode');
     if (!input || !tag) return;
     const currentVal = input.value || '';
+    const activePrefix = statsCharts.extractActiveHashPrefix(currentVal, input.selectionStart);
+    if (activePrefix) {
+      const replacement = `#${tag}`;
+      const before = currentVal.slice(0, activePrefix.start);
+      const after = currentVal.slice(activePrefix.end);
+      const sep = after && !/^[\s,，、;；]/.test(after) ? ' ' : '';
+      const candidate = `${before}${replacement}${sep}${after}`.slice(0, 64);
+      input.value = candidate;
+      const caret = Math.min(candidate.length, (before + replacement).length);
+      if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(caret, caret);
+      }
+      renderDetailHashTagSuggestions();
+      return;
+    }
+
     const existing = statsCharts.extractHashTags(currentVal);
     const lowerTarget = tag.toLowerCase();
     const hasTag = existing.some((t) => t.toLowerCase() === lowerTarget);
@@ -670,6 +702,29 @@ export function createStatsUI(deps) {
       for (const tg of activeTargetTags) {
         selectedMap.set(tg.toLowerCase(), tg);
       }
+      const tagInputEl = document.getElementById('customTagInput');
+      const livePrefix = statsCharts.normalizeTagInput(tagInputEl?.value || '');
+      if (livePrefix) {
+        const pLower = livePrefix.toLowerCase();
+        const matches = statsCharts.collectAllHashTags(snap?.tasks || [], snap?.categories || [])
+          .filter((tg) => tg.toLowerCase().startsWith(pLower))
+          .slice(0, 12);
+        if (!matches.length) {
+          tagChipsMount.innerHTML = `<span class="custom-tag-empty">找不到「#${escapeHtml(livePrefix)}」開頭的標籤</span>`;
+        } else {
+          tagChipsMount.innerHTML = matches.map((display) => {
+            const inActive = selectedMap.has(display.toLowerCase());
+            return `
+              <button type="button" class="custom-tag-chip${inActive ? ' active' : ''}" data-custom-tag="${escapeHtml(display)}" title="${inActive ? '已加入，點擊移除' : `加入 #${escapeHtml(display)}`}">
+                <span>#${escapeHtml(display)}</span>
+                ${inActive ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
+              </button>
+            `;
+          }).join('');
+        }
+        return;
+      }
+
       const topRangeMap = new Map();
       for (const item of data.topRangeTags || []) {
         topRangeMap.set(item.key, item);
@@ -1325,7 +1380,11 @@ export function createStatsUI(deps) {
     };
 
     document.getElementById('btnAddCustomTag')?.addEventListener('click', addCustomTagFromInput);
-    document.getElementById('customTagInput')?.addEventListener('keydown', (e) => {
+    const customTagInputEl = document.getElementById('customTagInput');
+    customTagInputEl?.addEventListener('input', () => {
+      renderCustomStatsFilterPanel(statsState.snapshot, customStatsState.computed);
+    });
+    customTagInputEl?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         addCustomTagFromInput();
@@ -1339,6 +1398,10 @@ export function createStatsUI(deps) {
       if (!chip) return;
       const tag = chip.dataset.customTag;
       const lower = tag.toLowerCase();
+      const inputEl = document.getElementById('customTagInput');
+      if (inputEl && inputEl.value.trim()) {
+        inputEl.value = '';
+      }
       if (customStatsState.tagMode === 'cmb') {
         const grp = ensureActiveCmbGroup();
         const exists = grp.tags.some((t) => t.toLowerCase() === lower);

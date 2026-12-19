@@ -203,6 +203,22 @@ function diffDaysYmd(a, b) {
   return Math.round((da - db) / 86400000);
 }
 
+function extractActiveHashPrefix(text, cursorPos = null) {
+  const raw = String(text || '');
+  const pos = (typeof cursorPos === 'number' && cursorPos >= 0) ? Math.min(raw.length, cursorPos) : raw.length;
+  const before = raw.slice(0, pos);
+  const m = /(?:^|[\s,，、;；])(#([^\s,，、;；#]+))$/.exec(before);
+  if (!m) return null;
+  const token = m[1];
+  const prefix = m[2];
+  return {
+    prefix,
+    token,
+    start: before.length - token.length,
+    end: before.length
+  };
+}
+
 function linkifyNotesHtml(text, escapeHtml) {
   const escaped = escapeHtml(text || '');
   return escaped.replace(
@@ -416,7 +432,10 @@ export function createLedgerUI(deps) {
           </div>
 
           <div class="search-controls ledger-desktop-filters">
-            <input type="text" id="ledgerSearchInput" placeholder="🔍 搜尋備註、金額或 #標籤...">
+            <div class="desktop-search-input-wrap">
+              <input type="text" id="ledgerSearchInput" placeholder="🔍 搜尋備註、金額或 #標籤..." autocomplete="off">
+              <div class="desktop-tag-suggest-pop hidden" id="ledgerDesktopSearchTagPop" role="listbox" aria-label="標籤建議"></div>
+            </div>
             <div class="search-mode-pills" id="ledgerSearchModePills" title="多關鍵字與 #標籤 搜尋邏輯（OR 任一 / AND 同時）">
               <button type="button" class="search-mode-btn active" data-lsearch-mode="or">OR</button>
               <button type="button" class="search-mode-btn" data-lsearch-mode="and">AND</button>
@@ -475,22 +494,19 @@ export function createLedgerUI(deps) {
             <button type="submit" class="btn primary">+ 記一筆</button>
           </form>
 
-          <!-- Due / Upcoming Planned Bill Reminders -->
-          <div class="ledger-reminders-box hidden" id="ledgerRemindersBox"></div>
+          <!-- Scrollable Reminders + Entries List (Quick Add fixed above) -->
+          <div class="ledger-list-scroll" id="ledgerListScroll">
+            <!-- Due / Upcoming Planned Bill Reminders -->
+            <div class="ledger-reminders-box hidden" id="ledgerRemindersBox"></div>
 
-          <!-- Entries List -->
-          <div class="ledger-list-mount" id="ledgerListMount"></div>
+            <!-- Entries List -->
+            <div class="ledger-list-mount" id="ledgerListMount"></div>
+          </div>
         </section>
-      </main>
 
-      <!-- Mobile FAB -->
-      <button type="button" class="mobile-fab ledger-mobile-fab" id="btnLedgerMobileFab" aria-label="新增收支" title="新增收支">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-
-      <!-- Detail Slide-over / Bottom Sheet (aligned 1:1 with Task Detail Drawer) -->
-      <div class="drawer-backdrop hidden" id="ledgerDrawerBackdrop"></div>
-      <aside class="detail-drawer ledger-detail-drawer hidden" id="ledgerDetailDrawer" aria-label="收支詳情">
+        <!-- Detail Slide-over / Bottom Sheet (inside main-body, aligned 1:1 with Task Detail Drawer) -->
+        <div class="drawer-backdrop hidden" id="ledgerDrawerBackdrop"></div>
+        <aside class="detail-drawer ledger-detail-drawer hidden" id="ledgerDetailDrawer" aria-label="收支詳情">
         <div class="drawer-handle-bar" id="ledgerDrawerHandle" aria-hidden="true"><span></span></div>
         <div class="drawer-header" id="ledgerDrawerHeader">
           <h3 id="ledgerDrawerTitle">收支詳情</h3>
@@ -631,21 +647,29 @@ export function createLedgerUI(deps) {
                   <button type="button" class="copy-notes-link" id="btnLdClearNotes" title="清空備註內容">[清空]</button>
                 </div>
               </div>
-              <textarea id="ldNotes" placeholder="記錄消費明細、店家或參考連結..."></textarea>
+              <textarea id="ldNotes" placeholder="記錄消費明細、店家或參考連結...勿輸入敏感資訊"></textarea>
               <div id="ldNotesReadonly" class="detail-notes-readonly hidden" aria-label="備註唯讀檢視"></div>
             </div>
+
+            <div class="drawer-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
           </div>
 
           <div class="drawer-footer">
             <div class="field-row">
               <button type="button" class="btn danger sm hidden" id="btnLdDelete">🗑 刪除</button>
               <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄">📋 另存新紀錄</button>
-              <button type="button" class="btn sm success hidden" id="btnLdMarkPaid">✓ 轉已實</button>
+              <button type="button" class="ledger-paid-pill-btn hidden" id="btnLdMarkPaid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>轉已實</span></button>
             </div>
             <button type="submit" class="btn primary" id="btnLdSave">儲存變更</button>
           </div>
         </form>
       </aside>
+      </main>
+
+      <!-- Mobile FAB -->
+      <button type="button" class="mobile-fab ledger-mobile-fab" id="btnLedgerMobileFab" aria-label="新增收支" title="新增收支">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
 
       <!-- Long-Press Number Slide Picker Popover (matches Task est-touch-popover UX) -->
       <div class="est-touch-popover hidden" id="ledgerNumTouchPopover" role="listbox" aria-label="選擇期數"></div>
@@ -861,10 +885,61 @@ export function createLedgerUI(deps) {
     });
 
     // Desktop search & filters
-    $('ledgerSearchInput').addEventListener('input', (e) => {
+    const ledgerSearchEl = $('ledgerSearchInput');
+    const ledgerTagPop = $('ledgerDesktopSearchTagPop');
+    const renderLedgerDesktopSearchTagPop = () => {
+      if (!ledgerSearchEl || !ledgerTagPop) return;
+      const activePrefix = extractActiveHashPrefix(ledgerSearchEl.value, ledgerSearchEl.selectionStart);
+      if (!activePrefix) {
+        ledgerTagPop.classList.add('hidden');
+        ledgerTagPop.innerHTML = '';
+        return;
+      }
+      const pLower = activePrefix.prefix.toLowerCase();
+      const source = state.lastResult?.allTags || state.lastResult?.topTags || [];
+      const matches = source.filter((t) => String(t.key || '').startsWith(pLower)).slice(0, 12);
+      if (!matches.length) {
+        ledgerTagPop.classList.add('hidden');
+        ledgerTagPop.innerHTML = '';
+        return;
+      }
+      ledgerTagPop.innerHTML = matches.map((t) =>
+        `<button type="button" class="desktop-tag-suggest-chip" data-ldt-tag="${escapeHtml(t.tag)}">${escapeHtml(t.tag)}</button>`
+      ).join('');
+      ledgerTagPop.classList.remove('hidden');
+    };
+    ledgerSearchEl.addEventListener('input', (e) => {
       state.search = e.target.value;
+      renderLedgerDesktopSearchTagPop();
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => refresh(), 160);
+    });
+    ledgerSearchEl.addEventListener('focus', renderLedgerDesktopSearchTagPop);
+    ledgerSearchEl.addEventListener('blur', () => {
+      setTimeout(() => ledgerTagPop?.classList.add('hidden'), 120);
+    });
+    ledgerSearchEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') ledgerTagPop?.classList.add('hidden');
+    });
+    ledgerTagPop?.addEventListener('mousedown', (e) => {
+      const chip = e.target.closest('[data-ldt-tag]');
+      if (!chip) return;
+      e.preventDefault();
+      const fullTag = chip.dataset.ldtTag;
+      const val = ledgerSearchEl.value || '';
+      const activePrefix = extractActiveHashPrefix(val, ledgerSearchEl.selectionStart);
+      if (activePrefix) {
+        const before = val.slice(0, activePrefix.start);
+        const after = val.slice(activePrefix.end);
+        const sep = after && !/^\s/.test(after) ? ' ' : (after ? '' : ' ');
+        state.search = `${before}${fullTag}${sep}${after}`;
+      } else {
+        state.search = val.trim() ? `${val.trim()} ${fullTag} ` : `${fullTag} `;
+      }
+      ledgerSearchEl.value = state.search;
+      ledgerTagPop.classList.add('hidden');
+      clearTimeout(searchTimer);
+      refresh();
     });
     mountEl.querySelectorAll('[data-lsearch-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -947,6 +1022,7 @@ export function createLedgerUI(deps) {
         });
         $('qaLedgerAmount').value = '';
         $('qaLedgerNotes').value = '';
+        $('qaLedgerDate').value = getTodayStr();
         showToast('已新增收支紀錄 ✓');
         await refresh();
       } catch (err) {
@@ -1166,6 +1242,9 @@ export function createLedgerUI(deps) {
     $('btnLdManageCats')?.addEventListener('click', () => {
       closeCalcKeypad();
       openCategoryModal(state.drawerType);
+    });
+    $('ldRefCode')?.addEventListener('input', () => {
+      renderDrawerTagSuggestions();
     });
 
     const ldAmtEl = $('ldAmount');
@@ -2288,21 +2367,45 @@ export function createLedgerUI(deps) {
 
   function renderDrawerTagSuggestions() {
     const row = $('ldTagSuggestRow');
-    const topTags = state.lastResult?.topTags || [];
-    if (topTags.length === 0) {
+    const input = $('ldRefCode');
+    if (!row || !input) return;
+    const activePrefix = extractActiveHashPrefix(input.value, input.selectionStart);
+    let displayTags = [];
+    if (activePrefix) {
+      const pLower = activePrefix.prefix.toLowerCase();
+      const source = state.lastResult?.allTags || state.lastResult?.topTags || [];
+      displayTags = source.filter((t) => String(t.key || '').startsWith(pLower)).slice(0, 12);
+    } else {
+      displayTags = (state.lastResult?.topTags || []).slice(0, 12);
+    }
+    if (displayTags.length === 0) {
       row.innerHTML = '';
       row.classList.add('hidden');
       return;
     }
     row.classList.remove('hidden');
-    row.innerHTML = topTags
+    row.innerHTML = displayTags
       .map((t) => `<button type="button" class="ref-tag-chip" data-insert-tag="${escapeHtml(t.tag)}">${escapeHtml(t.tag)}</button>`)
       .join('');
     row.querySelectorAll('[data-insert-tag]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const input = $('ldRefCode');
         const tag = btn.dataset.insertTag;
-        const raw = (input.value || '').trim();
+        const curVal = input.value || '';
+        const curPrefix = extractActiveHashPrefix(curVal, input.selectionStart);
+        if (curPrefix) {
+          const before = curVal.slice(0, curPrefix.start);
+          const after = curVal.slice(curPrefix.end);
+          const sep = after && !/^[\s,，、;；]/.test(after) ? ' ' : '';
+          const candidate = `${before}${tag}${sep}${after}`.slice(0, 64);
+          input.value = candidate;
+          const caret = Math.min(candidate.length, (before + tag).length);
+          if (typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(caret, caret);
+          }
+          renderDrawerTagSuggestions();
+          return;
+        }
+        const raw = curVal.trim();
         const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
         const tagLower = tag.toLowerCase();
         const hasTag = tokens.some((tok) => tok.toLowerCase() === tagLower);
@@ -2315,6 +2418,14 @@ export function createLedgerUI(deps) {
       });
     });
     syncTagSuggestionChipsActive();
+  }
+
+  function syncSelectedRowHighlight() {
+    if (!mountEl) return;
+    const activeId = state.drawerOpen && state.editingId != null ? String(state.editingId) : null;
+    mountEl.querySelectorAll('.ledger-row[data-entry-id]').forEach((row) => {
+      row.classList.toggle('selected', activeId !== null && row.dataset.entryId === activeId);
+    });
   }
 
   function openDrawer(entry) {
@@ -2378,6 +2489,7 @@ export function createLedgerUI(deps) {
 
     backdropEl.classList.remove('hidden');
     drawerEl.classList.remove('hidden');
+    syncSelectedRowHighlight();
     const drawerBody = drawerEl?.querySelector('.drawer-body');
     if (drawerBody) drawerBody.scrollTop = 0;
   }
@@ -2719,6 +2831,8 @@ export function createLedgerUI(deps) {
     closeCalcKeypad();
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
+    state.editingId = null;
+    syncSelectedRowHighlight();
     const drawerEl = $('ledgerDetailDrawer');
     const backdropEl = $('ledgerDrawerBackdrop');
     if (drawerEl) {
@@ -2825,25 +2939,38 @@ export function createLedgerUI(deps) {
       b.classList.toggle('active', state.statuses.includes(b.dataset.lmStatus));
     });
 
-    // Tags (matched 1:1 with Task mobileFilterTagChips: selected first, no count)
+    // Tags (matched 1:1 with Task mobileFilterTagChips: prefix filter when typing #X, else selected + 30-day top 12)
     const tagBox = $('lmTagChips');
+    const lmInput = $('lmSearchInput');
+    const activePrefix = extractActiveHashPrefix(lmInput?.value || state.search, lmInput?.selectionStart);
+    const allTags = state.lastResult?.allTags || state.lastResult?.topTags || [];
     const topTags = state.lastResult?.topTags || [];
-    for (const t of topTags) {
+    for (const t of allTags) {
       state.tagDisplayMap.set(t.key, t.tag);
     }
     const combinedTags = [];
     const seenTags = new Set();
-    for (const k of state.tags) {
-      seenTags.add(k);
-      combinedTags.push({
-        key: k,
-        tag: state.tagDisplayMap.get(k) || `#${k}`
-      });
-    }
-    for (const t of topTags) {
-      if (!seenTags.has(t.key) && combinedTags.length < 12) {
-        seenTags.add(t.key);
-        combinedTags.push({ key: t.key, tag: t.tag });
+    if (activePrefix) {
+      const pLower = activePrefix.prefix.toLowerCase();
+      for (const t of allTags) {
+        if (String(t.key || '').startsWith(pLower) && !seenTags.has(t.key) && combinedTags.length < 12) {
+          seenTags.add(t.key);
+          combinedTags.push({ key: t.key, tag: t.tag });
+        }
+      }
+    } else {
+      for (const k of state.tags) {
+        seenTags.add(k);
+        combinedTags.push({
+          key: k,
+          tag: state.tagDisplayMap.get(k) || `#${k}`
+        });
+      }
+      for (const t of topTags) {
+        if (!seenTags.has(t.key) && combinedTags.length < 12) {
+          seenTags.add(t.key);
+          combinedTags.push({ key: t.key, tag: t.tag });
+        }
       }
     }
     $('lmTagField').classList.toggle('hidden', combinedTags.length === 0);
@@ -2854,8 +2981,19 @@ export function createLedgerUI(deps) {
     tagBox.querySelectorAll('[data-lm-tag]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.lmTag;
-        if (state.tags.includes(key)) state.tags = state.tags.filter((x) => x !== key);
-        else state.tags = [...state.tags, key];
+        const curInput = $('lmSearchInput');
+        const curPrefix = extractActiveHashPrefix(curInput?.value || state.search, curInput?.selectionStart);
+        if (curPrefix) {
+          const val = curInput?.value || state.search;
+          state.search = `${val.slice(0, curPrefix.start)}${val.slice(curPrefix.end)}`.replace(/\s{2,}/g, ' ').trim();
+          if (curInput) curInput.value = state.search;
+          $('btnClearLmSearch')?.classList.toggle('hidden', !state.search.trim());
+          if (!state.tags.includes(key)) state.tags = [...state.tags, key];
+        } else if (state.tags.includes(key)) {
+          state.tags = state.tags.filter((x) => x !== key);
+        } else {
+          state.tags = [...state.tags, key];
+        }
         syncFilterSheetUI();
         refresh();
       });
@@ -3592,6 +3730,10 @@ export function createLedgerUI(deps) {
     box.querySelectorAll('[data-open-entry]').forEach((row) => {
       row.addEventListener('click', () => {
         const id = Number(row.dataset.openEntry);
+        if (state.drawerOpen && state.editingId === id) {
+          closeDrawer();
+          return;
+        }
         const found = dueReminders.find((x) => x.id === id);
         if (found) openDrawer(found);
       });
@@ -3623,6 +3765,7 @@ export function createLedgerUI(deps) {
             `;
           }).join('')}
         </div>
+        <div class="list-end-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
       `;
       listMount.querySelectorAll('[data-jump-month]').forEach((card) => {
         card.addEventListener('click', () => {
@@ -3638,7 +3781,8 @@ export function createLedgerUI(deps) {
       listMount.innerHTML = `
         <div class="empty-state ledger-empty">
           <div class="empty-title">此區間尚無收支紀錄</div>
-          <div class="empty-sub">在上方快速輸入金額，或點右下角「＋」開始記帳</div>
+          <div class="empty-sub"><span class="desktop-only-inline">可在上方快速新增收支，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增收支，或左右滑動切換日期查看。</span></div>
+          <div class="brand-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
         </div>
       `;
       return;
@@ -3714,7 +3858,7 @@ export function createLedgerUI(deps) {
           </div>
         </div>
       `;
-    }).join('');
+    }).join('') + '<div class="list-end-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>';
 
     listMount.querySelectorAll('[data-mark-paid]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
@@ -3726,10 +3870,15 @@ export function createLedgerUI(deps) {
       row.addEventListener('click', () => {
         if (suppressNextRowClick) return;
         const id = Number(row.dataset.entryId);
+        if (state.drawerOpen && state.editingId === id) {
+          closeDrawer();
+          return;
+        }
         const found = res.entries.find((x) => x.id === id);
         if (found) openDrawer(found);
       });
     });
+    syncSelectedRowHighlight();
     wireEntryLongPressDrag(listMount);
   }
 

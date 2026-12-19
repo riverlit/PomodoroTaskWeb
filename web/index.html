@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#e05a47">
+  <meta name="theme-color" content="#d0634f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="番茄任務鐘">
-  <title>番茄鐘與任務清單 — PomodoroTaskWeb</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=69">
-  <link rel="icon" href="./icons/favicon.svg?v=69" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=69">
-  <link rel="stylesheet" href="./css/app.css?v=69">
+  <meta name="apple-mobile-web-app-title" content="番本活力">
+  <title>番本活力</title>
+  <link rel="manifest" href="./manifest.webmanifest?v=74">
+  <link rel="icon" href="./icons/favicon.svg?v=74" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=74">
+  <link rel="stylesheet" href="./css/app.css?v=74">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -102,20 +102,23 @@
         <div class="pomo-progress-fill" id="pomoProgressFill"></div>
       </div>
 
-      <div class="app-signature mobile-pomo-signature" aria-label="作者署名">
-        <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
-        <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
-          <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
-          <path d="M6.3 9.2H17.7L16.3 20.1C16.2 21 15.4 21.7 14.5 21.7H9.5C8.6 21.7 7.8 21 7.7 20.1L6.3 9.2Z" fill="#ebd1a7" stroke="#a68363" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M6.7 12.2H17.3L16.8 9.2H7.2L6.7 12.2Z" fill="#f9f2e6"/>
-          <line x1="5.4" y1="9.2" x2="18.6" y2="9.2" stroke="#a68363" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="9.6" cy="18.8" r="1.25" fill="#4e342e"/>
-          <circle cx="12.2" cy="19.3" r="1.25" fill="#4e342e"/>
-          <circle cx="14.5" cy="18.5" r="1.25" fill="#4e342e"/>
-          <circle cx="11.1" cy="16.7" r="1.15" fill="#5d4037"/>
-          <circle cx="13.8" cy="16.3" r="1.1" fill="#5d4037"/>
-        </svg>
+      <div class="mobile-pomo-footer-stack">
+        <div class="mobile-pomo-tagline">生活&amp;錢錢都要番本活力</div>
+        <div class="app-signature mobile-pomo-signature" aria-label="作者署名">
+          <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
+          <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
+            <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
+            <path d="M6.3 9.2H17.7L16.3 20.1C16.2 21 15.4 21.7 14.5 21.7H9.5C8.6 21.7 7.8 21 7.7 20.1L6.3 9.2Z" fill="#ebd1a7" stroke="#a68363" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M6.7 12.2H17.3L16.8 9.2H7.2L6.7 12.2Z" fill="#f9f2e6"/>
+            <line x1="5.4" y1="9.2" x2="18.6" y2="9.2" stroke="#a68363" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="9.6" cy="18.8" r="1.25" fill="#4e342e"/>
+            <circle cx="12.2" cy="19.3" r="1.25" fill="#4e342e"/>
+            <circle cx="14.5" cy="18.5" r="1.25" fill="#4e342e"/>
+            <circle cx="11.1" cy="16.7" r="1.15" fill="#5d4037"/>
+            <circle cx="13.8" cy="16.3" r="1.1" fill="#5d4037"/>
+          </svg>
+        </div>
       </div>
     </header>
 
@@ -159,7 +162,10 @@
         </div>
 
         <div class="search-controls">
-          <input type="text" id="searchInput" placeholder="🔍 搜尋任務、備註或 #標籤...">
+          <div class="desktop-search-input-wrap">
+            <input type="text" id="searchInput" placeholder="🔍 搜尋任務、備註或 #標籤..." autocomplete="off">
+            <div class="desktop-tag-suggest-pop hidden" id="desktopSearchTagPop" role="listbox" aria-label="標籤建議"></div>
+          </div>
           <div class="search-mode-pills" id="desktopSearchModePills" title="多關鍵字與 #標籤 搜尋邏輯（OR 任一 / AND 同時）">
             <button type="button" class="search-mode-btn active" data-search-mode="or">OR</button>
             <button type="button" class="search-mode-btn" data-search-mode="and">AND</button>
@@ -200,7 +206,7 @@
       <section class="task-pane">
         <!-- Quick Add Form (Inline on desktop; hidden on mobile since FAB opens Detail Drawer directly) -->
         <form class="quick-add" id="quickAddForm">
-          <input type="text" id="newTaskTitle" class="title-input" placeholder="+ 輸入新任務名稱，按 Enter 快速新增...勿輸入敏感資安訊息" required>
+          <input type="text" id="newTaskTitle" class="title-input" placeholder="+ 輸入新任務名稱，按 Enter 快速新增...勿輸入敏感資訊" required>
           <div class="quick-add-meta">
             <button type="button" id="btnNewTaskSchedule" class="schedule-trigger" title="點擊選擇排期（日／週／月／年／未排期）"></button>
             <div class="custom-select" id="newTaskCatDropdown"></div>
@@ -216,7 +222,9 @@
         <div class="task-list-scroll" id="taskListContainer"></div>
 
         <!-- Mobile Floating Action Button (opens full Task Detail Drawer in create mode) -->
-        <button type="button" class="mobile-fab" id="btnMobileQuickAddFab" aria-label="新增任務" title="新增任務">＋</button>
+        <button type="button" class="mobile-fab" id="btnMobileQuickAddFab" aria-label="新增任務" title="新增任務">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
       </section>
 
       <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
@@ -233,7 +241,7 @@
         <div class="drawer-body">
           <div class="field">
             <label>任務名稱</label>
-            <input type="text" id="detailTitle" placeholder="輸入任務名稱...勿輸入敏感資安訊息">
+            <input type="text" id="detailTitle" placeholder="輸入任務名稱...勿輸入敏感資訊">
           </div>
 
           <div class="field" id="detailCompletedField">
@@ -319,7 +327,7 @@
                 <button type="button" class="copy-notes-link" id="btnClearDetailNotes" title="清空備註內容">[清空]</button>
               </div>
             </div>
-            <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結...勿輸入敏感資安訊息"></textarea>
+            <textarea id="detailNotes" placeholder="記錄任務細節、待辦要點或參考連結...勿輸入敏感資訊"></textarea>
             <div id="detailNotesReadonly" class="detail-notes-readonly hidden" aria-label="備註唯讀檢視"></div>
           </div>
 
@@ -339,6 +347,8 @@
             <div class="session-summary hidden" id="detailSessionsSummary"></div>
             <div class="session-list" id="detailSessions"></div>
           </div>
+
+          <div class="drawer-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div>
         </div>
         <div class="drawer-footer">
           <div class="field-row">
@@ -421,6 +431,8 @@
 
     <!-- Desktop Ultra-Slim Centered Author Footer -->
     <footer class="app-signature desktop-app-footer" aria-label="作者署名">
+      <span class="desktop-footer-tagline">生活&amp;錢錢都要番本活力</span>
+      <span class="desktop-footer-sep" aria-hidden="true">｜</span>
       <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
       <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
@@ -1326,6 +1338,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=69"></script>
+  <script type="module" src="./js/app.js?v=74"></script>
 </body>
 </html>

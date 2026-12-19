@@ -1,13 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#e05a47"/>
-  <g transform="translate(256 256) scale(1.2) translate(-256 -256)">
-    <circle cx="256" cy="284" r="154" fill="#fff5f3"/>
-    <circle cx="256" cy="284" r="130" fill="#e05a47"/>
-    <ellipse cx="224" cy="120" rx="41" ry="23.5" fill="#2f9e73"/>
-    <ellipse cx="288" cy="120" rx="41" ry="23.5" fill="#2f9e73"/>
-    <rect x="247" y="73" width="18" height="59" fill="#237a57"/>
-    <line x1="256" y1="284" x2="200" y2="341" stroke="#ffffff" stroke-width="20" stroke-linecap="round"/>
-    <line x1="256" y1="284" x2="267" y2="385" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-    <circle cx="256" cy="284" r="16" fill="#ffffff"/>
+  <rect width="512" height="512" rx="112" fill="#D0634F" />
+  <g id="pomodoro-icon-main" transform="translate(0 -26) translate(256 256) scale(1.03) translate(-256 -256)">
+    <g id="pomodoro-clock">
+      <ellipse cx="256" cy="288" rx="170" ry="145" fill="none" stroke="#FFFFFF" stroke-width="30" />
+      <path d="M 201.0 336.8 L 256 280.8 L 266.8 384.0" fill="none" stroke="#FFFFFF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round" />
+      <circle cx="256" cy="281" r="13.5" fill="#FFFFFF" />
+    </g>
+    <g id="tomato-leaves-symmetric">
+      <g fill="#D0634F" stroke="#D0634F" stroke-linejoin="round" stroke-linecap="round">
+        <path stroke-width="28" d="M 248 134 C 216 116, 178 124, 162 142 C 154 150, 158 162, 170 165 C 188 169, 206 165, 220 156 C 190 170, 180 192, 190 208 C 198 220, 218 220, 232 210 C 248 196, 252 180, 256 180 C 260 180, 264 196, 280 210 C 294 220, 314 220, 322 208 C 332 192, 322 170, 292 156 C 306 165, 324 169, 342 165 C 354 162, 358 150, 350 142 C 334 124, 296 116, 264 134 Z" />
+        <path stroke-width="42" d="M 256 144 Q 258 122, 266 106" />
+      </g>
+      <g fill="#9DDB95">
+        <path d="M 248 134 C 216 116, 178 124, 162 142 C 154 150, 158 162, 170 165 C 188 169, 206 165, 220 156 C 190 170, 180 192, 190 208 C 198 220, 218 220, 232 210 C 248 196, 252 180, 256 180 C 260 180, 264 196, 280 210 C 294 220, 314 220, 322 208 C 332 192, 322 170, 292 156 C 306 165, 324 169, 342 165 C 354 162, 358 150, 350 142 C 334 124, 296 116, 264 134 Z" />
+      </g>
+      <path d="M 256 144 Q 258 122, 266 106" fill="none" stroke="#9DDB95" stroke-width="27" stroke-linecap="round" />
+    </g>
   </g>
 </svg>

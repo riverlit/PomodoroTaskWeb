@@ -1347,7 +1347,7 @@ function renderTaskList() {
     applyFilterBtn.textContent = `查看結果（${visibleCount} 筆）`;
   }
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
-    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br>可在上方直接新增任務，或切換其他日期／分類查看。</div>`;
+    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div></div>`;
   } else if (currentRange === 'weekly') {
     const weekUnassignedActive = tasks.filter((t) => t.scheduleType === 'week' && !t.isCompleted);
     const weekUnassignedDone = tasks.filter((t) => t.scheduleType === 'week' && t.isCompleted);
@@ -1427,6 +1427,10 @@ function renderTaskList() {
     if (overdueExpanded) {
       for (const t of overdue) html += renderTaskRowHtml(t, true);
     }
+  }
+
+  if (tasks.length > 0 || overdue.length > 0) {
+    html += `<div class="list-end-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div>`;
   }
 
   container.innerHTML = html;
@@ -2122,11 +2126,11 @@ function openNewTaskDrawer() {
   document.getElementById('detailTitle').value = '';
   document.getElementById('detailCompleted').checked = false;
   renderDetailCompletedAt(null);
-  detailSchedule = { type: newTaskSchedule.type, date: newTaskSchedule.date };
+  detailSchedule = { type: 'day', date: todayStr() };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
   const singlePosCat = [...selectedCategoryFilters].filter((id) => id > 0);
   detailCatId = singlePosCat.length === 1 ? singlePosCat[0] : null;
-  detailCatExpanded = false;
+  detailCatExpanded = true;
   renderCategoryUI();
   document.getElementById('detailRefCode').value = '';
   document.getElementById('detailRepeatRule').value = 'none';
@@ -2420,7 +2424,7 @@ function finishCatManageConfirm(result) {
   if (typeof res === 'function') res(Boolean(result));
 }
 
-function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '確認', okClass = 'primary' } = {}) {
+function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '確認', okClass = 'primary', theme = 'tasks' } = {}) {
   const modal = document.getElementById('confirmCatManageModal');
   const msgEl = document.getElementById('confirmCatManageMessage');
   const backBtn = document.getElementById('btnConfirmCatManageBack');
@@ -2428,6 +2432,7 @@ function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '
   if (!modal || !msgEl || !backBtn || !okBtn) {
     return Promise.resolve(true);
   }
+  modal.classList.toggle('is-ledger-theme', theme === 'ledger');
   if (!catConfirmBound) {
     catConfirmBound = true;
     backBtn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -2815,20 +2820,44 @@ async function renderMobileFilterTagChips() {
   if (!sec || !container) return;
   try {
     const snap = await ensureStatsSnapshot(false);
-    const recentTags = statsCharts.collectRecentHashTags(snap.tasks, 12, snap.categories);
+    const mInput = document.getElementById('mobileSearchInput');
+    const activePrefix = statsCharts.extractActiveHashPrefix(mInput?.value || searchKeyword, mInput?.selectionStart);
     const combined = [];
     const seen = new Set();
-    for (const k of selectedTagFilters) {
-      seen.add(k);
-      combined.push(selectedTagFilterDisplay.get(k) || k);
-    }
-    for (const tg of recentTags) {
-      const k = tg.toLowerCase();
-      if (!seen.has(k)) {
+
+    if (activePrefix) {
+      const pLower = activePrefix.prefix.toLowerCase();
+      const matched = statsCharts.collectAllHashTags(snap.tasks, snap.categories)
+        .filter((tg) => tg.toLowerCase().startsWith(pLower))
+        .slice(0, 12);
+      for (const tg of matched) {
+        const k = tg.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          combined.push(tg);
+        }
+      }
+    } else {
+      const frequentTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
+        limit: 12,
+        days: 30,
+        todayYmd: todayStr(),
+        dayStartHour: pomoSettings ? pomoSettings.dayStartHour : 0,
+        categories: snap.categories
+      });
+      for (const k of selectedTagFilters) {
         seen.add(k);
-        combined.push(tg);
+        combined.push(selectedTagFilterDisplay.get(k) || k);
+      }
+      for (const tg of frequentTags) {
+        const k = tg.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          combined.push(tg);
+        }
       }
     }
+
     if (!combined.length) {
       sec.classList.add('hidden');
       container.innerHTML = '';
@@ -2844,7 +2873,16 @@ async function renderMobileFilterTagChips() {
       btn.addEventListener('click', () => {
         const display = btn.dataset.filterTag;
         const k = display.toLowerCase();
-        if (selectedTagFilters.has(k)) {
+        const curInput = document.getElementById('mobileSearchInput');
+        const curPrefix = statsCharts.extractActiveHashPrefix(curInput?.value || searchKeyword, curInput?.selectionStart);
+        if (curPrefix) {
+          const val = curInput?.value || searchKeyword;
+          const cleaned = `${val.slice(0, curPrefix.start)}${val.slice(curPrefix.end)}`.replace(/\s{2,}/g, ' ').trim();
+          searchKeyword = cleaned;
+          selectedTagFilters.add(k);
+          selectedTagFilterDisplay.set(k, display);
+          syncMobileFilterControls();
+        } else if (selectedTagFilters.has(k)) {
           selectedTagFilters.delete(k);
         } else {
           selectedTagFilters.add(k);
@@ -2857,6 +2895,36 @@ async function renderMobileFilterTagChips() {
     });
   } catch {
     sec.classList.add('hidden');
+  }
+}
+
+async function renderDesktopSearchTagPop() {
+  const input = document.getElementById('searchInput');
+  const pop = document.getElementById('desktopSearchTagPop');
+  if (!input || !pop) return;
+  const activePrefix = statsCharts.extractActiveHashPrefix(input.value, input.selectionStart);
+  if (!activePrefix) {
+    pop.classList.add('hidden');
+    pop.innerHTML = '';
+    return;
+  }
+  try {
+    const snap = await ensureStatsSnapshot(false);
+    const pLower = activePrefix.prefix.toLowerCase();
+    const matches = statsCharts.collectAllHashTags(snap.tasks, snap.categories)
+      .filter((tg) => tg.toLowerCase().startsWith(pLower))
+      .slice(0, 12);
+    if (!matches.length) {
+      pop.classList.add('hidden');
+      pop.innerHTML = '';
+      return;
+    }
+    pop.innerHTML = matches.map((tg) =>
+      `<button type="button" class="desktop-tag-suggest-chip" data-dt-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`
+    ).join('');
+    pop.classList.remove('hidden');
+  } catch {
+    pop.classList.add('hidden');
   }
 }
 
@@ -3167,6 +3235,7 @@ function wireEvents() {
   document.getElementById('mobileSearchInput')?.addEventListener('input', (e) => {
     searchKeyword = e.target.value;
     syncMobileFilterControls();
+    renderMobileFilterTagChips();
     renderMobileActiveFilters();
     refreshTasks();
   });
@@ -3174,6 +3243,7 @@ function wireEvents() {
   document.getElementById('btnClearMobileSearch')?.addEventListener('click', () => {
     searchKeyword = '';
     syncMobileFilterControls();
+    renderMobileFilterTagChips();
     renderMobileActiveFilters();
     refreshTasks();
     document.getElementById('mobileSearchInput')?.focus();
@@ -3443,8 +3513,39 @@ function wireEvents() {
   });
 
   // Search & Status filter
-  document.getElementById('searchInput').addEventListener('input', (e) => {
+  const desktopSearchEl = document.getElementById('searchInput');
+  const desktopTagPop = document.getElementById('desktopSearchTagPop');
+  desktopSearchEl.addEventListener('input', (e) => {
     searchKeyword = e.target.value;
+    syncMobileFilterControls();
+    syncMobileFilterDot();
+    renderDesktopSearchTagPop();
+    refreshTasks();
+  });
+  desktopSearchEl.addEventListener('focus', () => renderDesktopSearchTagPop());
+  desktopSearchEl.addEventListener('blur', () => {
+    setTimeout(() => desktopTagPop?.classList.add('hidden'), 120);
+  });
+  desktopSearchEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') desktopTagPop?.classList.add('hidden');
+  });
+  desktopTagPop?.addEventListener('mousedown', (e) => {
+    const chip = e.target.closest('[data-dt-tag]');
+    if (!chip) return;
+    e.preventDefault();
+    const tag = chip.dataset.dtTag;
+    const val = desktopSearchEl.value || '';
+    const activePrefix = statsCharts.extractActiveHashPrefix(val, desktopSearchEl.selectionStart);
+    if (activePrefix) {
+      const before = val.slice(0, activePrefix.start);
+      const after = val.slice(activePrefix.end);
+      const sep = after && !/^\s/.test(after) ? ' ' : (after ? '' : ' ');
+      searchKeyword = `${before}#${tag}${sep}${after}`;
+    } else {
+      searchKeyword = val.trim() ? `${val.trim()} #${tag} ` : `#${tag} `;
+    }
+    desktopSearchEl.value = searchKeyword;
+    desktopTagPop.classList.add('hidden');
     syncMobileFilterControls();
     syncMobileFilterDot();
     refreshTasks();
@@ -3477,6 +3578,8 @@ function wireEvents() {
       });
       titleEl.value = '';
       document.getElementById('newTaskEst').value = defaultEstInputStr();
+      newTaskSchedule = { type: 'day', date: todayStr() };
+      renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
       await refreshTasks();
 
       const createdCatKey = created.categoryId === null || created.categoryId === undefined ? -1 : created.categoryId;
@@ -3531,16 +3634,7 @@ function wireEvents() {
   });
   wireDetailEstTouchPicker();
   document.getElementById('setLongBreakEnabled')?.addEventListener('change', syncLongBreakInputsDisabled);
-  const getDefaultManualLogDate = (task) => {
-    if (task && (task.scheduleType === 'daily' || !task.scheduleType) && /^\d{4}-\d{2}-\d{2}$/.test(task.scheduledDate || '')) {
-      return task.scheduledDate;
-    }
-    if (task && task.isCompleted && task.completedAt) {
-      const logical = statsCharts.logicalDateOfTimestamp(task.completedAt, pomoSettings ? pomoSettings.dayStartHour : 0);
-      if (logical) return logical;
-    }
-    return todayStr();
-  };
+  const getDefaultManualLogDate = () => todayStr();
 
   document.getElementById('btnToggleManualLog').addEventListener('click', () => {
     const form = document.getElementById('manualLogForm');
@@ -4734,7 +4828,7 @@ const ledgerUI = createLedgerUI({
   getTodayStr: () => todayStr(),
   escapeHtml,
   showToast,
-  confirmAction: openCatManageConfirm
+  confirmAction: (opts) => openCatManageConfirm({ theme: 'ledger', ...opts })
 });
 
 const ensureStatsSnapshot = (forceReload = false) => statsUI.ensureStatsSnapshot(forceReload);
