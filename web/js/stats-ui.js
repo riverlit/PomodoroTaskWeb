@@ -13,7 +13,8 @@ export function createStatsUI(deps) {
     getTodayStr,
     getDayStartHour,
     escapeHtml = statsCharts.escapeHtml,
-    showToast = () => {}
+    showToast = () => {},
+    onSnapshotRefreshed = null
   } = deps;
 
   // ---------- Phase 5.1 & 5.2: Pure Native SVG Statistics Charts & `#Tag` Suggestions ----------
@@ -113,15 +114,39 @@ export function createStatsUI(deps) {
     const input = document.getElementById('detailRefCode');
     if (!input || !tag) return;
     const currentVal = input.value || '';
+    const existing = statsCharts.extractHashTags(currentVal);
+    const lowerTarget = tag.toLowerCase();
+    const hasTag = existing.some((t) => t.toLowerCase() === lowerTarget);
+
+    if (hasTag) {
+      // Remove matching `#tag` token cleanly (always takes priority over prefix mode)
+      const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|[\\s,，、;；])#${escaped}(?=$|[\\s,，、;；#])`, 'gi');
+      const cleaned = currentVal.replace(re, '$1').replace(/\s{2,}/g, ' ').trim();
+      const next = cleaned ? (cleaned.length < 64 ? `${cleaned} ` : cleaned) : '';
+      input.value = next;
+      if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(next.length, next.length);
+      }
+      renderDetailHashTagSuggestions();
+      return;
+    }
+
     const activePrefix = statsCharts.extractActiveHashPrefix(currentVal, input.selectionStart);
     if (activePrefix) {
       const replacement = `#${tag}`;
       const before = currentVal.slice(0, activePrefix.start);
       const after = currentVal.slice(activePrefix.end);
-      const sep = after && !/^[\s,，、;；]/.test(after) ? ' ' : '';
-      const candidate = `${before}${replacement}${sep}${after}`.slice(0, 64);
+      const needSep = !after || !/^[\s,，、;；]/.test(after);
+      const base = `${before}${replacement}${after}`;
+      if (base.length > 64) {
+        showToast('編號／標籤欄位最多 64 字元');
+        return;
+      }
+      const sep = needSep && base.length + 1 <= 64 ? ' ' : '';
+      const candidate = `${before}${replacement}${sep}${after}`;
       input.value = candidate;
-      const caret = Math.min(candidate.length, (before + replacement).length);
+      const caret = Math.min(candidate.length, (before + replacement + sep).length);
       if (typeof input.setSelectionRange === 'function') {
         input.setSelectionRange(caret, caret);
       }
@@ -129,25 +154,16 @@ export function createStatsUI(deps) {
       return;
     }
 
-    const existing = statsCharts.extractHashTags(currentVal);
-    const lowerTarget = tag.toLowerCase();
-    const hasTag = existing.some((t) => t.toLowerCase() === lowerTarget);
-
-    if (hasTag) {
-      // Remove matching `#tag` token cleanly
-      const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(^|[\\s,，、;；])#${escaped}(?=$|[\\s,，、;；#])`, 'gi');
-      const next = currentVal.replace(re, '$1').replace(/\s{2,}/g, ' ').trim();
-      input.value = next;
-    } else {
-      const trimmed = currentVal.trim();
-      const candidate = trimmed ? `${trimmed} #${tag}` : `#${tag}`;
-      if (candidate.length <= 64) {
-        input.value = candidate;
-      } else {
-        showToast('編號／標籤欄位最多 64 字元');
-        return;
-      }
+    const trimmed = currentVal.trim();
+    const base = trimmed ? `${trimmed} #${tag}` : `#${tag}`;
+    if (base.length > 64) {
+      showToast('編號／標籤欄位最多 64 字元');
+      return;
+    }
+    const next = base.length + 1 <= 64 ? `${base} ` : base;
+    input.value = next;
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(next.length, next.length);
     }
     renderDetailHashTagSuggestions();
   }
@@ -155,6 +171,9 @@ export function createStatsUI(deps) {
   async function refreshStatsViews() {
     try {
       const snap = await ensureStatsSnapshot(true);
+      if (typeof onSnapshotRefreshed === 'function') {
+        onSnapshotRefreshed(snap);
+      }
       renderMobileStatsOverview(snap);
       const modal = document.getElementById('statsModal');
       if (modal && !modal.classList.contains('hidden')) {

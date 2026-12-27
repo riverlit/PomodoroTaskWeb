@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=74">
-  <link rel="icon" href="./icons/favicon.svg?v=74" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=74">
-  <link rel="stylesheet" href="./css/app.css?v=74">
+  <link rel="manifest" href="./manifest.webmanifest?v=76">
+  <link rel="icon" href="./icons/favicon.svg?v=76" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=76">
+  <link rel="stylesheet" href="./css/app.css?v=76">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -175,6 +175,39 @@
             <option value="active">進行中</option>
             <option value="completed">已完成</option>
           </select>
+          <div class="desktop-date-range-wrap" id="desktopTaskDateRangeWrap">
+            <button type="button" class="btn sm desktop-date-range-btn" id="btnDesktopTaskDateRange" aria-haspopup="dialog" aria-expanded="false" title="篩選起訖日期">
+              <svg class="ui-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
+                <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
+                <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
+                <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
+              </svg>
+              <span id="desktopTaskDateRangeLabel">起訖</span>
+              <span class="desktop-dr-clear hidden" id="btnClearDesktopTaskDateRange" role="button" aria-label="清除起訖日期" title="清除起訖日期">×</span>
+            </button>
+            <div class="desktop-date-range-pop hidden" id="desktopTaskDateRangePop" role="dialog" aria-label="任務起訖日期篩選">
+              <div class="filter-date-range-title">日期區間篩選（覆蓋上方區間）</div>
+              <div class="filter-date-range-row">
+                <div class="filter-date-input-box">
+                  <button type="button" class="filter-date-pick-btn" id="dtTaskDateFromBtn">起始日期</button>
+                  <button type="button" class="filter-date-clear-btn hidden" id="dtTaskDateFromClear" aria-label="清除起始日期" title="清除">×</button>
+                </div>
+                <span class="filter-date-sep" aria-hidden="true">～</span>
+                <div class="filter-date-input-box">
+                  <button type="button" class="filter-date-pick-btn" id="dtTaskDateToBtn">結束日期</button>
+                  <button type="button" class="filter-date-clear-btn hidden" id="dtTaskDateToClear" aria-label="清除結束日期" title="清除">×</button>
+                </div>
+              </div>
+              <div class="filter-date-presets">
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="last7">近 7 天</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="last30">近 30 天</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="thisMonth">本月</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="lastMonth">上月</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="clear">不限</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -393,6 +426,36 @@
               <span class="filter-section-label">常用 #標籤（可複選）</span>
             </div>
             <div class="mobile-filter-tag-chips" id="mobileFilterTagChips"></div>
+          </div>
+
+          <div class="filter-section filter-collapsible" id="mobileDateRangeSection">
+            <button type="button" class="filter-collapse-head" id="btnToggleMobileDateRange" aria-expanded="false">
+              <span class="filter-section-label">日期區間</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="mobileDateRangeSummary">不限</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="mobileDateRangeBody">
+              <div class="filter-date-range-row">
+                <div class="filter-date-input-box">
+                  <button type="button" class="filter-date-pick-btn" id="mobTaskDateFromBtn">起始日期</button>
+                  <button type="button" class="filter-date-clear-btn hidden" id="mobTaskDateFromClear" aria-label="清除起始日期" title="清除">×</button>
+                </div>
+                <span class="filter-date-sep" aria-hidden="true">～</span>
+                <div class="filter-date-input-box">
+                  <button type="button" class="filter-date-pick-btn" id="mobTaskDateToBtn">結束日期</button>
+                  <button type="button" class="filter-date-clear-btn hidden" id="mobTaskDateToClear" aria-label="清除結束日期" title="清除">×</button>
+                </div>
+              </div>
+              <div class="filter-date-presets">
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="last7">近 7 天</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="last30">近 30 天</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="thisMonth">本月</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="lastMonth">上月</button>
+                <button type="button" class="chip filter-preset-chip" data-dr-preset="clear">不限</button>
+              </div>
+            </div>
           </div>
 
           <div class="filter-section filter-collapsible" id="mobileStatusSection">
@@ -1338,6 +1401,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=74"></script>
+  <script type="module" src="./js/app.js?v=76"></script>
 </body>
 </html>

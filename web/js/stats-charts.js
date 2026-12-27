@@ -128,13 +128,14 @@ export function extractActiveHashPrefix(text, cursorPos = null) {
   const raw = String(text || '');
   const pos = (typeof cursorPos === 'number' && cursorPos >= 0) ? Math.min(raw.length, cursorPos) : raw.length;
   const before = raw.slice(0, pos);
-  const m = /(?:^|[\s,，、;；])(#([^\s,，、;；#]+))$/.exec(before);
+  const m = /(?:^|[\s,，、;；])(#?([^\s,，、;；#]+))$/.exec(before);
   if (!m) return null;
   const token = m[1];
   const prefix = m[2];
   return {
     prefix,
     token,
+    hasHash: token.startsWith('#'),
     start: before.length - token.length,
     end: before.length
   };

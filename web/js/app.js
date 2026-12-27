@@ -45,8 +45,13 @@ let selectedTagFilterDisplay = new Map(); // lowerKey -> display casing
 let statusFilter = 'all';
 let searchKeyword = '';
 let searchMode = 'or'; // 'or' | 'and' for multi-keyword & `#tag` search in main task list
+let filterDateFrom = null;
+let filterDateTo = null;
 let selectedTaskId = null;
 let drawerMode = 'edit'; // 'edit' | 'copy'
+let detailInitialSnapshot = null;
+let detailCloseConfirmOpen = false;
+let todayCompletedPomodoros = 0;
 let newTaskCatId = null;
 let detailCatId = null;
 let detailCatExpanded = false;
@@ -325,13 +330,14 @@ function openSchedulePopover(anchorBtn, currentSched, onApply, options = {}) {
   const d = parseYmdSafe(baseDate);
 
   popoverState = {
-    mode: currentSched.type === 'none' ? 'day' : currentSched.type,
+    mode: options.dayOnly ? 'day' : (currentSched.type === 'none' ? 'day' : currentSched.type),
     viewYear: d.getFullYear(),
     viewMonth: d.getMonth(),
     selectedType: currentSched.type,
     selectedDate: currentSched.date,
     noneLabel: options.noneLabel || '未排期',
-    footerNoneLabel: options.footerNoneLabel || '設為未排期'
+    footerNoneLabel: options.footerNoneLabel || '設為未排期',
+    dayOnly: Boolean(options.dayOnly)
   };
 
   renderSchedulePopover();
@@ -382,13 +388,14 @@ function renderSchedulePopover() {
   const pop = document.getElementById('schedulePopover');
   if (!pop) return;
 
-  const { mode, viewYear, viewMonth, selectedType, selectedDate } = popoverState;
+  const { viewYear, viewMonth, selectedType, selectedDate, dayOnly } = popoverState;
+  const mode = dayOnly ? 'day' : popoverState.mode;
   const noneLabel = escapeHtml(popoverState.noneLabel || '未排期');
   const footerNoneLabel = escapeHtml(popoverState.footerNoneLabel || '設為未排期');
   const today = todayStr();
   const thisMonday = mondayOfYmd(today);
 
-  let html = `
+  let html = dayOnly ? '' : `
     <div class="sp-modes">
       <button type="button" class="sp-mode-btn ${mode === 'day' ? 'active' : ''}" data-sp-mode="day">日</button>
       <button type="button" class="sp-mode-btn ${mode === 'week' ? 'active' : ''}" data-sp-mode="week">週</button>
@@ -806,7 +813,7 @@ function renderPomodoro() {
   const interval = pomoSettings ? pomoSettings.longBreakInterval : 4;
   const cycleText = (pomoSettings && pomoSettings.longBreakEnabled)
     ? `本輪進度：${pomoSnap.completedCyclesInRound} / ${interval} 顆番茄`
-    : `已完成輪次：${pomoSnap.completedCyclesInRound} 顆番茄`;
+    : `本日番茄輪次：${todayCompletedPomodoros} 顆番茄`;
   cycleInfo.textContent = cycleText;
 
   const mobileCycleEl = document.getElementById('mobileCycleInfo');
@@ -1161,7 +1168,126 @@ function updateCategoryScrollArrows() {
 let isTaskDragging = false;
 
 // ---------- Task List Rendering ----------
+function computeDatePresetRange(preset, baseTodayYmd) {
+  if (preset === 'clear') return { from: null, to: null };
+  const today = parseYmdSafe(baseTodayYmd || todayStr());
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  if (preset === 'last7') {
+    const start = new Date(y, m, today.getDate() - 6);
+    return { from: db.formatYmd(start), to: db.formatYmd(today) };
+  }
+  if (preset === 'last30') {
+    const start = new Date(y, m, today.getDate() - 29);
+    return { from: db.formatYmd(start), to: db.formatYmd(today) };
+  }
+  if (preset === 'thisMonth') {
+    const first = new Date(y, m, 1);
+    const last = new Date(y, m + 1, 0);
+    return { from: db.formatYmd(first), to: db.formatYmd(last) };
+  }
+  if (preset === 'lastMonth') {
+    const first = new Date(y, m - 1, 1);
+    const last = new Date(y, m, 0);
+    return { from: db.formatYmd(first), to: db.formatYmd(last) };
+  }
+  return { from: null, to: null };
+}
+
+function detectActiveDatePreset(from, to, baseTodayYmd) {
+  if (!from && !to) return 'clear';
+  for (const key of ['last7', 'last30', 'thisMonth', 'lastMonth']) {
+    const r = computeDatePresetRange(key, baseTodayYmd);
+    if (r.from === from && r.to === to) return key;
+  }
+  return null;
+}
+
+function formatFilterDateRangeText(from, to, compact = false) {
+  if (!from && !to) return '不限';
+  const curYear = todayStr().slice(0, 4);
+  const fmt = (s) => (compact && s && s.startsWith(curYear + '-')) ? s.slice(5).replace('-', '/') : s;
+  if (from && to) {
+    if (from === to) return fmt(from);
+    return `${fmt(from)} ～ ${fmt(to)}`;
+  }
+  if (from) return `${fmt(from)} 起`;
+  return `至 ${fmt(to)}`;
+}
+
+function setTaskFilterDateRange(nextFrom, nextTo) {
+  let f = nextFrom && /^\d{4}-\d{2}-\d{2}$/.test(nextFrom) ? nextFrom : null;
+  let t = nextTo && /^\d{4}-\d{2}-\d{2}$/.test(nextTo) ? nextTo : null;
+  if (f && t && f > t) {
+    const tmp = f;
+    f = t;
+    t = tmp;
+  }
+  filterDateFrom = f;
+  filterDateTo = t;
+  syncTaskDateRangeUI();
+  syncRangeTabsUI();
+  renderMobileActiveFilters();
+  refreshTasks();
+}
+
+function clearTaskFilterDateRange(silent = false) {
+  filterDateFrom = null;
+  filterDateTo = null;
+  syncTaskDateRangeUI();
+  syncRangeTabsUI();
+  renderMobileActiveFilters();
+  if (!silent) refreshTasks();
+}
+
+function setMobileDateRangeSectionOpen(open) {
+  const sec = document.getElementById('mobileDateRangeSection');
+  const body = document.getElementById('mobileDateRangeBody');
+  const btn = document.getElementById('btnToggleMobileDateRange');
+  if (sec) sec.classList.toggle('is-open', Boolean(open));
+  if (body) body.classList.toggle('hidden', !open);
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function syncTaskDateRangeUI() {
+  const hasRange = Boolean(filterDateFrom || filterDateTo);
+  const summaryText = formatFilterDateRangeText(filterDateFrom, filterDateTo, true);
+  const summaryEl = document.getElementById('mobileDateRangeSummary');
+  if (summaryEl) {
+    summaryEl.textContent = summaryText;
+    summaryEl.classList.toggle('has-value', hasRange);
+  }
+  const dtBtn = document.getElementById('btnDesktopTaskDateRange');
+  const dtLabel = document.getElementById('desktopTaskDateRangeLabel');
+  const dtClear = document.getElementById('btnClearDesktopTaskDateRange');
+  if (dtBtn) dtBtn.classList.toggle('has-value', hasRange);
+  if (dtLabel) dtLabel.textContent = hasRange ? summaryText : '起訖';
+  if (dtClear) dtClear.classList.toggle('hidden', !hasRange);
+
+  const pairs = [
+    ['mobTaskDateFromBtn', 'mobTaskDateFromClear', filterDateFrom, '起始日期'],
+    ['mobTaskDateToBtn', 'mobTaskDateToClear', filterDateTo, '結束日期'],
+    ['dtTaskDateFromBtn', 'dtTaskDateFromClear', filterDateFrom, '起始日期'],
+    ['dtTaskDateToBtn', 'dtTaskDateToClear', filterDateTo, '結束日期']
+  ];
+  for (const [btnId, clrId, val, placeholder] of pairs) {
+    const b = document.getElementById(btnId);
+    const c = document.getElementById(clrId);
+    if (b) {
+      b.textContent = val || placeholder;
+      b.classList.toggle('has-value', Boolean(val));
+    }
+    if (c) c.classList.toggle('hidden', !val);
+  }
+
+  const activePreset = detectActiveDatePreset(filterDateFrom, filterDateTo, todayStr());
+  document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.drPreset === activePreset && (activePreset !== 'clear' || !hasRange));
+  });
+}
+
 function shiftAnchor(delta) {
+  if (filterDateFrom || filterDateTo) return;
   const d = parseYmdSafe(anchorDate);
   if (currentRange === 'daily') d.setDate(d.getDate() + delta);
   else if (currentRange === 'weekly') d.setDate(d.getDate() + delta * 7);
@@ -1177,8 +1303,15 @@ function renderDateNav() {
   const labelEl = document.getElementById('dateRangeLabel');
 
   if (!navEl || !labelEl) return;
+  const hasCustomRange = Boolean(filterDateFrom || filterDateTo);
   navEl.classList.remove('hidden');
-  navEl.classList.toggle('all-mode', currentRange === 'all');
+  navEl.classList.toggle('all-mode', currentRange === 'all' && !hasCustomRange);
+  navEl.classList.toggle('custom-range-mode', hasCustomRange);
+
+  if (hasCustomRange) {
+    labelEl.textContent = formatFilterDateRangeText(filterDateFrom, filterDateTo, window.innerWidth <= 900);
+    return;
+  }
 
   if (currentRange === 'all') {
     labelEl.textContent = '全部任務';
@@ -1323,7 +1456,8 @@ function renderTaskList() {
     }
   }
 
-  if (currentRange === 'yearly' && queryResult.monthSummaries.length === 12) {
+  const isCustomDate = Boolean(queryResult.isCustomDateRange);
+  if (!isCustomDate && currentRange === 'yearly' && queryResult.monthSummaries.length === 12) {
     const year = parseYmdSafe(anchorDate).getFullYear();
     html += `<div class="year-grid">`;
     for (const ms of queryResult.monthSummaries) {
@@ -1348,6 +1482,10 @@ function renderTaskList() {
   }
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div></div>`;
+  } else if (isCustomDate) {
+    for (const t of tasks) {
+      html += renderTaskRowHtml(t, true);
+    }
   } else if (currentRange === 'weekly') {
     const weekUnassignedActive = tasks.filter((t) => t.scheduleType === 'week' && !t.isCompleted);
     const weekUnassignedDone = tasks.filter((t) => t.scheduleType === 'week' && t.isCompleted);
@@ -1484,7 +1622,7 @@ function renderTaskList() {
         return;
       }
       try {
-        await db.toggleTaskCompleted(id);
+        const toggled = await db.toggleTaskCompleted(id);
         await refreshTasks();
         if (selectedTaskId === id && drawerMode === 'edit') {
           const updated = findLoadedTask(id);
@@ -1492,6 +1630,10 @@ function renderTaskList() {
             document.getElementById('detailCompleted').checked = updated.isCompleted;
             renderDetailCompletedAt(updated);
           }
+        }
+        if (toggled && toggled._spawnedTask) {
+          const nextSched = formatScheduleLabel(toggled._spawnedTask.scheduleType, toggled._spawnedTask.scheduledDate);
+          showToast(`已完成 ✓ 並自動建立下次任務（${nextSched}）`, { duration: 3500 });
         }
       } catch (err) {
         showToast(String(err.message || err));
@@ -1535,16 +1677,19 @@ function renderTaskList() {
   });
 
   container.querySelectorAll('.task-item[data-task-id]').forEach((row) => {
-    row.addEventListener('click', () => {
+    row.addEventListener('click', async () => {
       const suppressUntil = Number(row.dataset.suppressClickUntil || 0);
       if (Date.now() < suppressUntil) return;
       const id = Number(row.dataset.taskId);
       const drawerOpen = !document.getElementById('detailDrawer').classList.contains('hidden');
-      if (drawerOpen && drawerMode === 'edit' && selectedTaskId === id) {
-        closeDetailDrawer();
-      } else {
-        openDetailDrawer(id);
+      if (drawerOpen) {
+        const ok = await requestCloseDetailDrawer();
+        if (!ok) return;
+        if (drawerMode === 'edit' && selectedTaskId === id) {
+          return;
+        }
       }
+      openDetailDrawer(id);
     });
 
     // Same-day drag-reorder: immediate on .drag-handle, or ~280ms long-press anywhere on the row
@@ -2119,6 +2264,48 @@ function closeClearCompletedModal() {
   document.getElementById('confirmClearCompletedModal')?.classList.add('hidden');
 }
 
+function captureTaskDetailSnapshot() {
+  const rule = document.getElementById('detailRepeatRule').value || 'none';
+  return JSON.stringify({
+    title: document.getElementById('detailTitle').value.trim(),
+    completed: document.getElementById('detailCompleted').checked,
+    scheduleType: detailSchedule.type,
+    scheduledDate: detailSchedule.date || null,
+    categoryId: detailCatId ?? null,
+    refCode: document.getElementById('detailRefCode').value.trim(),
+    repeatRule: rule,
+    repeatInterval: rule === 'custom_days' ? String(document.getElementById('detailRepeatInterval').value || '') : '',
+    est: document.getElementById('detailEst').value.trim(),
+    workMin: document.getElementById('detailWorkMin').value.trim(),
+    notes: document.getElementById('detailNotes').value
+  });
+}
+
+async function requestCloseDetailDrawer() {
+  const drawer = document.getElementById('detailDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  if (!drawer || drawer.classList.contains('hidden')) return true;
+  if (detailCloseConfirmOpen) return false;
+  if (detailInitialSnapshot !== null && captureTaskDetailSnapshot() !== detailInitialSnapshot) {
+    detailCloseConfirmOpen = true;
+    const ok = await openCatManageConfirm({
+      message: '尚有未儲存的編輯內容，確定放棄並離開？',
+      backLabel: '繼續編輯',
+      okLabel: '放棄並離開',
+      okClass: 'danger',
+      theme: 'tasks'
+    });
+    detailCloseConfirmOpen = false;
+    if (!ok) {
+      drawer.style.transform = '';
+      if (backdrop) backdrop.style.opacity = '';
+      return false;
+    }
+  }
+  closeDetailDrawer();
+  return true;
+}
+
 function openNewTaskDrawer() {
   selectedTaskId = null;
   applyDrawerModeUI('create', null);
@@ -2143,6 +2330,7 @@ function openNewTaskDrawer() {
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = '';
   setDetailNotesReadonly(false);
+  detailInitialSnapshot = captureTaskDetailSnapshot();
 
   showDrawerOverlay();
   renderTaskList();
@@ -2182,6 +2370,7 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = keepAll ? (sourceTask.notes || '') : '';
   setDetailNotesReadonly(false);
+  detailInitialSnapshot = captureTaskDetailSnapshot();
 
   showDrawerOverlay();
   renderTaskList();
@@ -2217,6 +2406,7 @@ async function openDetailDrawer(taskId) {
   document.getElementById('detailCompletedPomos').textContent = String(task.completedPomodoros || 0);
   document.getElementById('detailNotes').value = task.notes || '';
   setDetailNotesReadonly(false);
+  detailInitialSnapshot = captureTaskDetailSnapshot();
 
   showDrawerOverlay();
   renderTaskList();
@@ -2227,6 +2417,7 @@ async function openDetailDrawer(taskId) {
 function closeDetailDrawer() {
   selectedTaskId = null;
   drawerMode = 'edit';
+  detailInitialSnapshot = null;
   const drawer = document.getElementById('detailDrawer');
   const backdrop = document.getElementById('drawerBackdrop');
   drawer.style.transform = '';
@@ -2762,6 +2953,8 @@ async function refreshTasks() {
       {
         range: currentRange,
         anchorDate,
+        dateFrom: filterDateFrom,
+        dateTo: filterDateTo,
         categoryIds: Array.from(selectedCategoryFilters),
         tags: Array.from(selectedTagFilters),
         status: statusFilter,
@@ -2792,8 +2985,9 @@ async function refreshTasks() {
 }
 
 function syncRangeTabsUI() {
+  const hasCustomRange = Boolean(filterDateFrom || filterDateTo);
   document.querySelectorAll('#rangeTabs .range-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.range === currentRange);
+    btn.classList.toggle('active', !hasCustomRange && btn.dataset.range === currentRange);
   });
 }
 
@@ -2879,8 +3073,12 @@ async function renderMobileFilterTagChips() {
           const val = curInput?.value || searchKeyword;
           const cleaned = `${val.slice(0, curPrefix.start)}${val.slice(curPrefix.end)}`.replace(/\s{2,}/g, ' ').trim();
           searchKeyword = cleaned;
-          selectedTagFilters.add(k);
-          selectedTagFilterDisplay.set(k, display);
+          if (selectedTagFilters.has(k)) {
+            selectedTagFilters.delete(k);
+          } else {
+            selectedTagFilters.add(k);
+            selectedTagFilterDisplay.set(k, display);
+          }
           syncMobileFilterControls();
         } else if (selectedTagFilters.has(k)) {
           selectedTagFilters.delete(k);
@@ -2929,7 +3127,8 @@ async function renderDesktopSearchTagPop() {
 }
 
 function renderMobileActiveFilters() {
-  const anyFilter = selectedCategoryFilters.size > 0 || selectedTagFilters.size > 0 || searchKeyword.trim() !== '' || statusFilter !== 'all';
+  const hasDateRange = Boolean(filterDateFrom || filterDateTo);
+  const anyFilter = hasDateRange || selectedCategoryFilters.size > 0 || selectedTagFilters.size > 0 || searchKeyword.trim() !== '' || statusFilter !== 'all';
 
   const dot = document.getElementById('mobileFilterTabDot');
   if (dot) dot.classList.toggle('hidden', !anyFilter);
@@ -2949,6 +3148,14 @@ function renderMobileActiveFilters() {
   }
 
   const pills = [];
+  if (hasDateRange) {
+    pills.push(`
+      <button type="button" class="active-filter-chip" data-remove-filter="dateRange">
+        <span class="active-filter-chip-text">📅 ${escapeHtml(formatFilterDateRangeText(filterDateFrom, filterDateTo, true))}</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </button>
+    `);
+  }
   for (const cid of selectedCategoryFilters) {
     if (cid === -1) {
       pills.push(`
@@ -3007,7 +3214,10 @@ function renderMobileActiveFilters() {
   chipsWrap.querySelectorAll('.active-filter-chip[data-remove-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const type = btn.dataset.removeFilter;
-      if (type === 'category') {
+      if (type === 'dateRange') {
+        clearTaskFilterDateRange();
+        return;
+      } else if (type === 'category') {
         selectedCategoryFilters.delete(Number(btn.dataset.removeVal));
         renderCategoryUI();
       } else if (type === 'tag') {
@@ -3066,7 +3276,11 @@ function resetAllFilters() {
   statusFilter = 'all';
   searchKeyword = '';
   searchMode = 'or';
+  filterDateFrom = null;
+  filterDateTo = null;
   syncMobileFilterControls();
+  syncTaskDateRangeUI();
+  syncRangeTabsUI();
   renderCategoryUI();
   refreshTasks();
 }
@@ -3077,7 +3291,9 @@ function openMobileFilterDrawer() {
   const filterTabBtn = document.getElementById('btnMobileFilterTab');
   if (!drawer) return;
   setMobileStatusSectionOpen(false);
+  setMobileDateRangeSectionOpen(false);
   syncMobileFilterControls();
+  syncTaskDateRangeUI();
   renderCategoryUI();
   drawer.style.transform = '';
   drawer.classList.remove('sheet-dragging');
@@ -3255,6 +3471,79 @@ function wireEvents() {
     setMobileStatusSectionOpen(isHidden);
   });
 
+  document.getElementById('btnToggleMobileDateRange')?.addEventListener('click', () => {
+    const body = document.getElementById('mobileDateRangeBody');
+    const isHidden = body ? body.classList.contains('hidden') : true;
+    setMobileDateRangeSectionOpen(isHidden);
+  });
+
+  const openTaskRangePicker = (btn, which) => {
+    const cur = which === 'from' ? filterDateFrom : filterDateTo;
+    openSchedulePopover(
+      btn,
+      { type: cur ? 'day' : 'none', date: cur || null },
+      (picked) => {
+        const val = picked.type === 'day' ? picked.date : null;
+        if (which === 'from') setTaskFilterDateRange(val, filterDateTo);
+        else setTaskFilterDateRange(filterDateFrom, val);
+      },
+      { dayOnly: true, footerNoneLabel: '清除此日期' }
+    );
+  };
+
+  const desktopDrBtn = document.getElementById('btnDesktopTaskDateRange');
+  const desktopDrPop = document.getElementById('desktopTaskDateRangePop');
+  desktopDrBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target.closest('#btnClearDesktopTaskDateRange')) return;
+    const isHidden = desktopDrPop?.classList.contains('hidden');
+    if (isHidden) {
+      syncTaskDateRangeUI();
+      desktopDrPop.classList.remove('hidden');
+      desktopDrBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      desktopDrPop?.classList.add('hidden');
+      desktopDrBtn.setAttribute('aria-expanded', 'false');
+    }
+  });
+  desktopDrPop?.addEventListener('click', (e) => e.stopPropagation());
+  document.getElementById('btnClearDesktopTaskDateRange')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    clearTaskFilterDateRange();
+  });
+
+  ['mobTaskDateFromBtn', 'dtTaskDateFromBtn'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openTaskRangePicker(e.currentTarget, 'from');
+    });
+  });
+  ['mobTaskDateToBtn', 'dtTaskDateToBtn'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openTaskRangePicker(e.currentTarget, 'to');
+    });
+  });
+  ['mobTaskDateFromClear', 'dtTaskDateFromClear'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setTaskFilterDateRange(null, filterDateTo);
+    });
+  });
+  ['mobTaskDateToClear', 'dtTaskDateToClear'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setTaskFilterDateRange(filterDateFrom, null);
+    });
+  });
+  document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const { from, to } = computeDatePresetRange(btn.dataset.drPreset, todayStr());
+      setTaskFilterDateRange(from, to);
+    });
+  });
+
   document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       statusFilter = btn.dataset.status || 'all';
@@ -3396,7 +3685,10 @@ function wireEvents() {
   // Range tabs
   document.querySelectorAll('#rangeTabs .range-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
+      filterDateFrom = null;
+      filterDateTo = null;
       currentRange = btn.dataset.range;
+      syncTaskDateRangeUI();
       syncRangeTabsUI();
       syncQuickAddDateDefault();
       refreshTasks();
@@ -3407,8 +3699,11 @@ function wireEvents() {
   document.getElementById('btnDatePrev').addEventListener('click', () => shiftAnchor(-1));
   document.getElementById('btnDateNext').addEventListener('click', () => shiftAnchor(1));
   document.getElementById('btnDateToday').addEventListener('click', () => {
+    filterDateFrom = null;
+    filterDateTo = null;
     currentRange = 'daily';
     anchorDate = todayStr();
+    syncTaskDateRangeUI();
     syncRangeTabsUI();
     syncQuickAddDateDefault();
     refreshTasks();
@@ -3426,6 +3721,8 @@ function wireEvents() {
       e.currentTarget,
       currentSched,
       (picked) => {
+        filterDateFrom = null;
+        filterDateTo = null;
         if (picked.type === 'day') {
           currentRange = 'daily';
           anchorDate = picked.date;
@@ -3441,6 +3738,7 @@ function wireEvents() {
         } else {
           currentRange = 'all';
         }
+        syncTaskDateRangeUI();
         syncRangeTabsUI();
         syncQuickAddDateDefault();
         refreshTasks();
@@ -3450,9 +3748,18 @@ function wireEvents() {
   });
 
   // Click outside closes dropdowns & popover
-  document.addEventListener('click', () => {
+  document.addEventListener('click', (e) => {
     closeAllCustomDropdowns();
     closeSchedulePopover();
+    const dtPop = document.getElementById('desktopTaskDateRangePop');
+    const dtBtn = document.getElementById('btnDesktopTaskDateRange');
+    if (
+      dtPop && !dtPop.classList.contains('hidden') &&
+      !e.target.closest('#desktopTaskDateRangeWrap, #schedulePopover, #popoverBackdrop')
+    ) {
+      dtPop.classList.add('hidden');
+      dtBtn?.setAttribute('aria-expanded', 'false');
+    }
   });
   const schedulePopoverEl = document.getElementById('schedulePopover');
   schedulePopoverEl.addEventListener('click', (e) => {
@@ -3495,7 +3802,7 @@ function wireEvents() {
     }, { passive: true });
   }
   document.getElementById('popoverBackdrop').addEventListener('click', closeSchedulePopover);
-  document.getElementById('drawerBackdrop').addEventListener('click', closeDetailDrawer);
+  document.getElementById('drawerBackdrop').addEventListener('click', requestCloseDetailDrawer);
 
   document.getElementById('btnNewTaskSchedule').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3536,15 +3843,21 @@ function wireEvents() {
     const tag = chip.dataset.dtTag;
     const val = desktopSearchEl.value || '';
     const activePrefix = statsCharts.extractActiveHashPrefix(val, desktopSearchEl.selectionStart);
+    let caret = null;
     if (activePrefix) {
       const before = val.slice(0, activePrefix.start);
       const after = val.slice(activePrefix.end);
       const sep = after && !/^\s/.test(after) ? ' ' : (after ? '' : ' ');
       searchKeyword = `${before}#${tag}${sep}${after}`;
+      caret = (before + `#${tag}` + sep).length;
     } else {
       searchKeyword = val.trim() ? `${val.trim()} #${tag} ` : `#${tag} `;
+      caret = searchKeyword.length;
     }
     desktopSearchEl.value = searchKeyword;
+    if (caret !== null && typeof desktopSearchEl.setSelectionRange === 'function') {
+      desktopSearchEl.setSelectionRange(caret, caret);
+    }
     desktopTagPop.classList.add('hidden');
     syncMobileFilterControls();
     syncMobileFilterDot();
@@ -3626,7 +3939,7 @@ function wireEvents() {
   });
 
   // Detail Drawer actions
-  document.getElementById('btnCloseDrawer').addEventListener('click', closeDetailDrawer);
+  document.getElementById('btnCloseDrawer').addEventListener('click', requestCloseDetailDrawer);
   document.getElementById('detailRepeatRule').addEventListener('change', syncRepeatIntervalVisibility);
   document.getElementById('detailEst').addEventListener('input', () => {
     syncDetailEstWheelFromInput();
@@ -3764,8 +4077,11 @@ function wireEvents() {
       closeDetailDrawer();
       await refreshTasks();
 
+      const spawnedMsg = (updated && updated._spawnedTask)
+        ? `，並自動建立下次任務（${formatScheduleLabel(updated._spawnedTask.scheduleType, updated._spawnedTask.scheduledDate)}）`
+        : '';
       if (prevSnapshot) {
-        showToast('已儲存任務變更', {
+        showToast(`已儲存任務變更${spawnedMsg}`, {
           duration: 5000,
           actions: [
             {
@@ -3781,7 +4097,7 @@ function wireEvents() {
           ]
         });
       } else {
-        showToast('已儲存任務變更', { duration: 5000 });
+        showToast(`已儲存任務變更${spawnedMsg}`, { duration: spawnedMsg ? 3500 : 5000 });
       }
     } catch (err) {
       showToast(String(err.message || err));
@@ -3877,6 +4193,7 @@ function wireEvents() {
           if (selectedTaskId === targetId && drawerMode === 'edit') {
             document.getElementById('detailCompleted').checked = false;
             renderDetailCompletedAt(null);
+            detailInitialSnapshot = captureTaskDetailSnapshot();
           }
           showToast('已清除完成紀錄', { duration: 2000 });
         } catch (err) {
@@ -4669,7 +4986,7 @@ function wireEvents() {
 
     taskScrollEl.addEventListener('touchstart', (e) => {
       swipeValid = false;
-      if (isTaskDragging || currentRange === 'all' || !e.touches || e.touches.length !== 1) return;
+      if (isTaskDragging || currentRange === 'all' || filterDateFrom || filterDateTo || !e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
       // Avoid iOS Safari edge back/forward swipe zone
       if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
@@ -4724,8 +5041,7 @@ function wireEvents() {
 
       const t = e.touches[0];
       sheetFromHeader = Boolean(e.target.closest('#drawerHandleBar, #drawerHeader'));
-      const atTop = !drawerBodyEl || drawerBodyEl.scrollTop <= 0;
-      if (!sheetFromHeader && !atTop) return;
+      if (!sheetFromHeader) return;
 
       sheetStartY = t.clientY;
       sheetStartX = t.clientX;
@@ -4778,11 +5094,18 @@ function wireEvents() {
       detailDrawerEl.classList.remove('sheet-dragging');
 
       if (dy > 90 || (dy > 40 && velocity > 0.55)) {
-        detailDrawerEl.style.transform = 'translateY(100%)';
-        drawerBackdropEl.style.opacity = '0';
-        setTimeout(() => {
-          closeDetailDrawer();
-        }, 190);
+        const isDirty = detailInitialSnapshot !== null && captureTaskDetailSnapshot() !== detailInitialSnapshot;
+        if (isDirty) {
+          detailDrawerEl.style.transform = '';
+          drawerBackdropEl.style.opacity = '';
+          requestCloseDetailDrawer();
+        } else {
+          detailDrawerEl.style.transform = 'translateY(100%)';
+          drawerBackdropEl.style.opacity = '0';
+          setTimeout(() => {
+            closeDetailDrawer();
+          }, 190);
+        }
       } else {
         detailDrawerEl.style.transform = '';
         drawerBackdropEl.style.opacity = '';
@@ -4800,11 +5123,19 @@ function wireEvents() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeSchedulePopover();
+      document.getElementById('desktopTaskDateRangePop')?.classList.add('hidden');
+      document.getElementById('btnDesktopTaskDateRange')?.setAttribute('aria-expanded', 'false');
       closeAllCustomDropdowns();
+      const confirmModal = document.getElementById('confirmCatManageModal');
+      if (confirmModal && !confirmModal.classList.contains('hidden')) {
+        return;
+      }
       pendingClearCompletedAction = null;
-      document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
+      document.querySelectorAll('.modal-backdrop').forEach((m) => {
+        if (m.id !== 'confirmCatManageModal') m.classList.add('hidden');
+      });
       closeMobileFilterDrawer();
-      closeDetailDrawer();
+      requestCloseDetailDrawer();
     }
   });
 }
@@ -4818,7 +5149,23 @@ const statsUI = createStatsUI({
   getTodayStr: () => todayStr(),
   getDayStartHour: () => (pomoSettings ? pomoSettings.dayStartHour : 0),
   escapeHtml,
-  showToast
+  showToast,
+  onSnapshotRefreshed: (snap) => {
+    if (!snap) return;
+    const daily = statsCharts.computeStatsData({
+      categories: snap.categories,
+      tasks: snap.tasks,
+      sessions: snap.sessions,
+      range: 'daily',
+      anchorDate: todayStr(),
+      dayStartHour: pomoSettings ? pomoSettings.dayStartHour : 0
+    });
+    const nextCount = Number(daily?.kpi?.totalPomodoros) || 0;
+    if (nextCount !== todayCompletedPomodoros) {
+      todayCompletedPomodoros = nextCount;
+      renderPomodoro();
+    }
+  }
 });
 
 // ---------- Phase 6.1: Independent Ledger UI (extracted to ledger-ui.js) ----------

@@ -43,6 +43,8 @@ input[type="radio"] {
 #ledgerFilterSheet,
 .ledger-cat-modal-backdrop,
 .ledger-date-popover,
+.desktop-date-range-pop.is-ledger-theme,
+#desktopLedgerDateRangePop,
 .ledger-calc-keypad,
 .color-picker-popover.is-ledger-theme,
 #confirmCatManageModal.is-ledger-theme {
@@ -7917,9 +7919,14 @@ button.ledger-date-display:focus-visible {
   justify-content: center;
   box-shadow: 0 1px 2px rgba(31, 36, 48, 0.08);
   transition: transform 0.06s ease, background 0.1s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.calc-key:active {
+.calc-key:active,
+.calc-key.is-pressed {
   transform: scale(0.97);
   background: #f3f1ee;
 }
@@ -7930,7 +7937,8 @@ button.ledger-date-display:focus-visible {
   font-size: 21px;
 }
 
-.calc-key-op:active {
+.calc-key-op:active,
+.calc-key-op.is-pressed {
   background: #eedfd4;
 }
 
@@ -7940,7 +7948,8 @@ button.ledger-date-display:focus-visible {
   font-size: 17px;
 }
 
-.calc-key-util:active {
+.calc-key-util:active,
+.calc-key-util.is-pressed {
   background: #d6d1cb;
 }
 
@@ -7954,7 +7963,8 @@ button.ledger-date-display:focus-visible {
   font-weight: 700;
 }
 
-.calc-key-action:active {
+.calc-key-action:active,
+.calc-key-action.is-pressed {
   background: var(--primary-hover);
 }
 
@@ -7963,7 +7973,8 @@ button.ledger-date-display:focus-visible {
   font-size: 23px;
 }
 
-.calc-key-action.is-eval:active {
+.calc-key-action.is-eval:active,
+.calc-key-action.is-eval.is-pressed {
   background: #324869;
 }
 
@@ -8507,5 +8518,206 @@ button.ledger-date-display:focus-visible {
   .cp-custom-btn {
     height: 34px;
     font-size: 13px;
+  }
+}
+
+/* ---------- Custom Start/End Date Range Filter (Tasks & Ledger, Desktop & Mobile) ---------- */
+.desktop-date-range-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.desktop-date-range-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-date-range-btn .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.desktop-date-range-btn.has-value {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
+  color: var(--primary-deep);
+  font-weight: 600;
+}
+
+.desktop-dr-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--primary-deep);
+  opacity: 0.75;
+}
+
+.desktop-dr-clear:hover {
+  background: rgba(var(--primary-rgb), 0.18);
+  opacity: 1;
+}
+
+.desktop-date-range-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 150;
+  width: 312px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-date-range-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.filter-date-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-date-input-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.filter-date-input-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.14);
+}
+
+.filter-date-pick-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-date-pick-btn.has-value {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.filter-date-clear-btn {
+  width: 26px;
+  height: 100%;
+  flex-shrink: 0;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.filter-date-clear-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--text);
+}
+
+.filter-date-sep {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.filter-date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.desktop-date-range-pop .filter-date-presets {
+  margin-top: 0;
+}
+
+.filter-preset-chip {
+  font-size: 12.5px;
+  padding: 4px 10px;
+}
+
+.filter-preset-chip.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-deep);
+  font-weight: 600;
+}
+
+.date-nav.custom-range-mode #btnDatePrev,
+.date-nav.custom-range-mode #btnDateNext,
+.date-nav.custom-range-mode #btnLedgerPrev,
+.date-nav.custom-range-mode #btnLedgerNext {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.date-nav.custom-range-mode .date-label {
+  color: var(--primary-deep);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .desktop-date-range-wrap {
+    display: none;
+  }
+
+  .filter-date-input-box {
+    height: 38px;
+  }
+
+  .filter-date-pick-btn {
+    font-size: 13.5px;
+  }
+
+  .filter-preset-chip {
+    font-size: 13px;
+    padding: 5px 11px;
   }
 }

@@ -932,11 +932,14 @@ export async function updateTask(input) {
   tx.objectStore('tasks').put(updated);
   await txDone(tx);
 
+  let spawned = null;
   if (!existing.isCompleted && isCompleted) {
-    await spawnNextRoutineIfNeeded(input.id);
+    spawned = await spawnNextRoutineIfNeeded(input.id);
   }
   notifyLocalMutation('task');
-  return getTask(input.id);
+  const res = await getTask(input.id);
+  if (res && spawned) res._spawnedTask = spawned;
+  return res;
 }
 
 export async function toggleTaskCompleted(id) {
@@ -957,11 +960,14 @@ export async function toggleTaskCompleted(id) {
   tx.objectStore('tasks').put(updated);
   await txDone(tx);
 
+  let spawned = null;
   if (newDone) {
-    await spawnNextRoutineIfNeeded(id);
+    spawned = await spawnNextRoutineIfNeeded(id);
   }
   notifyLocalMutation('task');
-  return getTask(id);
+  const res = await getTask(id);
+  if (res && spawned) res._spawnedTask = spawned;
+  return res;
 }
 
 export async function markTaskCompleted(id, completedAt) {
@@ -981,9 +987,11 @@ export async function markTaskCompleted(id, completedAt) {
   tx.objectStore('tasks').put(updated);
   await txDone(tx);
 
-  await spawnNextRoutineIfNeeded(id);
+  const spawned = await spawnNextRoutineIfNeeded(id);
   notifyLocalMutation('task');
-  return getTask(id);
+  const res = await getTask(id);
+  if (res && spawned) res._spawnedTask = spawned;
+  return res;
 }
 
 export async function deleteTask(id) {
@@ -1331,11 +1339,55 @@ function computeRangeCount(baseTasks, range, start, end, monthKey, yearKey, mont
   };
 }
 
+function matchesCustomDateRange(t, fromYmd, toYmd) {
+  const st = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
+  const sd = t.scheduledDate;
+  if (!sd || st === 'none') return false;
+  let tStart = null;
+  let tEnd = null;
+  if (st === 'day') {
+    if (!parseYmd(sd)) return false;
+    tStart = sd;
+    tEnd = sd;
+  } else if (st === 'week') {
+    const mon = parseYmd(sd);
+    if (!mon) return false;
+    tStart = sd;
+    tEnd = formatYmd(addDays(mon, 6));
+  } else if (st === 'month') {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(sd).trim());
+    if (!m) return false;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    tStart = `${m[1]}-${m[2]}-01`;
+    tEnd = formatYmd(new Date(y, mo, 0));
+  } else if (st === 'year') {
+    const m = /^(\d{4})$/.exec(String(sd).trim());
+    if (!m) return false;
+    tStart = `${m[1]}-01-01`;
+    tEnd = `${m[1]}-12-31`;
+  } else {
+    return false;
+  }
+  if (fromYmd && tEnd < fromYmd) return false;
+  if (toYmd && tStart > toYmd) return false;
+  return true;
+}
+
 export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   const defaultWm = clamp(Math.round(Number(defaultWorkMinutes) || 25), 1, 180);
   const rolloverH = clamp(Math.round(Number(dayStartHour) || 0), 0, 6);
   const todayStr = logicalTodayStr(rolloverH);
   const anchor = parseYmd(q.anchorDate) || parseYmd(todayStr);
+
+  let customFrom = q.dateFrom && parseYmd(q.dateFrom) ? String(q.dateFrom).trim() : null;
+  let customTo = q.dateTo && parseYmd(q.dateTo) ? String(q.dateTo).trim() : null;
+  if (customFrom && customTo && customFrom > customTo) {
+    const tmp = customFrom;
+    customFrom = customTo;
+    customTo = tmp;
+  }
+  const isCustomDateRange = Boolean(customFrom || customTo);
 
   const dailyD = formatYmd(anchor);
   const weekMon = mondayOfDate(anchor);
@@ -1355,7 +1407,10 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
 
   let rangeStart = null;
   let rangeEnd = null;
-  if (q.range === 'daily') {
+  if (isCustomDateRange) {
+    rangeStart = customFrom;
+    rangeEnd = customTo;
+  } else if (q.range === 'daily') {
     rangeStart = dailyD;
     rangeEnd = dailyD;
   } else if (q.range === 'weekly') {
@@ -1421,7 +1476,9 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   };
 
   let tasks = baseTasks.filter((t) => {
-    if (!matchesRange(t, q.range, rangeStart || '', rangeEnd || '', monthKey, yearKey, monthWeekMin)) {
+    if (isCustomDateRange) {
+      if (!matchesCustomDateRange(t, customFrom, customTo)) return false;
+    } else if (!matchesRange(t, q.range, rangeStart || '', rangeEnd || '', monthKey, yearKey, monthWeekMin)) {
       return false;
     }
     if (q.status === 'active' && t.isCompleted) return false;
@@ -1446,7 +1503,7 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
 
   // Overdue tasks only in daily view when viewing logical today
   let overdueTasks = [];
-  if (q.range === 'daily' && rangeStart === todayStr) {
+  if (!isCustomDateRange && q.range === 'daily' && rangeStart === todayStr) {
     overdueTasks = baseTasks
       .filter((t) => !t.isCompleted && t.scheduleType === 'day' && t.scheduledDate && t.scheduledDate < todayStr)
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate) || (b.id - a.id));
@@ -1455,7 +1512,7 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   // Unassigned weekly/monthly counts in daily view
   let weekUnassignedCount = 0;
   let monthUnassignedCount = 0;
-  if (q.range === 'daily') {
+  if (!isCustomDateRange && q.range === 'daily') {
     for (const t of baseTasks) {
       if (t.isCompleted) continue;
       if (t.scheduleType === 'week' && t.scheduledDate === weekStart) {
@@ -1471,7 +1528,7 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
 
   // Yearly 12-month summaries
   const monthSummaries = [];
-  if (q.range === 'yearly') {
+  if (!isCustomDateRange && q.range === 'yearly') {
     for (let m = 1; m <= 12; m++) {
       const prefix = `${yearKey}-${String(m).padStart(2, '0')}`;
       let totalTasks = 0;
@@ -1493,11 +1550,10 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   let totalWorkSecs = 0;
   let totalBreakSecs = 0;
 
-  let startTs = null;
+  const hStr = String(rolloverH).padStart(2, '0');
+  const startTs = rangeStart ? `${rangeStart} ${hStr}:00:00` : null;
   let endTs = null;
-  if (rangeStart && rangeEnd) {
-    const hStr = String(rolloverH).padStart(2, '0');
-    startTs = `${rangeStart} ${hStr}:00:00`;
+  if (rangeEnd) {
     const endDateObj = parseYmd(rangeEnd);
     const endNextStr = endDateObj ? formatYmd(addDays(endDateObj, 1)) : rangeEnd;
     endTs = `${endNextStr} ${hStr}:00:00`;
@@ -1505,9 +1561,8 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
 
   for (const s of allSessionsRaw) {
     if (s.deletedAt) continue;
-    if (startTs && endTs) {
-      if (!s.endedAt || s.endedAt < startTs || s.endedAt >= endTs) continue;
-    }
+    if (startTs && (!s.endedAt || s.endedAt < startTs)) continue;
+    if (endTs && (!s.endedAt || s.endedAt >= endTs)) continue;
     if (s.phase === 'work') {
       totalPomodorosInRange += 1;
       totalWorkSecs += s.durationSeconds || 0;
@@ -1524,6 +1579,7 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   }
 
   return {
+    isCustomDateRange,
     rangeStart,
     rangeEnd,
     tasks,
@@ -3247,6 +3303,13 @@ export async function updateLedgerEntry(input) {
     }
   }
 
+  const shouldSpawnNext =
+    existing.status === 'planned' &&
+    status === 'actual' &&
+    repeatRule !== 'none' &&
+    !existing.repeatGenerated &&
+    (repeatMaxCount == null || (repeatCurrentIndex || 1) < repeatMaxCount);
+
   const now = formatDateTime();
   const updated = {
     ...existing,
@@ -3264,17 +3327,52 @@ export async function updateLedgerEntry(input) {
     repeatMaxCount,
     repeatCurrentIndex,
     repeatSeriesId,
-    repeatGenerated: repeatRule === 'none' ? false : Boolean(existing.repeatGenerated),
+    repeatGenerated: repeatRule === 'none' ? false : (shouldSpawnNext ? true : Boolean(existing.repeatGenerated)),
     remindDaysBefore,
     updatedAt: now
   };
 
+  let nextEntry = null;
   const db = await openDb();
   const tx = db.transaction('ledger_entries', 'readwrite');
-  tx.objectStore('ledger_entries').put(updated);
+  const store = tx.objectStore('ledger_entries');
+  store.put(updated);
+
+  if (shouldSpawnNext) {
+    const nextDate = computeNextLedgerDate(existing.entryDate, repeatRule, repeatInterval);
+    if (nextDate) {
+      const nextIndex = (repeatCurrentIndex || 1) + 1;
+      const nextRec = {
+        syncId: generateSyncId(),
+        entryType,
+        status: 'planned',
+        amount,
+        currency,
+        entryDate: nextDate,
+        categoryId,
+        categorySyncId,
+        refCode: updated.refCode || null,
+        notes: updated.notes || '',
+        sortOrder: existing.sortOrder || 0,
+        repeatRule,
+        repeatInterval,
+        repeatMaxCount,
+        repeatCurrentIndex: nextIndex,
+        repeatSeriesId,
+        repeatGenerated: false,
+        remindDaysBefore: existing.remindDaysBefore ?? null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null
+      };
+      const nextId = await reqToPromise(store.add(nextRec));
+      nextEntry = { ...nextRec, id: nextId };
+    }
+  }
+
   await txDone(tx);
   notifyLocalMutation('ledger_entry_update');
-  return updated;
+  return nextEntry ? { ...updated, _spawnedNextEntry: nextEntry } : updated;
 }
 
 export async function deleteLedgerEntry(id) {
@@ -3529,10 +3627,22 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
   const yearStart = `${yearKey}-01-01`;
   const yearEnd = `${yearKey}-12-31`;
 
+  let customFrom = q.dateFrom && parseYmd(q.dateFrom) ? String(q.dateFrom).trim() : null;
+  let customTo = q.dateTo && parseYmd(q.dateTo) ? String(q.dateTo).trim() : null;
+  if (customFrom && customTo && customFrom > customTo) {
+    const tmp = customFrom;
+    customFrom = customTo;
+    customTo = tmp;
+  }
+  const isCustomDateRange = Boolean(customFrom || customTo);
+
   let rangeStart = null;
   let rangeEnd = null;
   const range = q.range || 'monthly';
-  if (range === 'daily') {
+  if (isCustomDateRange) {
+    rangeStart = customFrom;
+    rangeEnd = customTo;
+  } else if (range === 'daily') {
     rangeStart = dailyD;
     rangeEnd = dailyD;
   } else if (range === 'weekly') {
@@ -3634,6 +3744,7 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
   );
 
   const inSpan = (e, start, end) => !start || !end || (e.entryDate >= start && e.entryDate <= end);
+  const inOpenSpan = (e, start, end) => (!start || (e.entryDate && e.entryDate >= start)) && (!end || (e.entryDate && e.entryDate <= end));
   const rangeCounts = {
     daily: baseEntries.filter((e) => inSpan(e, dailyD, dailyD)).length,
     weekly: baseEntries.filter((e) => inSpan(e, weekStart, weekEnd)).length,
@@ -3643,7 +3754,7 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
   };
 
   const entries = baseEntries
-    .filter((e) => inSpan(e, rangeStart, rangeEnd))
+    .filter((e) => inOpenSpan(e, rangeStart, rangeEnd))
     .sort((a, b) =>
       b.entryDate.localeCompare(a.entryDate) ||
       ((a.sortOrder || 0) - (b.sortOrder || 0)) ||
@@ -3697,7 +3808,7 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
   const allTags = [...tagCountsAll.values()].sort(sortLedgerTags);
 
   const monthSummaries = [];
-  if (range === 'yearly') {
+  if (range === 'yearly' && !isCustomDateRange) {
     for (let m = 1; m <= 12; m++) {
       const prefix = `${yearKey}-${String(m).padStart(2, '0')}`;
       const mEntries = entries.filter((e) => e.entryDate && e.entryDate.startsWith(prefix));
@@ -3711,6 +3822,7 @@ export async function queryLedgerEntries(q = {}, dayStartHour = 0) {
 
   return {
     todayStr,
+    isCustomDateRange,
     rangeStart,
     rangeEnd,
     entries,

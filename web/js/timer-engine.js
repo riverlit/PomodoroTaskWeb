@@ -428,6 +428,7 @@ export class TimerEngine {
     let finishedTaskTitle = this.state.activeTaskTitle;
     let newCompletedPomodoros = this.state.activeTaskCompletedPomodoros;
     let taskAutoCompleted = false;
+    let spawnedNextTask = null;
     let switchedToTaskTitle = null;
     let canContinueSameTask = false;
 
@@ -458,7 +459,8 @@ export class TimerEngine {
         );
 
         if (reachedTarget) {
-          await db.markTaskCompleted(updatedTask.id, endedAt);
+          const completedTask = await db.markTaskCompleted(updatedTask.id, endedAt);
+          spawnedNextTask = completedTask?._spawnedTask || null;
           taskAutoCompleted = true;
           // Keep the completed task bound through its paired break so the break
           // visually & persistently belongs to this task; switch to next task when
@@ -567,9 +569,12 @@ export class TimerEngine {
         : `休息 ${this.settings.shortBreakMinutes} 分鐘`;
       if (finishedTaskTitle) {
         if (taskAutoCompleted) {
+          const nextTaskHint = spawnedNextTask?.scheduledDate
+            ? `（已自動建立下次任務 ${spawnedNextTask.scheduledDate}）`
+            : (spawnedNextTask ? '（已自動建立下次任務）' : '');
           body = switchedToTaskTitle
-            ? `「${finishedTaskTitle}」已完成目標並自動打勾！下一輪將切換至「${switchedToTaskTitle}」，先${nextLabel}吧！`
-            : `「${finishedTaskTitle}」已完成目標並自動打勾！先${nextLabel}吧！`;
+            ? `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}下一輪將切換至「${switchedToTaskTitle}」，先${nextLabel}吧！`
+            : `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}先${nextLabel}吧！`;
         } else {
           body = `「${finishedTaskTitle}」已完成第 ${newCompletedPomodoros} 顆番茄，${nextLabel}吧！`;
         }
