@@ -699,55 +699,9 @@ input:focus, select:focus, textarea:focus {
 
 .nav-row-top {
   justify-content: flex-start;
-  flex-wrap: nowrap;
-}
-
-@media (min-width: 901px) and (max-width: 1060px) {
-  .nav-bar .nav-row-top {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    row-gap: 8px;
-    column-gap: 10px;
-  }
-
-  .nav-bar .nav-row-top .search-controls {
-    flex: 1 0 100%;
-    margin-left: 0;
-    width: 100%;
-  }
-
-  .nav-bar .nav-row-top .search-controls .desktop-search-input-wrap {
-    flex: 1;
-    min-width: 160px;
-  }
-
-  .nav-bar .nav-row-top .search-controls input[type="text"] {
-    width: 100%;
-  }
-}
-
-@media (min-width: 901px) and (max-width: 1240px) {
-  .ledger-nav-bar .nav-row-top {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    row-gap: 8px;
-    column-gap: 10px;
-  }
-
-  .ledger-nav-bar .nav-row-top .search-controls {
-    flex: 1 0 100%;
-    margin-left: 0;
-    width: 100%;
-  }
-
-  .ledger-nav-bar .nav-row-top .search-controls .desktop-search-input-wrap {
-    flex: 1;
-    min-width: 160px;
-  }
-
-  .ledger-nav-bar .nav-row-top .search-controls input[type="text"] {
-    width: 100%;
-  }
+  flex-wrap: wrap;
+  row-gap: 8px;
+  column-gap: 10px;
 }
 
 .nav-row-bottom {
@@ -805,8 +759,10 @@ input:focus, select:focus, textarea:focus {
 .search-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-left: auto;
+  margin-left: 0;
+  max-width: 100%;
 }
 
 .desktop-search-input-wrap {
@@ -858,7 +814,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .search-controls input[type="text"] {
-  width: 170px;
+  width: 185px;
   height: 28px;
 }
 
@@ -874,6 +830,7 @@ input:focus, select:focus, textarea:focus {
   background: #ece9e5;
   padding: 3px;
   border-radius: 8px;
+  flex-shrink: 0;
 }
 
 .date-nav > button.btn.sm {
@@ -883,6 +840,8 @@ input:focus, select:focus, textarea:focus {
   background: #ffffff;
   color: #3f3a36;
   box-shadow: 0 1px 2px rgba(31, 36, 48, 0.08), 0 0.5px 0 rgba(31, 36, 48, 0.04);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .date-nav > button.btn.sm:hover {
@@ -6846,6 +6805,7 @@ body.is-dragging-task * {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .mobile-inline-filter-btn {
