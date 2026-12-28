@@ -169,16 +169,28 @@ function normalizeRefCode(code) {
   return trimmed ? trimmed.slice(0, 64) : null;
 }
 
-function computeNextSchedule(stype, sdate, rule, interval) {
-  const today = new Date();
-  const baseDay = parseYmd(sdate) || today;
+function computeNextSchedule(stype, sdate, rule, interval, dayStartHour = 0) {
+  const todayYmd = logicalTodayStr(dayStartHour);
+  const todayDate = parseYmd(todayYmd) || new Date();
+  const baseDay = parseYmd(sdate) || todayDate;
+  const dayDiff = (a, b) => Math.round(
+    (Date.UTC(a.getFullYear(), a.getMonth(), a.getDate()) -
+     Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())) / 86400000
+  );
 
   switch (rule) {
     case 'daily': {
-      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, 1)) };
+      let next = addDays(baseDay, 1);
+      if (formatYmd(next) <= todayYmd) {
+        next = addDays(todayDate, 1);
+      }
+      return { scheduleType: 'day', scheduledDate: formatYmd(next) };
     }
     case 'weekdays': {
       let next = addDays(baseDay, 1);
+      if (formatYmd(next) <= todayYmd) {
+        next = addDays(todayDate, 1);
+      }
       while (next.getDay() === 0 || next.getDay() === 6) {
         next = addDays(next, 1);
       }
@@ -186,14 +198,29 @@ function computeNextSchedule(stype, sdate, rule, interval) {
     }
     case 'weekly': {
       if (stype === 'week') {
-        return { scheduleType: 'week', scheduledDate: formatYmd(addDays(baseDay, 7)) };
+        const baseMon = mondayOfDate(baseDay);
+        const thisMon = mondayOfDate(todayDate);
+        const thisMonYmd = formatYmd(thisMon);
+        const diff = dayDiff(thisMon, baseMon);
+        const steps = diff >= 0 ? Math.floor(diff / 7) + 1 : 1;
+        let next = addDays(baseMon, steps * 7);
+        while (formatYmd(next) <= thisMonYmd) {
+          next = addDays(next, 7);
+        }
+        return { scheduleType: 'week', scheduledDate: formatYmd(next) };
       }
-      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, 7)) };
+      const diff = dayDiff(todayDate, baseDay);
+      const steps = diff >= 0 ? Math.floor(diff / 7) + 1 : 1;
+      let next = addDays(baseDay, steps * 7);
+      while (formatYmd(next) <= todayYmd) {
+        next = addDays(next, 7);
+      }
+      return { scheduleType: 'day', scheduledDate: formatYmd(next) };
     }
     case 'monthly': {
       if (stype === 'month') {
-        let y = today.getFullYear();
-        let m = today.getMonth() + 1;
+        let y = todayDate.getFullYear();
+        let m = todayDate.getMonth() + 1;
         if (typeof sdate === 'string') {
           const parts = sdate.split('-');
           if (parts.length >= 2 && Number(parts[0]) && Number(parts[1])) {
@@ -201,33 +228,61 @@ function computeNextSchedule(stype, sdate, rule, interval) {
             m = Number(parts[1]);
           }
         }
-        const ny = m >= 12 ? y + 1 : y;
-        const nm = m >= 12 ? 1 : m + 1;
+        const todayYm = todayYmd.slice(0, 7);
+        let totalMonths = y * 12 + (m - 1) + 1;
+        let candYm = '';
+        do {
+          const ny = Math.floor(totalMonths / 12);
+          const nm = (totalMonths % 12) + 1;
+          candYm = `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`;
+          totalMonths += 1;
+        } while (candYm <= todayYm);
         return {
           scheduleType: 'month',
-          scheduledDate: `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`
+          scheduledDate: candYm
         };
       }
-      const ny = baseDay.getMonth() === 11 ? baseDay.getFullYear() + 1 : baseDay.getFullYear();
-      const nm = baseDay.getMonth() === 11 ? 0 : baseDay.getMonth() + 1;
-      const maxDay = new Date(ny, nm + 1, 0).getDate();
-      const day = Math.min(baseDay.getDate(), maxDay);
-      return { scheduleType: 'day', scheduledDate: formatYmd(new Date(ny, nm, day)) };
+      const origDay = baseDay.getDate();
+      let totalMonths = baseDay.getFullYear() * 12 + baseDay.getMonth() + 1;
+      let candYmd = '';
+      do {
+        const ny = Math.floor(totalMonths / 12);
+        const nm = totalMonths % 12;
+        const maxDay = new Date(ny, nm + 1, 0).getDate();
+        const day = Math.min(origDay, maxDay);
+        candYmd = formatYmd(new Date(ny, nm, day));
+        totalMonths += 1;
+      } while (candYmd <= todayYmd);
+      return { scheduleType: 'day', scheduledDate: candYmd };
     }
     case 'yearly': {
       if (stype === 'year') {
-        const y = (typeof sdate === 'string' && Number(sdate.slice(0, 4))) || today.getFullYear();
-        return { scheduleType: 'year', scheduledDate: String(y + 1).padStart(4, '0') };
+        const origYear = (typeof sdate === 'string' && Number(sdate.slice(0, 4))) || todayDate.getFullYear();
+        let ny = origYear + 1;
+        if (ny <= todayDate.getFullYear()) ny = todayDate.getFullYear() + 1;
+        return { scheduleType: 'year', scheduledDate: String(ny).padStart(4, '0') };
       }
-      const ny = baseDay.getFullYear() + 1;
-      const m = baseDay.getMonth();
-      const maxDay = new Date(ny, m + 1, 0).getDate();
-      const day = Math.min(baseDay.getDate(), maxDay);
-      return { scheduleType: 'day', scheduledDate: formatYmd(new Date(ny, m, day)) };
+      const origMonth = baseDay.getMonth();
+      const origDay = baseDay.getDate();
+      let ny = baseDay.getFullYear() + 1;
+      let candYmd = '';
+      do {
+        const maxDay = new Date(ny, origMonth + 1, 0).getDate();
+        const day = Math.min(origDay, maxDay);
+        candYmd = formatYmd(new Date(ny, origMonth, day));
+        ny += 1;
+      } while (candYmd <= todayYmd);
+      return { scheduleType: 'day', scheduledDate: candYmd };
     }
     case 'custom_days': {
       const iv = clamp(Math.round(Number(interval) || 1), 1, 365);
-      return { scheduleType: 'day', scheduledDate: formatYmd(addDays(baseDay, iv)) };
+      const diff = dayDiff(todayDate, baseDay);
+      const steps = diff >= 0 ? Math.floor(diff / iv) + 1 : 1;
+      let next = addDays(baseDay, steps * iv);
+      while (formatYmd(next) <= todayYmd) {
+        next = addDays(next, iv);
+      }
+      return { scheduleType: 'day', scheduledDate: formatYmd(next) };
     }
     default:
       return { scheduleType: 'none', scheduledDate: null };
@@ -846,11 +901,13 @@ async function spawnNextRoutineIfNeeded(taskId) {
     return null;
   }
 
+  const settings = await getSettings();
   const nextSched = computeNextSchedule(
     task.scheduleType,
     task.scheduledDate,
     task.repeatRule,
-    task.repeatInterval
+    task.repeatInterval,
+    settings?.dayStartHour ?? 0
   );
 
   const created = await createTask({

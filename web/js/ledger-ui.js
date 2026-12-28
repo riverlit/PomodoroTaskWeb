@@ -366,6 +366,30 @@ export function createLedgerUI(deps) {
     return `至 ${fmt(to)}`;
   }
 
+  function formatCurrentLedgerRangeSummary() {
+    const anchor = getAnchor();
+    const fmtSlash = (ymd) => String(ymd || '').replace(/-/g, '/');
+    if (state.range === 'daily') {
+      return fmtSlash(anchor);
+    }
+    if (state.range === 'weekly') {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchor);
+      const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+      const dow = d.getDay();
+      const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() + (dow === 0 ? -6 : 1 - dow));
+      const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+      const fmtD = (dt) => `${dt.getFullYear()}/${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getDate()).padStart(2, '0')}`;
+      return `${fmtD(mon)} ～ ${fmtD(sun)}`;
+    }
+    if (state.range === 'monthly') {
+      return anchor.slice(0, 7).replace('-', '/');
+    }
+    if (state.range === 'yearly') {
+      return `${anchor.slice(0, 4)} 年`;
+    }
+    return '全部';
+  }
+
   function setDateRange(nextFrom, nextTo) {
     let f = nextFrom && /^\d{4}-\d{2}-\d{2}$/.test(nextFrom) ? nextFrom : null;
     let t = nextTo && /^\d{4}-\d{2}-\d{2}$/.test(nextTo) ? nextTo : null;
@@ -389,7 +413,7 @@ export function createLedgerUI(deps) {
 
   function syncDateRangeUI() {
     const hasRange = Boolean(state.dateFrom || state.dateTo);
-    const summaryText = formatFilterDateRangeText(state.dateFrom, state.dateTo, true);
+    const customText = formatFilterDateRangeText(state.dateFrom, state.dateTo, true);
 
     const sec = $('lmDateRangeSection');
     const body = $('lmDateRangeBody');
@@ -399,7 +423,7 @@ export function createLedgerUI(deps) {
     if (body) body.classList.toggle('hidden', !state.dateRangeExpanded);
     if (btn) btn.setAttribute('aria-expanded', state.dateRangeExpanded ? 'true' : 'false');
     if (summaryEl) {
-      summaryEl.textContent = summaryText;
+      summaryEl.textContent = hasRange ? customText : formatCurrentLedgerRangeSummary();
       summaryEl.classList.toggle('has-value', hasRange);
     }
 
@@ -407,7 +431,7 @@ export function createLedgerUI(deps) {
     const dtLabel = $('desktopLedgerDateRangeLabel');
     const dtClear = $('btnClearDesktopLedgerDateRange');
     if (dtBtn) dtBtn.classList.toggle('has-value', hasRange);
-    if (dtLabel) dtLabel.textContent = hasRange ? summaryText : '起訖';
+    if (dtLabel) dtLabel.textContent = hasRange ? customText : '起訖';
     if (dtClear) dtClear.classList.toggle('hidden', !hasRange);
 
     const pairs = [
@@ -426,9 +450,11 @@ export function createLedgerUI(deps) {
       if (c) c.classList.toggle('hidden', !val);
     }
 
-    const activePreset = detectActiveDatePreset(state.dateFrom, state.dateTo, getTodayStr());
+    const activePreset = hasRange
+      ? detectActiveDatePreset(state.dateFrom, state.dateTo, getTodayStr())
+      : (state.range === 'all' ? 'clear' : null);
     document.querySelectorAll('#lmDateRangeSection [data-ldr-preset], #desktopLedgerDateRangePop [data-ldr-preset]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.ldrPreset === activePreset && (activePreset !== 'clear' || !hasRange));
+      b.classList.toggle('active', Boolean(activePreset) && b.dataset.ldrPreset === activePreset);
     });
   }
 
@@ -592,7 +618,7 @@ export function createLedgerUI(deps) {
                   <button type="button" class="chip filter-preset-chip" data-ldr-preset="last30">近 30 天</button>
                   <button type="button" class="chip filter-preset-chip" data-ldr-preset="thisMonth">本月</button>
                   <button type="button" class="chip filter-preset-chip" data-ldr-preset="lastMonth">上月</button>
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">不限</button>
+                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">全部</button>
                 </div>
               </div>
             </div>
@@ -860,7 +886,7 @@ export function createLedgerUI(deps) {
               <span class="filter-section-label">日期區間</span>
               <span class="filter-collapse-summary">
                 <span class="filter-collapse-chevron" aria-hidden="true">›</span>
-                <span class="filter-collapse-val" id="lmDateRangeSummary">不限</span>
+                <span class="filter-collapse-val" id="lmDateRangeSummary">全部</span>
               </span>
             </button>
             <div class="filter-collapse-body hidden" id="lmDateRangeBody">
@@ -880,7 +906,7 @@ export function createLedgerUI(deps) {
                 <button type="button" class="chip filter-preset-chip" data-ldr-preset="last30">近 30 天</button>
                 <button type="button" class="chip filter-preset-chip" data-ldr-preset="thisMonth">本月</button>
                 <button type="button" class="chip filter-preset-chip" data-ldr-preset="lastMonth">上月</button>
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">不限</button>
+                <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">全部</button>
               </div>
             </div>
           </div>
@@ -1042,11 +1068,13 @@ export function createLedgerUI(deps) {
     $('btnLedgerPrev').addEventListener('click', () => {
       if (state.dateFrom || state.dateTo) return;
       state.anchorDate = shiftAnchorDate(getAnchor(), state.range, -1);
+      syncDateRangeUI();
       refresh();
     });
     $('btnLedgerNext').addEventListener('click', () => {
       if (state.dateFrom || state.dateTo) return;
       state.anchorDate = shiftAnchorDate(getAnchor(), state.range, 1);
+      syncDateRangeUI();
       refresh();
     });
     $('btnLedgerToday').addEventListener('click', () => {
@@ -1767,6 +1795,14 @@ export function createLedgerUI(deps) {
     document.querySelectorAll('#lmDateRangeSection [data-ldr-preset], #desktopLedgerDateRangePop [data-ldr-preset]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (btn.dataset.ldrPreset === 'clear') {
+          state.dateFrom = null;
+          state.dateTo = null;
+          state.range = 'all';
+          syncDateRangeUI();
+          refresh();
+          return;
+        }
         const { from, to } = computeDatePresetRange(btn.dataset.ldrPreset, getTodayStr());
         setDateRange(from, to);
       });

@@ -1215,6 +1215,27 @@ function formatFilterDateRangeText(from, to, compact = false) {
   return `至 ${fmt(to)}`;
 }
 
+function formatCurrentTaskRangeSummary() {
+  const fmtSlash = (ymd) => String(ymd || '').replace(/-/g, '/');
+  if (currentRange === 'daily') {
+    return fmtSlash(anchorDate);
+  }
+  if (currentRange === 'weekly') {
+    const mon = mondayOfYmd(anchorDate);
+    const monDate = parseYmdSafe(mon);
+    monDate.setDate(monDate.getDate() + 6);
+    const sun = db.formatYmd(monDate);
+    return `${fmtSlash(mon)} ～ ${fmtSlash(sun)}`;
+  }
+  if (currentRange === 'monthly') {
+    return anchorDate.slice(0, 7).replace('-', '/');
+  }
+  if (currentRange === 'yearly') {
+    return `${anchorDate.slice(0, 4)} 年`;
+  }
+  return '全部';
+}
+
 function setTaskFilterDateRange(nextFrom, nextTo) {
   let f = nextFrom && /^\d{4}-\d{2}-\d{2}$/.test(nextFrom) ? nextFrom : null;
   let t = nextTo && /^\d{4}-\d{2}-\d{2}$/.test(nextTo) ? nextTo : null;
@@ -1251,17 +1272,17 @@ function setMobileDateRangeSectionOpen(open) {
 
 function syncTaskDateRangeUI() {
   const hasRange = Boolean(filterDateFrom || filterDateTo);
-  const summaryText = formatFilterDateRangeText(filterDateFrom, filterDateTo, true);
+  const customText = formatFilterDateRangeText(filterDateFrom, filterDateTo, true);
   const summaryEl = document.getElementById('mobileDateRangeSummary');
   if (summaryEl) {
-    summaryEl.textContent = summaryText;
+    summaryEl.textContent = hasRange ? customText : formatCurrentTaskRangeSummary();
     summaryEl.classList.toggle('has-value', hasRange);
   }
   const dtBtn = document.getElementById('btnDesktopTaskDateRange');
   const dtLabel = document.getElementById('desktopTaskDateRangeLabel');
   const dtClear = document.getElementById('btnClearDesktopTaskDateRange');
   if (dtBtn) dtBtn.classList.toggle('has-value', hasRange);
-  if (dtLabel) dtLabel.textContent = hasRange ? summaryText : '起訖';
+  if (dtLabel) dtLabel.textContent = hasRange ? customText : '起訖';
   if (dtClear) dtClear.classList.toggle('hidden', !hasRange);
 
   const pairs = [
@@ -1280,9 +1301,11 @@ function syncTaskDateRangeUI() {
     if (c) c.classList.toggle('hidden', !val);
   }
 
-  const activePreset = detectActiveDatePreset(filterDateFrom, filterDateTo, todayStr());
+  const activePreset = hasRange
+    ? detectActiveDatePreset(filterDateFrom, filterDateTo, todayStr())
+    : (currentRange === 'all' ? 'clear' : null);
   document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.drPreset === activePreset && (activePreset !== 'clear' || !hasRange));
+    btn.classList.toggle('active', Boolean(activePreset) && btn.dataset.drPreset === activePreset);
   });
 }
 
@@ -1294,6 +1317,7 @@ function shiftAnchor(delta) {
   else if (currentRange === 'monthly') d.setMonth(d.getMonth() + delta);
   else if (currentRange === 'yearly') d.setFullYear(d.getFullYear() + delta);
   anchorDate = db.formatYmd(d);
+  syncTaskDateRangeUI();
   syncQuickAddDateDefault();
   refreshTasks();
 }
@@ -1576,6 +1600,7 @@ function renderTaskList() {
   container.querySelectorAll('.reminder-jump-btn[data-jump-range]').forEach((btn) => {
     btn.addEventListener('click', () => {
       currentRange = btn.dataset.jumpRange;
+      syncTaskDateRangeUI();
       syncRangeTabsUI();
       syncQuickAddDateDefault();
       refreshTasks();
@@ -1586,6 +1611,7 @@ function renderTaskList() {
     card.addEventListener('click', () => {
       anchorDate = card.dataset.jumpMonth;
       currentRange = 'monthly';
+      syncTaskDateRangeUI();
       syncRangeTabsUI();
       refreshTasks();
     });
@@ -3539,6 +3565,16 @@ function wireEvents() {
   document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.dataset.drPreset === 'clear') {
+        filterDateFrom = null;
+        filterDateTo = null;
+        currentRange = 'all';
+        syncTaskDateRangeUI();
+        syncRangeTabsUI();
+        renderMobileActiveFilters();
+        refreshTasks();
+        return;
+      }
       const { from, to } = computeDatePresetRange(btn.dataset.drPreset, todayStr());
       setTaskFilterDateRange(from, to);
     });
@@ -5348,6 +5384,7 @@ async function init() {
   });
 
   wireEvents();
+  syncTaskDateRangeUI();
   syncQuickAddDateDefault();
   await timer.init(pomoSettings);
   await syncClient.init();
