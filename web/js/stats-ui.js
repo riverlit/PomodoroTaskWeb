@@ -14,7 +14,17 @@ export function createStatsUI(deps) {
     getDayStartHour,
     escapeHtml = statsCharts.escapeHtml,
     showToast = () => {},
-    onSnapshotRefreshed = null
+    onSnapshotRefreshed = null,
+    onOpenStatsButton = null,
+    getMobileOverviewDomain = null,
+    setMobileOverviewDomain = null,
+    getMobileTaskOverviewRange = null,
+    onOpenMobileOverviewRangePicker = null,
+    renderMobileLedgerOverview = null,
+    onOpenLedgerStats = null,
+    onOpenTaskStatsFromOverview = null,
+    isStatsDomainTasks = null,
+    onStatsModalClosed = null
   } = deps;
 
   // ---------- Phase 5.1 & 5.2: Pure Native SVG Statistics Charts & `#Tag` Suggestions ----------
@@ -176,7 +186,7 @@ export function createStatsUI(deps) {
       }
       renderMobileStatsOverview(snap);
       const modal = document.getElementById('statsModal');
-      if (modal && !modal.classList.contains('hidden')) {
+      if (modal && !modal.classList.contains('hidden') && (!isStatsDomainTasks || isStatsDomainTasks())) {
         renderStatsModalContent();
       }
     } catch (err) {
@@ -186,26 +196,30 @@ export function createStatsUI(deps) {
 
   function renderMobileStatsOverview(snap) {
     const card = document.getElementById('mobileStatsOverviewCard');
-    if (!card || !snap) return;
+    if (!card) return;
+
+    const overviewDomain = getMobileOverviewDomain ? getMobileOverviewDomain() : 'tasks';
+    if (overviewDomain === 'ledger' && typeof renderMobileLedgerOverview === 'function') {
+      renderMobileLedgerOverview(card);
+      return;
+    }
+    card.classList.remove('is-ledger-overview');
+    if (!snap) return;
 
     const dayStartHour = getDayStartHour();
+    const ovOverride = getMobileTaskOverviewRange ? getMobileTaskOverviewRange() : null;
+    const effRange = ovOverride?.range || getRange();
+    const effAnchor = ovOverride?.anchorDate || getAnchorDate() || getTodayStr();
     const data = statsCharts.computeStatsData({
       categories: snap.categories,
       tasks: snap.tasks,
       sessions: snap.sessions,
-      range: getRange(),
-      anchorDate: getAnchorDate() || getTodayStr(),
+      range: effRange,
+      anchorDate: effAnchor,
       dayStartHour
     });
 
-    const rangeTitles = {
-      daily: '當日概覽',
-      weekly: '本週概覽',
-      monthly: '本月概覽',
-      yearly: '年度概覽',
-      all: '全部概覽'
-    };
-    const title = rangeTitles[getRange()] || '統計概覽';
+    const periodText = effRange === 'all' ? '全部紀錄' : data.window.shortLabel;
     const catFocus = data.categoryCharts.focus;
     const barHtml = statsCharts.renderMiniStackedBarHTML(catFocus.items, catFocus.total);
 
@@ -214,10 +228,24 @@ export function createStatsUI(deps) {
     const taskValText = `${data.kpi.completedTasks}/${data.kpi.totalTasks}`;
     const isWideNums = focusValText.length >= 7 || pomoValText.length >= 7 || taskValText.length >= 7;
 
+    const headLeftHtml = getMobileOverviewDomain
+      ? `
+        <div class="mobile-overview-domain-tabs" role="tablist" aria-label="概覽類型">
+          <button type="button" class="mobile-overview-domain-btn active" data-overview-domain="tasks" role="tab" aria-selected="true">任務</button>
+          <button type="button" class="mobile-overview-domain-btn" data-overview-domain="ledger" role="tab" aria-selected="false">帳務</button>
+        </div>
+      `
+      : `<span>概覽</span>`;
+
+    const calIconSvg = `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="16" y1="2.5" x2="16" y2="6.5"/></svg>`;
+    const headRightHtml = onOpenMobileOverviewRangePicker
+      ? `<button type="button" class="mobile-stats-period-btn" id="btnMobileOverviewRange" title="切換概覽統計區間"><span>${escapeHtml(periodText)}</span>${calIconSvg}</button>`
+      : `<span class="mobile-stats-period">${escapeHtml(periodText)}</span>`;
+
     card.innerHTML = `
       <div class="mobile-stats-head">
-        <span>${escapeHtml(title)}</span>
-        <span class="mobile-stats-period">${escapeHtml(data.window.shortLabel)}</span>
+        ${headLeftHtml}
+        ${headRightHtml}
       </div>
       <div class="mobile-stats-nums${isWideNums ? ' wide-nums' : ''}">
         <div class="mobile-stats-num-item">
@@ -247,10 +275,15 @@ export function createStatsUI(deps) {
     `;
   }
 
-  async function openStatsModal(initialSection = 'overview') {
+  async function openStatsModal(initialSection = 'overview', opts = {}) {
     statsState.activeSection = initialSection === 'custom' ? 'custom' : 'overview';
-    statsState.range = getRange() || 'weekly';
-    statsState.anchorDate = getAnchorDate() || getTodayStr();
+    if (opts && opts.overrideWindow) {
+      statsState.range = opts.overrideWindow.range || 'weekly';
+      statsState.anchorDate = opts.overrideWindow.anchorDate || getTodayStr();
+    } else {
+      statsState.range = getRange() || 'weekly';
+      statsState.anchorDate = getAnchorDate() || getTodayStr();
+    }
     statsState.drillParentSyncId = null;
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
@@ -268,9 +301,16 @@ export function createStatsUI(deps) {
 
     const modal = document.getElementById('statsModal');
     const card = document.getElementById('statsModalCard');
+    document.getElementById('taskStatsRoot')?.classList.remove('hidden');
+    document.getElementById('ledgerStatsRoot')?.classList.add('hidden');
+    document.querySelectorAll('#statsDomainTabs [data-stats-domain]').forEach((b) => {
+      const act = b.dataset.statsDomain === 'tasks';
+      b.classList.toggle('active', act);
+      b.setAttribute('aria-selected', act ? 'true' : 'false');
+    });
     if (card) {
       card.style.transform = '';
-      card.classList.remove('sheet-dragging');
+      card.classList.remove('sheet-dragging', 'is-ledger-stats');
     }
     if (modal) {
       modal.style.opacity = '';
@@ -283,11 +323,14 @@ export function createStatsUI(deps) {
     const card = document.getElementById('statsModalCard');
     if (card) {
       card.style.transform = '';
-      card.classList.remove('sheet-dragging');
+      card.classList.remove('sheet-dragging', 'is-ledger-stats');
     }
     if (modal) {
       modal.style.opacity = '';
       modal.classList.add('hidden');
+    }
+    if (typeof onStatsModalClosed === 'function') {
+      onStatsModalClosed();
     }
   }
 
@@ -460,15 +503,26 @@ export function createStatsUI(deps) {
 
     const tagMount = document.getElementById('statsTagChartMount');
     if (tagMount) {
+      const hasDedupDiff = Boolean(
+        data.tagCharts.hasMultiTag && tagData.dedupTotal != null && tagData.dedupTotal !== tagData.total
+      );
+      const centerSubLabel = hasDedupDiff
+        ? (metric === 'focus' ? '實際投入' : metric === 'completed' ? '實際完成' : '實際筆數')
+        : '';
+      const footnote = hasDedupDiff
+        ? `※ 部分任務含複數 #標籤，各標籤分別計入（累計加總 ${statsCharts.formatMetricValue(tagData.total, metric)}），中心為去重後實際合計`
+        : (data.tagCharts.hasMultiTag ? '註：單一任務含多個 #標籤 時，各標籤皆各別計入完整數值' : '');
       tagMount.innerHTML = statsCharts.renderDonutChartHTML({
         chartKey: 'tag',
         items: tagData.items,
         total: tagData.total,
+        centerTotal: tagData.dedupTotal != null ? tagData.dedupTotal : tagData.total,
+        centerSubLabel,
         metric,
         activeIndex: statsState.activeTagSlice,
         emptyText: '此區間尚無 #標籤 資料',
         emptyHint: '在任務詳情「編號 / 標籤」欄位輸入 #開頭標籤（如 #緊急 #專案A）即可自動統計',
-        footnote: data.tagCharts.hasMultiTag ? '註：單一任務含多個 #標籤 時，各標籤皆各別計入完整數值' : ''
+        footnote
       });
     }
   }
@@ -891,13 +945,21 @@ export function createStatsUI(deps) {
       const emptyHint = data.tagCharts.isAndCooccurrence
         ? 'AND 模式下已鎖定條件皆同時存在，請參考左側分類佔比或下方趨勢圖'
         : '';
-      const footnote = data.tagCharts.hasMultiTag
-        ? '註：多標籤任務各別計入；上方 KPI 與合計趨勢已去重'
+      const hasDedupDiff = Boolean(
+        data.tagCharts.hasMultiTag && tagData.dedupTotal != null && tagData.dedupTotal !== tagData.total
+      );
+      const centerSubLabel = hasDedupDiff
+        ? (metric === 'focus' ? '實際投入' : metric === 'completed' ? '實際完成' : '實際筆數')
         : '';
+      const footnote = hasDedupDiff
+        ? `※ 部分任務${data.tagCharts.isCmbGroups ? '同時符合多組組合，各組合' : '含複數 #標籤，各標籤'}分別計入（累計加總 ${statsCharts.formatMetricValue(tagData.total, metric)}），中心為去重後實際合計`
+        : (data.tagCharts.hasMultiTag ? '註：多標籤任務各別計入；上方 KPI 與合計趨勢已去重' : '');
       tagMount.innerHTML = statsCharts.renderDonutChartHTML({
         chartKey: 'custom-tag',
         items: tagData.items,
         total: tagData.total,
+        centerTotal: tagData.dedupTotal != null ? tagData.dedupTotal : tagData.total,
+        centerSubLabel,
         metric,
         activeIndex: customStatsState.activeTagSlice,
         emptyText,
@@ -958,20 +1020,50 @@ export function createStatsUI(deps) {
   function wireStatsEvents() {
     // Desktop top-right Stats button
     document.getElementById('btnOpenStats')?.addEventListener('click', () => {
-      openStatsModal();
+      if (typeof onOpenStatsButton === 'function') {
+        onOpenStatsButton();
+      } else {
+        openStatsModal();
+      }
     });
 
-    // Mobile timer-tab overview card "詳細圖表" & "自訂分析" buttons (delegated)
-    document.getElementById('mobileStatsOverviewCard')?.addEventListener('click', (e) => {
-      if (e.target.closest('#btnMobileOpenCustomStats')) {
-        openStatsModal('custom');
-      } else if (e.target.closest('#btnMobileOpenStats')) {
-        openStatsModal('overview');
+    // Mobile timer-tab overview card domain switcher + "詳細圖表" & "自訂分析" buttons (delegated)
+    document.getElementById('mobileStatsOverviewCard')?.addEventListener('click', async (e) => {
+      const rangeBtn = e.target.closest('#btnMobileOverviewRange');
+      if (rangeBtn && onOpenMobileOverviewRangePicker) {
+        e.stopPropagation();
+        const curDom = getMobileOverviewDomain ? getMobileOverviewDomain() : 'tasks';
+        onOpenMobileOverviewRangePicker(rangeBtn, curDom);
+        return;
+      }
+      const domBtn = e.target.closest('[data-overview-domain]');
+      if (domBtn && setMobileOverviewDomain) {
+        const nextDom = domBtn.dataset.overviewDomain === 'ledger' ? 'ledger' : 'tasks';
+        setMobileOverviewDomain(nextDom);
+        if (nextDom === 'ledger' && typeof renderMobileLedgerOverview === 'function') {
+          await renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+        } else {
+          const snap = await ensureStatsSnapshot(false);
+          renderMobileStatsOverview(snap);
+        }
+        return;
+      }
+      const isCustom = Boolean(e.target.closest('#btnMobileOpenCustomStats'));
+      const isDetail = Boolean(e.target.closest('#btnMobileOpenStats'));
+      if (!isCustom && !isDetail) return;
+      const curDom = getMobileOverviewDomain ? getMobileOverviewDomain() : 'tasks';
+      if (curDom === 'ledger' && typeof onOpenLedgerStats === 'function') {
+        onOpenLedgerStats(isCustom ? 'custom' : 'overview', { fromMobileOverview: true });
+      } else if (typeof onOpenTaskStatsFromOverview === 'function') {
+        onOpenTaskStatsFromOverview(isCustom ? 'custom' : 'overview');
+      } else {
+        openStatsModal(isCustom ? 'custom' : 'overview');
       }
     });
 
     // Main section tabs (總覽 | 自訂分析)
     document.getElementById('statsMainTabs')?.addEventListener('click', (e) => {
+      if (isStatsDomainTasks && !isStatsDomainTasks()) return;
       const btn = e.target.closest('[data-stats-section]');
       if (!btn) return;
       const nextSec = btn.dataset.statsSection;
@@ -1776,6 +1868,7 @@ export function createStatsUI(deps) {
     ensureStatsSnapshot,
     invalidateStatsSnapshot,
     refreshStatsViews,
+    renderMobileStatsOverview,
     openStatsModal,
     closeStatsModal,
     renderDetailHashTagSuggestions,

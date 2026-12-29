@@ -14,6 +14,7 @@ import {
   onRequestPost as handleSetLedgerWhitelist
 } from '../functions/api/auth/admin-ledger-whitelist.js';
 import { onRequestPost as handleSync } from '../functions/api/sync.js';
+import { onRequestGet as handleFx } from '../functions/api/fx.js';
 import { errorResponse } from '../functions/_lib/http.js';
 
 export default {
@@ -46,6 +47,9 @@ export default {
       }
       if (pathname === '/api/sync' && method === 'POST') {
         return await handleSync({ request, env, ctx });
+      }
+      if (pathname === '/api/fx' && method === 'GET') {
+        return await handleFx({ request, env, ctx });
       }
       if (pathname.startsWith('/api/')) {
         return errorResponse('找不到指定的 API 端點或方法不支援', 404);

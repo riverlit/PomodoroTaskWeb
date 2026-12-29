@@ -221,15 +221,51 @@ function extractActiveHashPrefix(text, cursorPos = null) {
 }
 
 function linkifyNotesHtml(text, escapeHtml) {
-  const escaped = escapeHtml(text || '');
-  return escaped.replace(
-    /(https?:\/\/[^\s<>"']+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
+  const raw = String(text || '');
+  const urlRe = /https?:\/\/[^\s<>"']+/g;
+  let out = '';
+  let lastIdx = 0;
+  let m;
+  while ((m = urlRe.exec(raw)) !== null) {
+    if (m.index > lastIdx) {
+      out += escapeHtml(raw.slice(lastIdx, m.index));
+    }
+    let url = m[0];
+    let trailing = '';
+    while (url.length > 0) {
+      const lastChar = url[url.length - 1];
+      if (/[.,;:!?。，；：！？、」』】》>\]}]/.test(lastChar)) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+      } else if (lastChar === ')' && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    const safeUrl = escapeHtml(url);
+    out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>${escapeHtml(trailing)}`;
+    lastIdx = urlRe.lastIndex;
+  }
+  if (lastIdx < raw.length) {
+    out += escapeHtml(raw.slice(lastIdx));
+  }
+  return out;
 }
 
 export function createLedgerUI(deps) {
-  const { db, getSettings, getTodayStr, showToast, escapeHtml, confirmAction } = deps;
+  const {
+    db,
+    getSettings,
+    getTodayStr,
+    showToast,
+    escapeHtml,
+    confirmAction,
+    onDrawerClosed = null,
+    onOpenLedgerStats = null,
+    onLedgerDataChanged = null
+  } = deps;
 
   const state = {
     initialized: false,
@@ -276,6 +312,9 @@ export function createLedgerUI(deps) {
   let searchTimer = null;
   let ledgerCalSuppressClickUntil = 0;
   let drawerCloseConfirmOpen = false;
+  let drawerNotesReadonlyTimer = null;
+  let drawerActionBusy = false;
+  let mobileViewportResetTimers = [];
   let calcBsDelayTimer = null;
   let calcBsRepeatTimer = null;
   let catDraft = [];
@@ -633,7 +672,7 @@ export function createLedgerUI(deps) {
             </div>
             <button type="button" class="chip manage-chip cat-fixed-right" id="btnLedgerManageCats">+ 管理分類</button>
           </div>
-          <div class="stats-pill ledger-summary-pill" id="ledgerSummaryPill">本區間尚無紀錄</div>
+          <div class="stats-pill ledger-summary-pill clickable" id="ledgerSummaryPill" role="button" tabindex="0" title="點擊開啟記帳統計報表">本區間尚無紀錄</div>
         </div>
 
         <div class="mobile-active-filters hidden" id="ledgerMobileActiveFilters">
@@ -641,7 +680,7 @@ export function createLedgerUI(deps) {
           <button type="button" class="mobile-clear-filters-btn" id="btnLedgerMobileClearFilters">清除</button>
         </div>
 
-        <div class="ledger-mobile-summary-bar" id="ledgerMobileSummaryBar"></div>
+        <div class="ledger-mobile-summary-bar" id="ledgerMobileSummaryBar" role="button" tabindex="0" title="點擊開啟記帳統計報表"></div>
       </section>
 
       <main class="main-body ledger-main-body">
@@ -780,9 +819,9 @@ export function createLedgerUI(deps) {
               <div class="field">
                 <label for="ldRepeatCurrentIndex">目前第幾期</label>
                 <div class="est-input-wrap full-width">
-                  <input type="number" id="ldRepeatCurrentIndex" class="est-input detail-est-desktop" min="1" max="999" inputmode="numeric" placeholder="1">
+                  <input type="number" id="ldRepeatCurrentIndex" class="est-input detail-est-desktop" min="1" max="999" inputmode="numeric" placeholder="無">
                   <button type="button" id="ldRepeatCurTrigger" class="est-touch-trigger" aria-haspopup="listbox" aria-expanded="false" title="點選或長按上下滑動選擇目前第幾期">
-                    <span id="ldRepeatCurTriggerText">第 1 期</span>
+                    <span id="ldRepeatCurTriggerText">無</span>
                     <span class="cs-caret" aria-hidden="true">▾</span>
                   </button>
                 </div>
@@ -1191,6 +1230,64 @@ export function createLedgerUI(deps) {
     $('btnLedgerMobileFilter').addEventListener('click', openFilterSheet);
     $('btnLedgerMobileClearFilters').addEventListener('click', clearAllFilters);
 
+    // Phase 6.2: Summary pill / bar direct entry to ledger stats report
+    const openReport = () => {
+      if (typeof onOpenLedgerStats === 'function') onOpenLedgerStats('overview');
+    };
+    $('ledgerSummaryPill')?.addEventListener('click', openReport);
+    $('ledgerSummaryPill')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openReport();
+      }
+    });
+    const mobileSumBar = $('ledgerMobileSummaryBar');
+    if (mobileSumBar) {
+      let sbStartX = 0;
+      let sbStartScrollLeft = 0;
+      let sbMoved = false;
+      let sbSuppressClickUntil = 0;
+      mobileSumBar.addEventListener('touchstart', (e) => {
+        sbMoved = false;
+        if (!e.touches || e.touches.length !== 1) return;
+        sbStartX = e.touches[0].clientX;
+        const textEl = mobileSumBar.querySelector('.ledger-mobile-summary-text');
+        sbStartScrollLeft = textEl ? textEl.scrollLeft : 0;
+      }, { passive: true });
+      mobileSumBar.addEventListener('touchmove', (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        const dx = Math.abs(e.touches[0].clientX - sbStartX);
+        const textEl = mobileSumBar.querySelector('.ledger-mobile-summary-text');
+        const scrolled = textEl ? Math.abs(textEl.scrollLeft - sbStartScrollLeft) > 2 : false;
+        if (dx > 8 || scrolled) {
+          sbMoved = true;
+        }
+      }, { passive: true });
+      mobileSumBar.addEventListener('touchend', () => {
+        if (sbMoved) {
+          sbSuppressClickUntil = Date.now() + 320;
+          sbMoved = false;
+        }
+      }, { passive: true });
+      mobileSumBar.addEventListener('touchcancel', () => {
+        sbMoved = false;
+      }, { passive: true });
+      mobileSumBar.addEventListener('click', (e) => {
+        if (e.target.closest('.ledger-mobile-summary-report-hint')) {
+          openReport();
+          return;
+        }
+        if (Date.now() < sbSuppressClickUntil) return;
+        openReport();
+      });
+      mobileSumBar.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openReport();
+        }
+      });
+    }
+
     // Desktop Quick Add
     mountEl.querySelectorAll('[data-qa-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1363,17 +1460,32 @@ export function createLedgerUI(deps) {
         customEl.classList.add('hidden');
       }
     });
-    $('ldRepeatRule').addEventListener('change', () => {
-      const rule = $('ldRepeatRule').value;
-      if (rule !== 'none' && !$('ldRepeatCurrentIndex').value.trim()) {
-        $('ldRepeatCurrentIndex').value = '1';
+    const syncMaxCountToCurrentIndex = () => {
+      const maxRaw = $('ldRepeatMaxCount').value.trim();
+      const maxNum = maxRaw ? Number(maxRaw) : null;
+      const curEl = $('ldRepeatCurrentIndex');
+      if (Number.isFinite(maxNum) && maxNum >= 1) {
+        const clampedMax = Math.max(1, Math.min(999, Math.round(maxNum)));
+        const curRaw = curEl.value.trim();
+        if (!curRaw) {
+          curEl.value = '1';
+        } else {
+          const curNum = Number(curRaw);
+          if (Number.isFinite(curNum) && curNum > clampedMax) {
+            curEl.value = String(clampedMax);
+          }
+        }
       }
-      syncDrawerRepeatUI();
       syncInstallmentTriggers();
+    };
+
+    $('ldRepeatRule').addEventListener('change', () => {
+      syncDrawerRepeatUI();
+      syncMaxCountToCurrentIndex();
     });
 
-    $('ldRepeatMaxCount').addEventListener('input', syncInstallmentTriggers);
-    $('ldRepeatMaxCount').addEventListener('change', syncInstallmentTriggers);
+    $('ldRepeatMaxCount').addEventListener('input', syncMaxCountToCurrentIndex);
+    $('ldRepeatMaxCount').addEventListener('change', syncMaxCountToCurrentIndex);
     $('ldRepeatCurrentIndex').addEventListener('input', syncInstallmentTriggers);
     $('ldRepeatCurrentIndex').addEventListener('change', syncInstallmentTriggers);
     $('ldRemindDays').addEventListener('input', syncInstallmentTriggers);
@@ -1400,18 +1512,46 @@ export function createLedgerUI(deps) {
           const n = Math.max(1, Math.min(999, Math.round(Number(t))));
           if (Number.isFinite(n)) $('ldRepeatMaxCount').value = String(n);
         }
-        syncInstallmentTriggers();
+        syncMaxCountToCurrentIndex();
       }
     });
     wireEstStyleTouchTrigger({
       trigEl: $('ldRepeatCurTrigger'),
       inputEl: $('ldRepeatCurrentIndex'),
       getOptions: () => {
-        const maxRaw = Number($('ldRepeatMaxCount').value);
-        const upper = Number.isFinite(maxRaw) && maxRaw >= 1 ? Math.min(24, Math.round(maxRaw)) : 12;
+        const maxRaw = $('ldRepeatMaxCount').value.trim();
+        const maxNum = maxRaw ? Number(maxRaw) : NaN;
+        const hasMax = Number.isFinite(maxNum) && maxNum >= 1;
         const opts = [];
+        if (!hasMax) {
+          opts.push({ value: '', label: '無（不計期數）' });
+        }
+        const upper = hasMax ? Math.min(24, Math.round(maxNum)) : 12;
         for (let i = 1; i <= upper; i++) opts.push({ value: String(i), label: `第 ${i} 期` });
+        if (!hasMax || Math.round(maxNum) > 24) {
+          opts.push({ value: '__manual__', label: '手動輸入…' });
+        }
         return opts;
+      },
+      onManualPrompt: () => {
+        const maxRaw = $('ldRepeatMaxCount').value.trim();
+        const maxNum = maxRaw ? Number(maxRaw) : NaN;
+        const hasMax = Number.isFinite(maxNum) && maxNum >= 1;
+        const cur = $('ldRepeatCurrentIndex').value.trim();
+        const raw = window.prompt(
+          hasMax ? `請輸入目前第幾期（1～${Math.round(maxNum)}）：` : '請輸入目前第幾期（1～999，留空為不計期數）：',
+          cur
+        );
+        if (raw === null) return;
+        const t = raw.trim();
+        if (!t) {
+          $('ldRepeatCurrentIndex').value = hasMax ? '1' : '';
+        } else {
+          const limit = hasMax ? Math.min(999, Math.round(maxNum)) : 999;
+          const n = Math.max(1, Math.min(limit, Math.round(Number(t))));
+          if (Number.isFinite(n)) $('ldRepeatCurrentIndex').value = String(n);
+        }
+        syncInstallmentTriggers();
       }
     });
     wireEstStyleTouchTrigger({
@@ -1542,14 +1682,25 @@ export function createLedgerUI(deps) {
     ['ldCurrency', 'ldCurrencyCustom', 'ldRepeatRule', 'ldRepeatInterval', 'ldRefCode', 'ldNotes'].forEach((fid) => {
       $(fid)?.addEventListener('focus', closeCalcKeypad);
     });
+    ['ldCurrencyCustom', 'ldRepeatInterval', 'ldRefCode', 'ldNotes'].forEach((fid) => {
+      $(fid)?.addEventListener('blur', resetMobileViewportScrollSoon);
+    });
     ['btnLdDateTrigger', 'ldRepeatMaxTrigger', 'ldRepeatCurTrigger', 'ldRemindTrigger'].forEach((bid) => {
       $(bid)?.addEventListener('click', closeCalcKeypad);
     });
 
     $('btnLdToggleNotesMode').addEventListener('click', () => {
       closeCalcKeypad();
+      const ta = $('ldNotes');
+      if (!state.drawerNotesReadonly && (!ta || !ta.value.trim())) {
+        showToast('備註目前為空', { duration: 2000 });
+        return;
+      }
       state.drawerNotesReadonly = !state.drawerNotesReadonly;
-      syncDrawerNotesMode();
+      syncDrawerNotesMode({ deferHideIfFocused: true });
+      if (!state.drawerNotesReadonly) {
+        ta?.focus();
+      }
     });
     $('btnLdCopyNotes').addEventListener('click', async () => {
       const txt = $('ldNotes').value || '';
@@ -1564,9 +1715,18 @@ export function createLedgerUI(deps) {
         showToast('無法存取剪貼簿');
       }
     });
-    $('btnLdClearNotes').addEventListener('click', () => {
-      if (!$('ldNotes').value) return;
-      if (!window.confirm('是否清空備註？')) return;
+    $('btnLdClearNotes').addEventListener('click', async () => {
+      if (state.drawerNotesReadonly || !$('ldNotes').value) return;
+      blurActiveInside($('ledgerDetailDrawer'));
+      const ok = typeof confirmAction === 'function'
+        ? await confirmAction({
+            message: '是否清空備註？',
+            backLabel: '取消',
+            okLabel: '確認',
+            okClass: 'primary'
+          })
+        : window.confirm('是否清空備註？');
+      if (!ok) return;
       $('ldNotes').value = '';
       syncDrawerNotesMode();
       showToast('已清空備註');
@@ -1574,6 +1734,7 @@ export function createLedgerUI(deps) {
 
     $('ledgerDetailForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (drawerActionBusy) return;
       const rawAmt = $('ldAmount').value.trim();
       if (!rawAmt) {
         showToast('請輸入金額');
@@ -1596,6 +1757,7 @@ export function createLedgerUI(deps) {
       }
       $('ldAmount').value = evalRes.formatted;
       closeCalcKeypad();
+      blurActiveInside($('ledgerDetailDrawer'));
 
       const curSel = $('ldCurrency').value;
       const currency = curSel === '__custom__' ? $('ldCurrencyCustom').value.trim() : curSel;
@@ -1616,6 +1778,7 @@ export function createLedgerUI(deps) {
         remindDaysBefore: state.drawerStatus === 'planned' && $('ldRemindDays').value !== '' ? Number($('ldRemindDays').value) : null
       };
 
+      drawerActionBusy = true;
       try {
         if (state.editingId) {
           const saved = await db.updateLedgerEntry({ id: state.editingId, ...payload });
@@ -1623,7 +1786,7 @@ export function createLedgerUI(deps) {
             const ne = saved._spawnedNextEntry;
             const idxText = ne.repeatMaxCount
               ? `（第 ${ne.repeatCurrentIndex}/${ne.repeatMaxCount} 期）`
-              : '';
+              : (ne.repeatCurrentIndex != null ? `（第 ${ne.repeatCurrentIndex} 期）` : '');
             showToast(`已轉為已實收支 ✓ 並自動產生下一期 ${ne.entryDate}${idxText}`, { duration: 3500 });
           } else {
             showToast('已更新收支紀錄 ✓');
@@ -1636,6 +1799,8 @@ export function createLedgerUI(deps) {
         await refresh();
       } catch (err) {
         showToast(err.message || '儲存失敗');
+      } finally {
+        drawerActionBusy = false;
       }
     });
 
@@ -1652,12 +1817,29 @@ export function createLedgerUI(deps) {
     });
 
     $('btnLdDelete').addEventListener('click', async () => {
-      if (!state.editingId) return;
-      if (!window.confirm('確定要刪除此筆收支紀錄嗎？')) return;
-      await db.deleteLedgerEntry(state.editingId);
-      closeDrawer();
-      showToast('已刪除收支紀錄');
-      await refresh();
+      if (!state.editingId || drawerActionBusy) return;
+      const delId = state.editingId;
+      blurActiveInside($('ledgerDetailDrawer'));
+      const ok = typeof confirmAction === 'function'
+        ? await confirmAction({
+            message: '確定要刪除此筆收支紀錄嗎？刪除後將無法復原。',
+            backLabel: '取消',
+            okLabel: '確認刪除',
+            okClass: 'danger'
+          })
+        : window.confirm('確定要刪除此筆收支紀錄嗎？');
+      if (!ok || state.editingId !== delId || drawerActionBusy) return;
+      drawerActionBusy = true;
+      try {
+        await db.deleteLedgerEntry(delId);
+        closeDrawer();
+        showToast('已刪除收支紀錄');
+        await refresh();
+      } catch (err) {
+        showToast(err.message || '刪除失敗');
+      } finally {
+        drawerActionBusy = false;
+      }
     });
 
     $('btnLdMarkPaid').addEventListener('click', async () => {
@@ -2293,8 +2475,8 @@ export function createLedgerUI(deps) {
     const curInput = $('ldRepeatCurrentIndex');
     const curText = $('ldRepeatCurTriggerText');
     if (curInput && curText) {
-      const rawCur = curInput.value.trim() || '1';
-      curText.textContent = `第 ${rawCur} 期`;
+      const rawCur = curInput.value.trim();
+      curText.textContent = rawCur ? `第 ${rawCur} 期` : '無';
     }
     const remInput = $('ldRemindDays');
     const remText = $('ldRemindTriggerText');
@@ -2688,21 +2870,58 @@ export function createLedgerUI(deps) {
     });
   }
 
-  function syncDrawerNotesMode() {
+  function syncDrawerNotesMode(opts = {}) {
+    if (drawerNotesReadonlyTimer) {
+      clearTimeout(drawerNotesReadonlyTimer);
+      drawerNotesReadonlyTimer = null;
+    }
+    const drawerEl = $('ledgerDetailDrawer');
     const ta = $('ldNotes');
     const ro = $('ldNotesReadonly');
     const btn = $('btnLdToggleNotesMode');
+    const clearBtn = $('btnLdClearNotes');
     if (state.drawerNotesReadonly) {
-      ro.innerHTML = linkifyNotesHtml(ta.value, escapeHtml) || '（無備註）';
-      ta.classList.add('hidden');
-      ro.classList.remove('hidden');
       btn.textContent = '[回編輯]';
       btn.classList.add('is-readonly');
+      if (clearBtn) clearBtn.disabled = true;
+      ro.innerHTML = linkifyNotesHtml(ta.value, escapeHtml) || '（無備註）';
+
+      const active = document.activeElement;
+      const activeTag = active ? String(active.tagName || '').toUpperCase() : '';
+      const wasFocused = Boolean(
+        active
+        && drawerEl
+        && drawerEl.contains(active)
+        && (active === ta || activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT')
+      );
+
+      const commitReadonlyDom = () => {
+        if (!state.drawerNotesReadonly) return;
+        ro.innerHTML = linkifyNotesHtml(ta.value, escapeHtml) || '（無備註）';
+        ta.classList.add('hidden');
+        ro.classList.remove('hidden');
+        if (window.innerWidth <= 900) {
+          resetMobileViewportScrollSoon();
+          nudgeDrawerBodyScroll(drawerEl);
+        }
+      };
+
+      if (wasFocused && opts.deferHideIfFocused) {
+        if (typeof active.blur === 'function') active.blur();
+        resetMobileViewportScrollSoon();
+        drawerNotesReadonlyTimer = setTimeout(() => {
+          drawerNotesReadonlyTimer = null;
+          commitReadonlyDom();
+        }, 120);
+      } else {
+        commitReadonlyDom();
+      }
     } else {
       ta.classList.remove('hidden');
       ro.classList.add('hidden');
       btn.textContent = '[轉唯讀]';
       btn.classList.remove('is-readonly');
+      if (clearBtn) clearBtn.disabled = false;
     }
   }
 
@@ -3311,15 +3530,20 @@ export function createLedgerUI(deps) {
   }
 
   function closeDrawer() {
+    if (drawerNotesReadonlyTimer) {
+      clearTimeout(drawerNotesReadonlyTimer);
+      drawerNotesReadonlyTimer = null;
+    }
     closeLedgerDatePopover();
     closeCalcKeypad();
     if (!state.drawerOpen) return;
+    const drawerEl = $('ledgerDetailDrawer');
+    const backdropEl = $('ledgerDrawerBackdrop');
+    blurActiveInside(drawerEl);
     state.drawerOpen = false;
     state.editingId = null;
     state.drawerInitialSnapshot = null;
     syncSelectedRowHighlight();
-    const drawerEl = $('ledgerDetailDrawer');
-    const backdropEl = $('ledgerDrawerBackdrop');
     if (drawerEl) {
       drawerEl.style.transform = '';
       drawerEl.classList.remove('sheet-dragging');
@@ -3329,8 +3553,9 @@ export function createLedgerUI(deps) {
       backdropEl.style.opacity = '';
       backdropEl.classList.add('hidden');
     }
-    if (document.activeElement && drawerEl && drawerEl.contains(document.activeElement)) {
-      document.activeElement.blur();
+    if (window.innerWidth <= 900) {
+      resetMobileViewportScrollSoon();
+      if (typeof onDrawerClosed === 'function') onDrawerClosed();
     }
   }
 
@@ -3363,7 +3588,7 @@ export function createLedgerUI(deps) {
       if (nextEntry) {
         const idxText = nextEntry.repeatMaxCount
           ? `（第 ${nextEntry.repeatCurrentIndex}/${nextEntry.repeatMaxCount} 期）`
-          : '';
+          : (nextEntry.repeatCurrentIndex != null ? `（第 ${nextEntry.repeatCurrentIndex} 期）` : '');
         showToast(`已轉為已實收支 ✓ 並自動產生下一期 ${nextEntry.entryDate}${idxText}`, { duration: 3500 });
       } else {
         showToast('已轉為已實收支 ✓');
@@ -3581,12 +3806,45 @@ export function createLedgerUI(deps) {
     $('btnLmApply').textContent = `查看結果（${total} 筆）`;
   }
 
+  function blurActiveInside(containerEl) {
+    const active = document.activeElement;
+    if (active && containerEl && containerEl.contains(active) && typeof active.blur === 'function') {
+      active.blur();
+    }
+  }
+
+  function nudgeDrawerBodyScroll(drawerEl) {
+    if (!drawerEl || typeof requestAnimationFrame !== 'function') return;
+    const bodyEl = drawerEl.querySelector('.drawer-body');
+    if (!bodyEl) return;
+    requestAnimationFrame(() => {
+      const top = bodyEl.scrollTop;
+      bodyEl.scrollTop = top;
+    });
+  }
+
   function resetMobileViewportScrollSoon() {
-    setTimeout(() => {
-      if (window.scrollY !== 0 || window.scrollX !== 0) {
+    if (mobileViewportResetTimers.length) {
+      for (const tid of mobileViewportResetTimers) clearTimeout(tid);
+      mobileViewportResetTimers = [];
+    }
+    const resetOnce = () => {
+      const active = document.activeElement;
+      const tag = active ? String(active.tagName || '').toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (
+        window.scrollY !== 0
+        || window.scrollX !== 0
+        || document.documentElement.scrollTop !== 0
+        || document.body.scrollTop !== 0
+      ) {
         window.scrollTo(0, 0);
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
       }
-    }, 60);
+    };
+    mobileViewportResetTimers.push(setTimeout(resetOnce, 60));
+    mobileViewportResetTimers.push(setTimeout(resetOnce, 280));
   }
 
   function getLedgerCatKey(c) {
@@ -4191,7 +4449,9 @@ export function createLedgerUI(deps) {
               : `<span class="ledger-due-badge soon">${diff} 天後到期</span>`);
           const instBadge = e.repeatMaxCount
             ? `<span class="ledger-meta-tag">${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期</span>`
-            : '';
+            : (e.repeatCurrentIndex != null
+                ? `<span class="ledger-meta-tag">第 ${e.repeatCurrentIndex} 期</span>`
+                : '');
           const notePreview = (e.notes || '').split('\n')[0].trim();
           const sign = e.entryType === 'income' ? '+' : '-';
           return `
@@ -4334,8 +4594,11 @@ export function createLedgerUI(deps) {
               const firstNote = (e.notes || '').split('\n')[0].trim();
               const sign = e.entryType === 'income' ? '+' : '-';
               const isPlanned = e.status === 'planned';
+              const repeatSuffix = e.repeatMaxCount
+                ? ` ${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期`
+                : (e.repeatCurrentIndex != null ? ` 第${e.repeatCurrentIndex}期` : '');
               const repeatText = e.repeatRule && e.repeatRule !== 'none'
-                ? `${REPEAT_LABELS[e.repeatRule] || e.repeatRule}${e.repeatMaxCount ? ` ${e.repeatCurrentIndex || 1}/${e.repeatMaxCount}期` : ''}`
+                ? `${REPEAT_LABELS[e.repeatRule] || e.repeatRule}${repeatSuffix}`
                 : '';
               return `
                 <div class="ledger-row${isPlanned ? ' is-planned' : ''}" data-entry-id="${e.id}">
@@ -4447,7 +4710,15 @@ export function createLedgerUI(deps) {
       desktopPill.classList.toggle('hidden', !showSummary);
     }
     if (mobileBar) {
-      mobileBar.textContent = sumText;
+      const isEmptySummary = !res.entries || res.entries.length === 0 || sumText === '本區間尚無紀錄' || sumText === '本區間尚無支出紀錄';
+      mobileBar.classList.toggle('is-empty', isEmptySummary);
+      mobileBar.innerHTML = `
+        <span class="ledger-mobile-summary-text">${escapeHtml(sumText)}</span>
+        <span class="ledger-mobile-summary-report-hint${isEmptySummary ? ' is-muted' : ''}">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>${isEmptySummary ? '報表 ›' : '報表'}</span>
+        </span>
+      `;
       mobileBar.classList.toggle('hidden', !showSummary);
     }
 
@@ -4457,6 +4728,7 @@ export function createLedgerUI(deps) {
     renderReminders(res.dueReminders, res.todayStr);
     renderEntriesList(res);
     if (state.filterSheetOpen) syncFilterSheetUI();
+    if (typeof onLedgerDataChanged === 'function') onLedgerDataChanged();
   }
 
   async function init(targetEl) {
@@ -4495,6 +4767,13 @@ export function createLedgerUI(deps) {
     isInitialized: () => state.initialized,
     openNewEntry: () => {
       if (state.initialized) openDrawer(null);
-    }
+    },
+    getFilterContext: () => ({
+      range: state.range || 'monthly',
+      anchorDate: getAnchor(),
+      dateFrom: state.dateFrom || null,
+      dateTo: state.dateTo || null,
+      currency: state.currency || 'all'
+    })
   };
 }

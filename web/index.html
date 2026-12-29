@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=78">
-  <link rel="icon" href="./icons/favicon.svg?v=78" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=78">
-  <link rel="stylesheet" href="./css/app.css?v=78">
+  <link rel="manifest" href="./manifest.webmanifest?v=86">
+  <link rel="icon" href="./icons/favicon.svg?v=86" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=86">
+  <link rel="stylesheet" href="./css/app.css?v=86">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -372,7 +372,8 @@
               <button type="button" class="btn sm" id="btnToggleManualLog">+ 補記耗時</button>
             </div>
             <div class="manual-log-form hidden" id="manualLogForm">
-              <input type="date" id="manualLogDate" title="補記歸屬日期">
+              <input type="hidden" id="manualLogDate">
+              <button type="button" id="btnManualLogDate" class="schedule-trigger manual-log-date-btn" title="補記歸屬日期"></button>
               <input type="number" id="manualLogMins" min="1" max="1440" placeholder="分鐘（如 60）">
               <span style="font-size:12px;color:#646e82;white-space:nowrap;">分鐘</span>
               <button type="button" class="btn primary sm" id="btnSubmitManualLog">記錄</button>
@@ -653,9 +654,13 @@
             <input type="checkbox" id="setShowLedgerSummaryBar" checked>
             <span>帳本清單頂部顯示收支統計</span>
           </label>
-          <label class="inline-check-label setting-sub-check" id="ledgerSummaryExpenseOnlyWrap">
+          <label class="inline-check-label" id="ledgerSummaryExpenseOnlyWrap" style="margin-bottom:6px;">
             <input type="checkbox" id="setLedgerSummaryExpenseOnly">
-            <span>僅顯示支出</span>
+            <span>統計與報表僅顯示支出</span>
+          </label>
+          <label class="inline-check-label" style="margin-bottom:6px;">
+            <input type="checkbox" id="setLedgerReportShowAmount" checked>
+            <span>報表顯示金額</span>
           </label>
           <div class="setting-row" style="flex-wrap:wrap;">
             <div class="field-row" style="flex-wrap:wrap;">
@@ -1110,8 +1115,12 @@
       <div class="modal-header stats-modal-header">
         <h3 id="statsModalTitle">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          統計報表
+          <span>統計報表</span>
         </h3>
+        <div class="stats-domain-tabs" id="statsDomainTabs" role="tablist" aria-label="報表模組切換">
+          <button type="button" class="stats-domain-tab active" data-stats-domain="tasks" role="tab" aria-selected="true">任務</button>
+          <button type="button" class="stats-domain-tab" data-stats-domain="ledger" role="tab" aria-selected="false">記帳</button>
+        </div>
         <div class="stats-main-tabs" id="statsMainTabs" role="tablist" aria-label="報表檢視模式">
           <button type="button" class="stats-main-tab active" data-stats-section="overview" role="tab" aria-selected="true">總覽</button>
           <button type="button" class="stats-main-tab" data-stats-section="custom" role="tab" aria-selected="false">自訂分析</button>
@@ -1121,6 +1130,7 @@
         </button>
       </div>
       <div class="stats-modal-body" id="statsModalBody">
+        <div id="taskStatsRoot">
         <!-- Range & Date Controls (shared between Overview & Custom Analysis) -->
         <div class="stats-toolbar">
           <div class="stats-range-tabs" id="statsRangeTabs">
@@ -1341,6 +1351,8 @@
             </section>
           </div>
         </div>
+        </div>
+        <div id="ledgerStatsRoot" class="hidden"></div>
       </div>
     </div>
   </div>
@@ -1401,6 +1413,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=78"></script>
+  <script type="module" src="./js/app.js?v=86"></script>
 </body>
 </html>

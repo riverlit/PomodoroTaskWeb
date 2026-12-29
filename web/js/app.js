@@ -10,6 +10,8 @@ import { playSoundSlot, stopSound, unlockAudio } from './sound.js';
 import { requestNotificationPermission } from './mobile-bridge.js';
 import * as statsCharts from './stats-charts.js';
 import { createStatsUI } from './stats-ui.js';
+import * as ledgerStatsCharts from './ledger-stats-charts.js';
+import { createLedgerStatsUI } from './ledger-stats-ui.js';
 import { createLedgerUI } from './ledger-ui.js';
 import { openColorPickerPopover, closeColorPickerPopover, normalizeHexColor } from './color-picker.js';
 
@@ -93,6 +95,30 @@ function persistDismissedQualitySessionId(sid) {
 let pendingSoundSlot = null;
 let pendingImportMode = 'merge';
 let detailNotesReadonly = false;
+let detailNotesReadonlyTimer = null;
+let mobileBottomNavSuppressUntil = 0;
+let mobileViewportResetTimers = [];
+
+function blurActiveInside(containerEl) {
+  const active = document.activeElement;
+  if (active && containerEl && containerEl.contains(active) && typeof active.blur === 'function') {
+    active.blur();
+  }
+}
+
+function nudgeDrawerBodyScroll(drawerEl) {
+  if (!drawerEl || typeof requestAnimationFrame !== 'function') return;
+  const bodyEl = drawerEl.querySelector('.drawer-body');
+  if (!bodyEl) return;
+  requestAnimationFrame(() => {
+    const top = bodyEl.scrollTop;
+    bodyEl.scrollTop = top;
+  });
+}
+
+function suppressBottomNavClicks(ms = 360) {
+  mobileBottomNavSuppressUntil = Math.max(mobileBottomNavSuppressUntil, Date.now() + ms);
+}
 
 function linkifyNotesHtml(rawText) {
   const text = String(rawText || '');
@@ -128,25 +154,61 @@ function linkifyNotesHtml(rawText) {
   return out;
 }
 
-function setDetailNotesReadonly(isReadonly) {
+function setDetailNotesReadonly(isReadonly, opts = {}) {
+  if (detailNotesReadonlyTimer) {
+    clearTimeout(detailNotesReadonlyTimer);
+    detailNotesReadonlyTimer = null;
+  }
   detailNotesReadonly = Boolean(isReadonly);
+  const drawerEl = document.getElementById('detailDrawer');
   const notesEl = document.getElementById('detailNotes');
   const readonlyEl = document.getElementById('detailNotesReadonly');
   const toggleBtn = document.getElementById('btnToggleDetailNotesReadonly');
   const clearBtn = document.getElementById('btnClearDetailNotes');
 
   if (detailNotesReadonly) {
-    if (readonlyEl && notesEl) {
-      readonlyEl.innerHTML = linkifyNotesHtml(notesEl.value);
-      readonlyEl.classList.remove('hidden');
-    }
-    notesEl?.classList.add('hidden');
     if (toggleBtn) {
       toggleBtn.textContent = '[回編輯]';
       toggleBtn.classList.add('is-readonly');
       toggleBtn.title = '切回編輯模式';
     }
     if (clearBtn) clearBtn.disabled = true;
+    if (readonlyEl && notesEl) {
+      readonlyEl.innerHTML = linkifyNotesHtml(notesEl.value);
+    }
+
+    const active = document.activeElement;
+    const activeTag = active ? String(active.tagName || '').toUpperCase() : '';
+    const wasFocused = Boolean(
+      active
+      && drawerEl
+      && drawerEl.contains(active)
+      && (active === notesEl || activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT')
+    );
+
+    const commitReadonlyDom = () => {
+      if (!detailNotesReadonly) return;
+      if (readonlyEl && notesEl) {
+        readonlyEl.innerHTML = linkifyNotesHtml(notesEl.value);
+        readonlyEl.classList.remove('hidden');
+      }
+      notesEl?.classList.add('hidden');
+      if (window.innerWidth <= 900) {
+        resetMobileViewportScrollSoon();
+        nudgeDrawerBodyScroll(drawerEl);
+      }
+    };
+
+    if (wasFocused && opts.deferHideIfFocused) {
+      if (typeof active.blur === 'function') active.blur();
+      resetMobileViewportScrollSoon();
+      detailNotesReadonlyTimer = setTimeout(() => {
+        detailNotesReadonlyTimer = null;
+        commitReadonlyDom();
+      }, 120);
+    } else {
+      commitReadonlyDom();
+    }
   } else {
     readonlyEl?.classList.add('hidden');
     notesEl?.classList.remove('hidden');
@@ -308,7 +370,10 @@ function renderScheduleButton(btnEl, sched) {
 function closeSchedulePopover() {
   const pop = document.getElementById('schedulePopover');
   const backdrop = document.getElementById('popoverBackdrop');
-  if (pop) pop.classList.add('hidden');
+  if (pop) {
+    pop.classList.add('hidden');
+    pop.classList.remove('is-ledger-theme');
+  }
   if (backdrop) backdrop.classList.add('hidden');
   activePopoverCallback = null;
 }
@@ -341,6 +406,7 @@ function openSchedulePopover(anchorBtn, currentSched, onApply, options = {}) {
   };
 
   renderSchedulePopover();
+  pop.classList.toggle('is-ledger-theme', options.theme === 'ledger');
   pop.classList.remove('hidden');
 
   if (window.innerWidth <= 900) {
@@ -2441,16 +2507,25 @@ async function openDetailDrawer(taskId) {
 }
 
 function closeDetailDrawer() {
+  if (detailNotesReadonlyTimer) {
+    clearTimeout(detailNotesReadonlyTimer);
+    detailNotesReadonlyTimer = null;
+  }
+  const drawer = document.getElementById('detailDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  blurActiveInside(drawer);
   selectedTaskId = null;
   drawerMode = 'edit';
   detailInitialSnapshot = null;
-  const drawer = document.getElementById('detailDrawer');
-  const backdrop = document.getElementById('drawerBackdrop');
   drawer.style.transform = '';
   drawer.classList.remove('sheet-dragging');
   backdrop.style.opacity = '';
   drawer.classList.add('hidden');
   backdrop.classList.add('hidden');
+  if (window.innerWidth <= 900) {
+    resetMobileViewportScrollSoon();
+    suppressBottomNavClicks(360);
+  }
   renderTaskList();
 }
 
@@ -2485,14 +2560,6 @@ function syncLongBreakInputsDisabled() {
   if (intEl) intEl.disabled = !enabled;
 }
 
-function syncLedgerSummarySubOption() {
-  const showChecked = document.getElementById('setShowLedgerSummaryBar')?.checked !== false;
-  const wrap = document.getElementById('ledgerSummaryExpenseOnlyWrap');
-  const expEl = document.getElementById('setLedgerSummaryExpenseOnly');
-  if (wrap) wrap.classList.toggle('hidden', !showChecked);
-  if (expEl) expEl.disabled = !showChecked;
-}
-
 function syncSettingsModalFields() {
   applyDeviceSettingsVisibility();
   if (!pomoSettings) return;
@@ -2521,7 +2588,8 @@ function syncSettingsModalFields() {
   if (showSumEl) showSumEl.checked = pomoSettings.showLedgerSummaryBar !== false;
   const expOnlyEl = document.getElementById('setLedgerSummaryExpenseOnly');
   if (expOnlyEl) expOnlyEl.checked = Boolean(pomoSettings.ledgerSummaryExpenseOnly);
-  syncLedgerSummarySubOption();
+  const showAmtEl = document.getElementById('setLedgerReportShowAmount');
+  if (showAmtEl) showAmtEl.checked = pomoSettings.ledgerReportShowAmount !== false;
   const defCur = (pomoSettings.defaultCurrency || 'NTD').toUpperCase();
   const defCurSel = document.getElementById('setDefaultCurrency');
   const defCurCustom = document.getElementById('setDefaultCurrencyCustom');
@@ -2597,6 +2665,9 @@ function collectSettingsFromModal() {
     ledgerSummaryExpenseOnly: document.getElementById('setLedgerSummaryExpenseOnly')
       ? document.getElementById('setLedgerSummaryExpenseOnly').checked
       : Boolean(pomoSettings.ledgerSummaryExpenseOnly),
+    ledgerReportShowAmount: document.getElementById('setLedgerReportShowAmount')
+      ? document.getElementById('setLedgerReportShowAmount').checked
+      : (pomoSettings.ledgerReportShowAmount !== false),
     defaultCurrency: (() => {
       const sel = document.getElementById('setDefaultCurrency');
       const custom = document.getElementById('setDefaultCurrencyCustom');
@@ -2626,11 +2697,27 @@ let catConfirmResolve = null;
 let catConfirmBound = false;
 
 function resetMobileViewportScrollSoon() {
-  setTimeout(() => {
-    if (window.scrollY !== 0 || window.scrollX !== 0) {
+  if (mobileViewportResetTimers.length) {
+    for (const tid of mobileViewportResetTimers) clearTimeout(tid);
+    mobileViewportResetTimers = [];
+  }
+  const resetOnce = () => {
+    const active = document.activeElement;
+    const tag = active ? String(active.tagName || '').toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (
+      window.scrollY !== 0
+      || window.scrollX !== 0
+      || document.documentElement.scrollTop !== 0
+      || document.body.scrollTop !== 0
+    ) {
       window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
     }
-  }, 60);
+  };
+  mobileViewportResetTimers.push(setTimeout(resetOnce, 60));
+  mobileViewportResetTimers.push(setTimeout(resetOnce, 280));
 }
 
 function finishCatManageConfirm(result) {
@@ -3428,6 +3515,9 @@ function wireEvents() {
       }
     } else if (tab === 'timer') {
       setFiltersOpen(false);
+      if (mobileOverviewDomain === 'ledger') {
+        ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+      }
     }
   };
 
@@ -3437,15 +3527,14 @@ function wireEvents() {
   });
 
   document.querySelectorAll('#mobileBottomNav .mobile-tab-btn[data-mobile-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab));
+    btn.addEventListener('click', () => {
+      if (Date.now() < mobileBottomNavSuppressUntil) return;
+      setMobileTab(btn.dataset.mobileTab);
+    });
   });
 
   filterTabBtn?.addEventListener('click', () => {
     setFiltersOpen(!isMobileFilterDrawerOpen());
-  });
-
-  document.getElementById('setShowLedgerSummaryBar')?.addEventListener('change', () => {
-    syncLedgerSummarySubOption();
   });
 
   document.getElementById('setDefaultCurrency')?.addEventListener('change', (e) => {
@@ -3975,6 +4064,10 @@ function wireEvents() {
   });
 
   // Detail Drawer actions
+  let detailActionBusy = false;
+  ['detailTitle', 'detailRefCode', 'detailEst', 'detailWorkMin', 'detailRepeatInterval', 'detailNotes'].forEach((fid) => {
+    document.getElementById(fid)?.addEventListener('blur', resetMobileViewportScrollSoon);
+  });
   document.getElementById('btnCloseDrawer').addEventListener('click', requestCloseDetailDrawer);
   document.getElementById('detailRepeatRule').addEventListener('change', syncRepeatIntervalVisibility);
   document.getElementById('detailEst').addEventListener('input', () => {
@@ -3984,14 +4077,34 @@ function wireEvents() {
   wireDetailEstTouchPicker();
   document.getElementById('setLongBreakEnabled')?.addEventListener('change', syncLongBreakInputsDisabled);
   const getDefaultManualLogDate = () => todayStr();
+  const setManualLogDate = (ymd) => {
+    const clean = (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) ? ymd : todayStr();
+    const inputEl = document.getElementById('manualLogDate');
+    if (inputEl) inputEl.value = clean;
+    renderScheduleButton(document.getElementById('btnManualLogDate'), { type: 'day', date: clean });
+  };
+
+  document.getElementById('btnManualLogDate')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    blurActiveInside(document.getElementById('detailDrawer'));
+    const curYmd = (document.getElementById('manualLogDate')?.value || '').trim() || todayStr();
+    openSchedulePopover(
+      e.currentTarget,
+      { type: 'day', date: curYmd },
+      (picked) => {
+        setManualLogDate(picked && picked.type === 'day' && picked.date ? picked.date : todayStr());
+      },
+      { dayOnly: true, footerNoneLabel: '設為今天' }
+    );
+  });
+  document.getElementById('manualLogMins')?.addEventListener('blur', resetMobileViewportScrollSoon);
 
   document.getElementById('btnToggleManualLog').addEventListener('click', () => {
     const form = document.getElementById('manualLogForm');
     form.classList.toggle('hidden');
     if (!form.classList.contains('hidden')) {
-      const task = tasks.find((t) => t.id === selectedTaskId) || null;
-      const dateInput = document.getElementById('manualLogDate');
-      if (dateInput) dateInput.value = getDefaultManualLogDate(task);
+      const task = findLoadedTask(selectedTaskId);
+      setManualLogDate(getDefaultManualLogDate(task));
       document.getElementById('manualLogMins').focus();
     }
   });
@@ -4004,10 +4117,12 @@ function wireEvents() {
       return;
     }
     const logDate = (document.getElementById('manualLogDate')?.value || '').trim();
+    blurActiveInside(document.getElementById('detailDrawer'));
     try {
       await db.addManualSession(selectedTaskId, mins, logDate || null);
       document.getElementById('manualLogMins').value = '';
       document.getElementById('manualLogForm').classList.add('hidden');
+      resetMobileViewportScrollSoon();
       await loadDetailSessions(selectedTaskId);
       await refreshTasks();
       showToast(`已補記耗時 ${mins} 分鐘 🕒`);
@@ -4051,11 +4166,14 @@ function wireEvents() {
   };
 
   document.getElementById('btnSaveAsNewTask').addEventListener('click', async () => {
+    if (detailActionBusy) return;
     const formInput = collectDetailFormInput();
     if (!formInput.title) {
       showToast('任務名稱不可空白');
       return;
     }
+    blurActiveInside(document.getElementById('detailDrawer'));
+    detailActionBusy = true;
     try {
       const created = await db.createTask(formInput);
       closeDetailDrawer();
@@ -4063,17 +4181,22 @@ function wireEvents() {
       showToast(`已另存新任務「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
     } catch (err) {
       showToast(String(err.message || err));
+    } finally {
+      detailActionBusy = false;
     }
   });
 
   document.getElementById('btnSaveDetail').addEventListener('click', async () => {
+    if (detailActionBusy) return;
     const formInput = collectDetailFormInput();
     if (!formInput.title) {
       showToast('任務名稱不可空白');
       return;
     }
+    blurActiveInside(document.getElementById('detailDrawer'));
     if (drawerMode === 'copy' || drawerMode === 'create') {
       const isCreate = drawerMode === 'create';
+      detailActionBusy = true;
       try {
         const created = await db.createTask(formInput);
         closeDetailDrawer();
@@ -4082,6 +4205,8 @@ function wireEvents() {
         showToast(`${prefix}「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
       } catch (err) {
         showToast(String(err.message || err));
+      } finally {
+        detailActionBusy = false;
       }
       return;
     }
@@ -4103,6 +4228,7 @@ function wireEvents() {
       refCode: origTask.refCode || null
     } : null;
 
+    detailActionBusy = true;
     try {
       const updated = await db.updateTask({
         id: selectedTaskId,
@@ -4137,6 +4263,8 @@ function wireEvents() {
       }
     } catch (err) {
       showToast(String(err.message || err));
+    } finally {
+      detailActionBusy = false;
     }
   });
 
@@ -4148,7 +4276,7 @@ function wireEvents() {
       return;
     }
     const next = !detailNotesReadonly;
-    setDetailNotesReadonly(next);
+    setDetailNotesReadonly(next, { deferHideIfFocused: true });
     if (!next) {
       notesEl?.focus();
     }
@@ -4251,22 +4379,23 @@ function wireEvents() {
     }
   });
 
-  let deleteConfirmPending = false;
   const delBtn = document.getElementById('btnDeleteTask');
   delBtn.addEventListener('click', async () => {
-    if (selectedTaskId === null) return;
-    if (!deleteConfirmPending) {
-      deleteConfirmPending = true;
-      delBtn.textContent = '確定刪除？';
-      setTimeout(() => {
-        deleteConfirmPending = false;
-        delBtn.textContent = '🗑 刪除';
-      }, 3000);
-      return;
-    }
-    deleteConfirmPending = false;
-    delBtn.textContent = '🗑 刪除';
+    if (selectedTaskId === null || detailActionBusy) return;
     const delId = selectedTaskId;
+    const task = findLoadedTask(delId);
+    blurActiveInside(document.getElementById('detailDrawer'));
+    const ok = await openCatManageConfirm({
+      message: task
+        ? `確定要刪除任務「${task.title}」嗎？刪除後將無法復原。`
+        : '確定要刪除此任務嗎？刪除後將無法復原。',
+      backLabel: '取消',
+      okLabel: '確認刪除',
+      okClass: 'danger',
+      theme: 'tasks'
+    });
+    if (!ok || selectedTaskId !== delId || detailActionBusy) return;
+    detailActionBusy = true;
     try {
       await db.deleteTask(delId);
       await timer.handleTaskDeleted(delId);
@@ -4275,6 +4404,8 @@ function wireEvents() {
       showToast('已刪除任務');
     } catch (err) {
       showToast(String(err.message || err));
+    } finally {
+      detailActionBusy = false;
     }
   });
 
@@ -4388,6 +4519,9 @@ function wireEvents() {
     stopSound();
     await refreshTasks();
     await ledgerUI.refresh();
+    ledgerStatsUI.invalidateSnapshot();
+    if (ledgerStatsUI.isOpen()) await ledgerStatsUI.refreshIfOpen();
+    else if (mobileOverviewDomain === 'ledger') await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
     renderPomodoro();
     showToast('已儲存設定');
   });
@@ -4641,6 +4775,9 @@ function wireEvents() {
       await refreshCategories();
       await refreshTasks();
       await ledgerUI.refresh();
+      ledgerStatsUI.invalidateSnapshot();
+      if (ledgerStatsUI.isOpen()) await ledgerStatsUI.refreshIfOpen();
+      else if (mobileOverviewDomain === 'ledger') await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
       document.getElementById('exportModal').classList.add('hidden');
       const modeLabel = pendingImportMode === 'overwrite' ? '覆蓋還原' : '合併匯入';
       const ledgerPart = (res.ledgerEntriesAdded || res.ledgerCategoriesAdded)
@@ -5177,6 +5314,92 @@ function wireEvents() {
 }
 
 // ---------- Phase 5.1–5.3 / v2.2.0: Statistics & Custom Analysis UI (extracted to stats-ui.js) ----------
+const MOBILE_OVERVIEW_DOMAIN_KEY = 'ptw_mobile_overview_domain_v1';
+let activeStatsDomain = 'tasks'; // 'tasks' | 'ledger'
+let mobileTaskOverviewOverride = null; // null | { range, anchorDate }
+let mobileLedgerOverviewOverride = null; // null | { range, anchorDate }
+let mobileOverviewDomain = (() => {
+  try {
+    return localStorage.getItem(MOBILE_OVERVIEW_DOMAIN_KEY) === 'ledger' ? 'ledger' : 'tasks';
+  } catch {
+    return 'tasks';
+  }
+})();
+
+function setMobileOverviewDomain(nextDom) {
+  mobileOverviewDomain = nextDom === 'ledger' ? 'ledger' : 'tasks';
+  try {
+    localStorage.setItem(MOBILE_OVERVIEW_DOMAIN_KEY, mobileOverviewDomain);
+  } catch {}
+}
+
+function openMobileOverviewRangePicker(anchorBtn, domain) {
+  const isLedger = domain === 'ledger';
+  const curCtx = isLedger
+    ? (mobileLedgerOverviewOverride || ledgerUI.getFilterContext() || { range: 'monthly', anchorDate: todayStr() })
+    : (mobileTaskOverviewOverride || { range: currentRange, anchorDate });
+  const r = curCtx.range || (isLedger ? 'monthly' : 'daily');
+  const a = curCtx.anchorDate || todayStr();
+
+  let currentSched;
+  if (r === 'daily') currentSched = { type: 'day', date: a };
+  else if (r === 'weekly') currentSched = { type: 'week', date: mondayOfYmd(a) };
+  else if (r === 'monthly') currentSched = { type: 'month', date: a.slice(0, 7) };
+  else if (r === 'yearly') currentSched = { type: 'year', date: a.slice(0, 4) };
+  else currentSched = { type: 'none', date: null };
+
+  openSchedulePopover(
+    anchorBtn,
+    currentSched,
+    async (picked) => {
+      let nextOverride;
+      if (picked.type === 'day') nextOverride = { range: 'daily', anchorDate: picked.date };
+      else if (picked.type === 'week') nextOverride = { range: 'weekly', anchorDate: picked.date };
+      else if (picked.type === 'month') nextOverride = { range: 'monthly', anchorDate: `${picked.date}-01` };
+      else if (picked.type === 'year') nextOverride = { range: 'yearly', anchorDate: `${picked.date}-01-01` };
+      else nextOverride = { range: 'all', anchorDate: a };
+
+      if (isLedger) {
+        mobileLedgerOverviewOverride = nextOverride;
+        await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+      } else {
+        mobileTaskOverviewOverride = nextOverride;
+        const snap = await ensureStatsSnapshot(false);
+        statsUI.renderMobileStatsOverview(snap);
+      }
+    },
+    {
+      noneLabel: '全部',
+      footerNoneLabel: '顯示全部',
+      theme: isLedger ? 'ledger' : 'tasks'
+    }
+  );
+}
+
+function syncStatsDomainChrome(domain) {
+  activeStatsDomain = domain === 'ledger' ? 'ledger' : 'tasks';
+  const isLedger = activeStatsDomain === 'ledger';
+  document.getElementById('taskStatsRoot')?.classList.toggle('hidden', isLedger);
+  document.getElementById('ledgerStatsRoot')?.classList.toggle('hidden', !isLedger);
+  document.getElementById('statsModalCard')?.classList.toggle('is-ledger-stats', isLedger);
+  document.querySelectorAll('#statsDomainTabs [data-stats-domain]').forEach((btn) => {
+    const act = btn.dataset.statsDomain === activeStatsDomain;
+    btn.classList.toggle('active', act);
+    btn.setAttribute('aria-selected', act ? 'true' : 'false');
+  });
+}
+
+async function openLedgerStatsModal(initialSection = 'overview', opts = {}) {
+  syncStatsDomainChrome('ledger');
+  await ledgerStatsUI.openModal(initialSection, opts);
+}
+
+async function openTaskStatsModal(initialSection = 'overview', opts = {}) {
+  ledgerStatsUI.closeModal();
+  syncStatsDomainChrome('tasks');
+  await statsUI.openStatsModal(initialSection, opts);
+}
+
 const statsUI = createStatsUI({
   statsCharts,
   fetchStatsSnapshot: () => db.getStatsSnapshot(),
@@ -5186,6 +5409,22 @@ const statsUI = createStatsUI({
   getDayStartHour: () => (pomoSettings ? pomoSettings.dayStartHour : 0),
   escapeHtml,
   showToast,
+  onOpenStatsButton: () => {
+    if (ledgerUI.isActive()) openLedgerStatsModal('overview');
+    else openTaskStatsModal('overview');
+  },
+  getMobileOverviewDomain: () => mobileOverviewDomain,
+  setMobileOverviewDomain,
+  getMobileTaskOverviewRange: () => mobileTaskOverviewOverride,
+  onOpenMobileOverviewRangePicker: (btnEl, domain) => openMobileOverviewRangePicker(btnEl, domain),
+  renderMobileLedgerOverview: (cardEl) => ledgerStatsUI.renderMobileLedgerOverview(cardEl),
+  onOpenLedgerStats: (sec, opts) => openLedgerStatsModal(sec || 'overview', opts || {}),
+  onOpenTaskStatsFromOverview: (sec) => openTaskStatsModal(sec || 'overview', mobileTaskOverviewOverride ? { overrideWindow: mobileTaskOverviewOverride } : {}),
+  isStatsDomainTasks: () => activeStatsDomain === 'tasks',
+  onStatsModalClosed: () => {
+    ledgerStatsUI.closeModal();
+    activeStatsDomain = 'tasks';
+  },
   onSnapshotRefreshed: (snap) => {
     if (!snap) return;
     const daily = statsCharts.computeStatsData({
@@ -5211,17 +5450,59 @@ const ledgerUI = createLedgerUI({
   getTodayStr: () => todayStr(),
   escapeHtml,
   showToast,
+  confirmAction: (opts) => openCatManageConfirm({ theme: 'ledger', ...opts }),
+  onDrawerClosed: () => suppressBottomNavClicks(360),
+  onOpenLedgerStats: (sec) => openLedgerStatsModal(sec || 'overview'),
+  onLedgerDataChanged: () => {
+    ledgerStatsUI.invalidateSnapshot();
+    if (ledgerStatsUI.isOpen()) {
+      ledgerStatsUI.refreshIfOpen();
+    } else if (mobileOverviewDomain === 'ledger') {
+      ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+    }
+  }
+});
+
+// ---------- Phase 6.2: Independent Ledger Stats UI (extracted to ledger-stats-ui.js) ----------
+const ledgerStatsUI = createLedgerStatsUI({
+  ledgerCharts: ledgerStatsCharts,
+  fetchLedgerSnapshot: () => db.getLedgerStatsSnapshot(),
+  getLedgerContext: () => ledgerUI.getFilterContext(),
+  getMobileLedgerOverviewRange: () => mobileLedgerOverviewOverride,
+  getSettings: () => pomoSettings,
+  getTodayStr: () => todayStr(),
+  escapeHtml,
+  showToast,
   confirmAction: (opts) => openCatManageConfirm({ theme: 'ledger', ...opts })
 });
 
 const ensureStatsSnapshot = (forceReload = false) => statsUI.ensureStatsSnapshot(forceReload);
 const renderDetailHashTagSuggestions = () => statsUI.renderDetailHashTagSuggestions();
 const refreshStatsViews = () => statsUI.refreshStatsViews();
-const openStatsModal = (initialSection = 'overview') => statsUI.openStatsModal(initialSection);
+const openStatsModal = (initialSection = 'overview') => openTaskStatsModal(initialSection);
 const closeStatsModal = () => statsUI.closeStatsModal();
 
 function wireStatsEvents() {
   statsUI.wireStatsEvents();
+
+  // Domain switcher (任務 | 記帳) in Stats Modal header
+  document.getElementById('statsDomainTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stats-domain]');
+    if (!btn) return;
+    const nextDom = btn.dataset.statsDomain === 'ledger' ? 'ledger' : 'tasks';
+    if (nextDom === activeStatsDomain) return;
+    const currentSec = document.querySelector('#statsMainTabs .stats-main-tab.active')?.dataset.statsSection || 'overview';
+    if (nextDom === 'ledger') openLedgerStatsModal(currentSec);
+    else openTaskStatsModal(currentSec);
+  });
+
+  // Main section tabs delegation when Ledger domain is active
+  document.getElementById('statsMainTabs')?.addEventListener('click', (e) => {
+    if (activeStatsDomain !== 'ledger') return;
+    const btn = e.target.closest('[data-stats-section]');
+    if (!btn) return;
+    ledgerStatsUI.setActiveSection(btn.dataset.statsSection);
+  });
 
   // Main search OR / AND toggle (desktop & mobile synced)
   const bindSearchModePills = (elId) => {
@@ -5379,6 +5660,9 @@ async function init() {
       await refreshCategories();
       await refreshTasks();
       await ledgerUI.refresh();
+      ledgerStatsUI.invalidateSnapshot();
+      if (ledgerStatsUI.isOpen()) await ledgerStatsUI.refreshIfOpen();
+      else if (mobileOverviewDomain === 'ledger') await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
     },
     onToast: (msg, opts) => showToast(msg, opts)
   });

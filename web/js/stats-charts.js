@@ -546,6 +546,7 @@ export function computeStatsData({
   const tagFocusSecs = new Map(); // tagKey -> seconds
   const tagDisplay = new Map();   // tagKey -> original casing
   let hasMultiTagInFocus = false;
+  let dedupTagFocusSecs = 0;
 
   for (const s of scopedSessions) {
     if (!isFocusSession(s)) continue;
@@ -573,6 +574,7 @@ export function computeStatsData({
 
     if (task && task.refCode) {
       const tags = extractHashTags(task.refCode);
+      if (tags.length > 0) dedupTagFocusSecs += secs;
       if (tags.length > 1 && secs > 0) hasMultiTagInFocus = true;
       for (const tag of tags) {
         const k = tag.toLowerCase();
@@ -590,6 +592,8 @@ export function computeStatsData({
   let completedTasks = 0;
   let totalTasks = 0;
   let hasMultiTagInTasks = false;
+  let dedupTagCompleted = 0;
+  let dedupTagTotal = 0;
 
   for (const t of scopedTasks) {
     if (!matchesTaskRange(t, win)) continue;
@@ -606,6 +610,10 @@ export function computeStatsData({
 
     if (t.refCode) {
       const tags = extractHashTags(t.refCode);
+      if (tags.length > 0) {
+        dedupTagTotal += 1;
+        if (t.isCompleted) dedupTagCompleted += 1;
+      }
       if (tags.length > 1) hasMultiTagInTasks = true;
       for (const tag of tags) {
         const k = tag.toLowerCase();
@@ -819,9 +827,9 @@ export function computeStatsData({
   }
 
   const tagCharts = {
-    focus: buildMetricList(tagRows, 'focus', 6),
-    completed: buildMetricList(tagRows, 'completed', 6),
-    total: buildMetricList(tagRows, 'total', 6),
+    focus: { ...buildMetricList(tagRows, 'focus', 6), dedupTotal: Math.round(dedupTagFocusSecs / 60) },
+    completed: { ...buildMetricList(tagRows, 'completed', 6), dedupTotal: dedupTagCompleted },
+    total: { ...buildMetricList(tagRows, 'total', 6), dedupTotal: dedupTagTotal },
     hasMultiTag: hasMultiTagInFocus || hasMultiTagInTasks
   };
 
@@ -1074,7 +1082,9 @@ export function renderDonutChartHTML({
   emptyText = '此區間尚無資料',
   emptyHint = '',
   footnote = '',
-  showDrillSlot = false
+  showDrillSlot = false,
+  centerTotal = null,
+  centerSubLabel = ''
 }) {
   if (!items.length || total <= 0) {
     return `
@@ -1124,10 +1134,10 @@ export function renderDonutChartHTML({
   const activeItem = activeIndex >= 0 && items[activeIndex] ? items[activeIndex] : null;
   const centerMain = activeItem
     ? formatMetricCenterValue(activeItem.value, metric)
-    : formatMetricCenterValue(total, metric);
+    : formatMetricCenterValue(centerTotal !== null ? centerTotal : total, metric);
   const centerSub = activeItem
     ? activeItem.name
-    : (metric === 'focus' ? '總投入時間' : metric === 'completed' ? '已完成筆數' : '全部筆數');
+    : (centerSubLabel || (metric === 'focus' ? '總投入時間' : metric === 'completed' ? '已完成筆數' : '全部筆數'));
   const centerPct = activeItem ? `${activeItem.percent}%` : '';
   const centerSubTitle = activeItem ? `${activeItem.name} (${activeItem.percent}%)` : centerSub;
 
@@ -1932,6 +1942,9 @@ export function computeCustomStatsData({
   const tagDisplay = new Map(selectedTagDisplay);
   const groupNameById = new Map(validGroups.map((g) => [g.id, g.displayName]));
   let hasMultiTag = false;
+  let dedupTagFocusSecs = 0;
+  let dedupTagCompleted = 0;
+  let dedupTagTotal = 0;
   const isAndCooccurrence = mode === 'and' && selectedTagSet.size > 0;
   const isCmbGroups = mode === 'cmb' && validGroups.length > 0;
 
@@ -1995,6 +2008,7 @@ export function computeCustomStatsData({
     catFocusSecs.set(catKey, (catFocusSecs.get(catKey) || 0) + secs);
 
     const bKeys = getTagBreakdownKeys(task);
+    if (bKeys.length > 0) dedupTagFocusSecs += secs;
     if (bKeys.length > 1 && secs > 0) hasMultiTag = true;
     for (const k of bKeys) {
       tagFocusSecs.set(k, (tagFocusSecs.get(k) || 0) + secs);
@@ -2015,6 +2029,10 @@ export function computeCustomStatsData({
     }
 
     const bKeys = getTagBreakdownKeys(t);
+    if (bKeys.length > 0) {
+      dedupTagTotal += 1;
+      if (t.isCompleted) dedupTagCompleted += 1;
+    }
     if (bKeys.length > 1) hasMultiTag = true;
     for (const k of bKeys) {
       tagTotal.set(k, (tagTotal.get(k) || 0) + 1);
@@ -2062,9 +2080,9 @@ export function computeCustomStatsData({
   }
   const tagTopLimit = (isCmbGroups || (selectedTagSet.size > 0 && mode === 'or')) ? null : 6;
   const tagCharts = {
-    focus: buildCustomMetricList(tagRows, 'focus', tagTopLimit, true),
-    completed: buildCustomMetricList(tagRows, 'completed', tagTopLimit, true),
-    total: buildCustomMetricList(tagRows, 'total', tagTopLimit, true),
+    focus: { ...buildCustomMetricList(tagRows, 'focus', tagTopLimit, true), dedupTotal: Math.round(dedupTagFocusSecs / 60) },
+    completed: { ...buildCustomMetricList(tagRows, 'completed', tagTopLimit, true), dedupTotal: dedupTagCompleted },
+    total: { ...buildCustomMetricList(tagRows, 'total', tagTopLimit, true), dedupTotal: dedupTagTotal },
     hasMultiTag,
     isAndCooccurrence,
     isCmbGroups

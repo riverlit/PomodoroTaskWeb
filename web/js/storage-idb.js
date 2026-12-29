@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   dayStartHour: 0, // 0..6
   showLedgerSummaryBar: true, // Phase 6.1 toggle ledger top summary bar
   ledgerSummaryExpenseOnly: false, // toggle expense-only in ledger top summary bar
+  ledgerReportShowAmount: true, // Phase 6.2 toggle showing amounts in ledger reports & overview card
   defaultCurrency: 'NTD', // Phase 6.1 ledger default currency
   // Mobile bridge settings
   iosShortcutEnabled: false,
@@ -423,6 +424,7 @@ export function sanitizeSettings(raw) {
   s.dayStartHour = clamp(Math.round(Number(s.dayStartHour) || 0), 0, 6);
   s.showLedgerSummaryBar = s.showLedgerSummaryBar !== false;
   s.ledgerSummaryExpenseOnly = Boolean(s.ledgerSummaryExpenseOnly);
+  s.ledgerReportShowAmount = s.ledgerReportShowAmount !== false;
   s.defaultCurrency = normalizeCurrencyCode(s.defaultCurrency);
   s.iosShortcutEnabled = Boolean(s.iosShortcutEnabled);
   s.iosShortcutName = (typeof s.iosShortcutName === 'string' && s.iosShortcutName.trim())
@@ -2728,6 +2730,21 @@ export async function getStatsSnapshot() {
 }
 
 /**
+ * Snapshot for Ledger (記帳本) statistics charts (Phase 6.2).
+ * Returns all non-deleted ledger categories and entries.
+ */
+export async function getLedgerStatsSnapshot() {
+  const [cats, entriesRaw] = await Promise.all([
+    listLedgerCategories(),
+    getAllFromStore('ledger_entries')
+  ]);
+  return {
+    categories: cats,
+    entries: entriesRaw.filter((e) => !e.deletedAt)
+  };
+}
+
+/**
  * Permanently wipe all local offline data in this browser without triggering cloud sync.
  * Clears IndexedDB (categories, tasks, sessions, settings) + deletes DB + clears app localStorage keys.
  */
@@ -2763,6 +2780,11 @@ export async function clearAllLocalData() {
     localStorage.removeItem('ptw_dismissed_quality_sid');
     localStorage.removeItem('ptw_custom_stats_presets_v1');
     localStorage.removeItem('ptw_custom_stats_state_v1');
+    localStorage.removeItem('ptw_ledger_custom_stats_presets_v1');
+    localStorage.removeItem('ptw_ledger_custom_stats_state_v1');
+    localStorage.removeItem('ptw_mobile_overview_domain_v1');
+    localStorage.removeItem('ptw_fx_rates_cache_v1');
+    localStorage.removeItem('ptw_fx_overrides_v1');
     localStorage.removeItem('ptw_ledger_view_state_v1');
   } catch (_) {}
 }
@@ -3398,7 +3420,9 @@ export async function updateLedgerEntry(input) {
   if (shouldSpawnNext) {
     const nextDate = computeNextLedgerDate(existing.entryDate, repeatRule, repeatInterval);
     if (nextDate) {
-      const nextIndex = (repeatCurrentIndex || 1) + 1;
+      const nextIndex = repeatCurrentIndex != null
+        ? (repeatCurrentIndex + 1)
+        : (repeatMaxCount != null ? 2 : null);
       const nextRec = {
         syncId: generateSyncId(),
         entryType,
@@ -3502,7 +3526,9 @@ export async function markLedgerEntryPaid(id, todayStr) {
   if (shouldSpawnNext) {
     const nextDate = computeNextLedgerDate(origDate, existing.repeatRule, existing.repeatInterval);
     if (nextDate) {
-      const nextIndex = (existing.repeatCurrentIndex || 1) + 1;
+      const nextIndex = existing.repeatCurrentIndex != null
+        ? (existing.repeatCurrentIndex + 1)
+        : (existing.repeatMaxCount != null ? 2 : null);
       const nextRec = {
         syncId: generateSyncId(),
         entryType: existing.entryType,
