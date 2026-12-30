@@ -4,6 +4,8 @@
  */
 
 import { MORANDI_PALETTE, openColorPickerPopover, closeColorPickerPopover, normalizeHexColor } from './color-picker.js';
+import { extractHashTags, resolveTagSuggestionList } from './stats-charts.js';
+import { createDateRangePicker } from './date-range-picker.js';
 
 const PRESET_CURRENCIES = ['NTD', 'JPY', 'USD', 'CNY', 'EUR', 'HKD'];
 const COLOR_SWATCHES = MORANDI_PALETTE.map((c) => c.hex);
@@ -450,6 +452,9 @@ export function createLedgerUI(deps) {
     if (!silent) refresh();
   }
 
+  let desktopLedgerDatePicker = null;
+  let mobileLedgerDatePicker = null;
+
   function syncDateRangeUI() {
     const hasRange = Boolean(state.dateFrom || state.dateTo);
     const customText = formatFilterDateRangeText(state.dateFrom, state.dateTo, true);
@@ -473,28 +478,8 @@ export function createLedgerUI(deps) {
     if (dtLabel) dtLabel.textContent = hasRange ? customText : '起訖';
     if (dtClear) dtClear.classList.toggle('hidden', !hasRange);
 
-    const pairs = [
-      ['lmDateFromBtn', 'lmDateFromClear', state.dateFrom, '起始日期'],
-      ['lmDateToBtn', 'lmDateToClear', state.dateTo, '結束日期'],
-      ['dtLdDateFromBtn', 'dtLdDateFromClear', state.dateFrom, '起始日期'],
-      ['dtLdDateToBtn', 'dtLdDateToClear', state.dateTo, '結束日期']
-    ];
-    for (const [bId, cId, val, ph] of pairs) {
-      const b = $(bId);
-      const c = $(cId);
-      if (b) {
-        b.textContent = val || ph;
-        b.classList.toggle('has-value', Boolean(val));
-      }
-      if (c) c.classList.toggle('hidden', !val);
-    }
-
-    const activePreset = hasRange
-      ? detectActiveDatePreset(state.dateFrom, state.dateTo, getTodayStr())
-      : (state.range === 'all' ? 'clear' : null);
-    document.querySelectorAll('#lmDateRangeSection [data-ldr-preset], #desktopLedgerDateRangePop [data-ldr-preset]').forEach((b) => {
-      b.classList.toggle('active', Boolean(activePreset) && b.dataset.ldrPreset === activePreset);
-    });
+    desktopLedgerDatePicker?.syncFromState();
+    mobileLedgerDatePicker?.syncFromState();
   }
 
   function buildCategoryHierarchy(kindFilter = null) {
@@ -639,27 +624,7 @@ export function createLedgerUI(deps) {
                 <span id="desktopLedgerDateRangeLabel">起訖</span>
                 <span class="desktop-dr-clear hidden" id="btnClearDesktopLedgerDateRange" role="button" aria-label="清除起訖日期" title="清除起訖日期">×</span>
               </button>
-              <div class="desktop-date-range-pop is-ledger-theme hidden" id="desktopLedgerDateRangePop" role="dialog" aria-label="記帳起訖日期篩選">
-                <div class="filter-date-range-title">日期區間篩選（覆蓋上方區間）</div>
-                <div class="filter-date-range-row">
-                  <div class="filter-date-input-box">
-                    <button type="button" class="filter-date-pick-btn" id="dtLdDateFromBtn">起始日期</button>
-                    <button type="button" class="filter-date-clear-btn hidden" id="dtLdDateFromClear" aria-label="清除起始日期" title="清除">×</button>
-                  </div>
-                  <span class="filter-date-sep" aria-hidden="true">～</span>
-                  <div class="filter-date-input-box">
-                    <button type="button" class="filter-date-pick-btn" id="dtLdDateToBtn">結束日期</button>
-                    <button type="button" class="filter-date-clear-btn hidden" id="dtLdDateToClear" aria-label="清除結束日期" title="清除">×</button>
-                  </div>
-                </div>
-                <div class="filter-date-presets">
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="last7">近 7 天</button>
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="last30">近 30 天</button>
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="thisMonth">本月</button>
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="lastMonth">上月</button>
-                  <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">全部</button>
-                </div>
-              </div>
+              <div class="desktop-date-range-pop is-ledger-theme hidden" id="desktopLedgerDateRangePop" role="dialog" aria-label="記帳起訖日期篩選"></div>
             </div>
           </div>
         </div>
@@ -861,7 +826,7 @@ export function createLedgerUI(deps) {
               <div id="ldNotesReadonly" class="detail-notes-readonly hidden" aria-label="備註唯讀檢視"></div>
             </div>
 
-            <div class="drawer-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
+            <div class="drawer-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>
           </div>
 
           <div class="drawer-footer">
@@ -928,26 +893,7 @@ export function createLedgerUI(deps) {
                 <span class="filter-collapse-val" id="lmDateRangeSummary">全部</span>
               </span>
             </button>
-            <div class="filter-collapse-body hidden" id="lmDateRangeBody">
-              <div class="filter-date-range-row">
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="lmDateFromBtn">起始日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="lmDateFromClear" aria-label="清除起始日期" title="清除">×</button>
-                </div>
-                <span class="filter-date-sep" aria-hidden="true">～</span>
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="lmDateToBtn">結束日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="lmDateToClear" aria-label="清除結束日期" title="清除">×</button>
-                </div>
-              </div>
-              <div class="filter-date-presets">
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="last7">近 7 天</button>
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="last30">近 30 天</button>
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="thisMonth">本月</button>
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="lastMonth">上月</button>
-                <button type="button" class="chip filter-preset-chip" data-ldr-preset="clear">全部</button>
-              </div>
-            </div>
+            <div class="filter-collapse-body hidden" id="lmDateRangeBody"></div>
           </div>
 
           <div class="filter-section filter-collapsible" id="lmTypeStatusSection">
@@ -1601,8 +1547,21 @@ export function createLedgerUI(deps) {
       closeCalcKeypad();
       openCategoryModal(state.drawerType);
     });
-    $('ldRefCode')?.addEventListener('input', () => {
+    const ldRefEl = $('ldRefCode');
+    ldRefEl?.addEventListener('input', () => {
+      clearTimeout(ldRefBlurTimer);
       renderDrawerTagSuggestions();
+    });
+    ldRefEl?.addEventListener('focus', () => {
+      clearTimeout(ldRefBlurTimer);
+      renderDrawerTagSuggestions();
+    });
+    ldRefEl?.addEventListener('blur', () => {
+      clearTimeout(ldRefBlurTimer);
+      ldRefBlurTimer = setTimeout(() => renderDrawerTagSuggestions(), 120);
+    });
+    $('ldTagSuggestRow')?.addEventListener('mousedown', (e) => {
+      if (e.target.closest('[data-insert-tag]')) e.preventDefault();
     });
 
     const ldAmtEl = $('ldAmount');
@@ -1851,12 +1810,26 @@ export function createLedgerUI(deps) {
     // Mobile Filter Sheet
     $('btnCloseLedgerFilterSheet').addEventListener('click', closeFilterSheet);
     $('ledgerFilterSheetBackdrop').addEventListener('click', closeFilterSheet);
-    $('lmSearchInput').addEventListener('input', (e) => {
+    let lmSearchBlurTimer = null;
+    const lmSearchEl = $('lmSearchInput');
+    lmSearchEl.addEventListener('input', (e) => {
+      clearTimeout(lmSearchBlurTimer);
       state.search = e.target.value;
       $('btnClearLmSearch').classList.toggle('hidden', !state.search.trim());
       syncFilterSheetUI();
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => refresh(), 160);
+    });
+    lmSearchEl.addEventListener('focus', () => {
+      clearTimeout(lmSearchBlurTimer);
+      syncFilterSheetUI();
+    });
+    lmSearchEl.addEventListener('blur', () => {
+      clearTimeout(lmSearchBlurTimer);
+      lmSearchBlurTimer = setTimeout(() => syncFilterSheetUI(), 120);
+    });
+    $('lmTagChips')?.addEventListener('mousedown', (e) => {
+      if (e.target.closest('[data-lm-tag]')) e.preventDefault();
     });
     $('btnClearLmSearch').addEventListener('click', () => {
       state.search = '';
@@ -1916,33 +1889,63 @@ export function createLedgerUI(deps) {
     });
     $('btnToggleLmDateRange')?.addEventListener('click', () => {
       state.dateRangeExpanded = !state.dateRangeExpanded;
+      if (state.dateRangeExpanded) {
+        mobileLedgerDatePicker?.syncFromState({ resetView: true });
+      }
       syncDateRangeUI();
     });
 
-    const openLedgerRangePicker = (btn, which) => {
-      const cur = which === 'from' ? state.dateFrom : state.dateTo;
-      openLedgerDatePopover('filter', btn, {
-        currentDate: cur,
-        onPickDay: (pickedYmd) => {
-          if (which === 'from') setDateRange(pickedYmd, state.dateTo);
-          else setDateRange(state.dateFrom, pickedYmd);
-        }
-      });
-    };
-
     const dtLdBtn = $('btnDesktopLedgerDateRange');
     const dtLdPop = $('desktopLedgerDateRangePop');
+    const closeDesktopLdDrPop = () => {
+      dtLdPop?.classList.add('hidden');
+      dtLdBtn?.setAttribute('aria-expanded', 'false');
+      desktopLedgerDatePicker?.resetPicking();
+    };
+    const applyLedgerDatePickerChange = (next) => {
+      state.range = next.range;
+      state.anchorDate = next.anchorDate || getTodayStr();
+      state.dateFrom = next.dateFrom || null;
+      state.dateTo = next.dateTo || null;
+      syncDateRangeUI();
+      refresh();
+    };
+    const getLedgerDatePickerState = () => ({
+      range: state.range,
+      anchorDate: state.anchorDate || getTodayStr(),
+      dateFrom: state.dateFrom,
+      dateTo: state.dateTo
+    });
+
+    desktopLedgerDatePicker = createDateRangePicker({
+      containerEl: dtLdPop,
+      theme: 'ledger',
+      mode: 'popover',
+      getTodayStr,
+      getState: getLedgerDatePickerState,
+      onChange: applyLedgerDatePickerChange,
+      onRequestClose: closeDesktopLdDrPop
+    });
+
+    mobileLedgerDatePicker = createDateRangePicker({
+      containerEl: $('lmDateRangeBody'),
+      theme: 'ledger',
+      mode: 'inline',
+      getTodayStr,
+      getState: getLedgerDatePickerState,
+      onChange: applyLedgerDatePickerChange
+    });
+
     dtLdBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       if (e.target.closest('#btnClearDesktopLedgerDateRange')) return;
       const isHidden = dtLdPop?.classList.contains('hidden');
       if (isHidden) {
-        syncDateRangeUI();
+        desktopLedgerDatePicker?.syncFromState({ resetView: true });
         dtLdPop.classList.remove('hidden');
         dtLdBtn.setAttribute('aria-expanded', 'true');
       } else {
-        dtLdPop?.classList.add('hidden');
-        dtLdBtn.setAttribute('aria-expanded', 'false');
+        closeDesktopLdDrPop();
       }
     });
     dtLdPop?.addEventListener('click', (e) => e.stopPropagation());
@@ -1950,60 +1953,20 @@ export function createLedgerUI(deps) {
       e.stopPropagation();
       clearDateRange();
     });
-    ['lmDateFromBtn', 'dtLdDateFromBtn'].forEach((id) => {
-      $(id)?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openLedgerRangePicker(e.currentTarget, 'from');
-      });
-    });
-    ['lmDateToBtn', 'dtLdDateToBtn'].forEach((id) => {
-      $(id)?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openLedgerRangePicker(e.currentTarget, 'to');
-      });
-    });
-    ['lmDateFromClear', 'dtLdDateFromClear'].forEach((id) => {
-      $(id)?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setDateRange(null, state.dateTo);
-      });
-    });
-    ['lmDateToClear', 'dtLdDateToClear'].forEach((id) => {
-      $(id)?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setDateRange(state.dateFrom, null);
-      });
-    });
-    document.querySelectorAll('#lmDateRangeSection [data-ldr-preset], #desktopLedgerDateRangePop [data-ldr-preset]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (btn.dataset.ldrPreset === 'clear') {
-          state.dateFrom = null;
-          state.dateTo = null;
-          state.range = 'all';
-          syncDateRangeUI();
-          refresh();
-          return;
-        }
-        const { from, to } = computeDatePresetRange(btn.dataset.ldrPreset, getTodayStr());
-        setDateRange(from, to);
-      });
-    });
     document.addEventListener('click', (e) => {
       const pop = $('desktopLedgerDateRangePop');
       const trig = $('btnDesktopLedgerDateRange');
       if (
         pop && !pop.classList.contains('hidden') &&
-        !e.target.closest('#desktopLedgerDateRangeWrap, #ledgerDatePopover, #ledgerDatePopoverBackdrop')
+        !e.target.closest('#desktopLedgerDateRangeWrap')
       ) {
-        pop.classList.add('hidden');
+        closeDesktopLdDrPop();
         trig?.setAttribute('aria-expanded', 'false');
       }
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        $('desktopLedgerDateRangePop')?.classList.add('hidden');
-        $('btnDesktopLedgerDateRange')?.setAttribute('aria-expanded', 'false');
+        closeDesktopLdDrPop();
       }
     });
     $('btnLmApply').addEventListener('click', () => {
@@ -2939,19 +2902,29 @@ export function createLedgerUI(deps) {
     });
   }
 
+  let ldRefBlurTimer = null;
+  let drawerTagSuggestMode = 'frequent';
+  let mobileFilterTagSuggestMode = 'frequent';
+
   function renderDrawerTagSuggestions() {
     const row = $('ldTagSuggestRow');
     const input = $('ldRefCode');
     if (!row || !input) return;
-    const activePrefix = extractActiveHashPrefix(input.value, input.selectionStart);
-    let displayTags = [];
-    if (activePrefix) {
-      const pLower = activePrefix.prefix.toLowerCase();
-      const source = state.lastResult?.allTags || state.lastResult?.topTags || [];
-      displayTags = source.filter((t) => String(t.key || '').startsWith(pLower)).slice(0, 12);
-    } else {
-      displayTags = (state.lastResult?.topTags || []).slice(0, 12);
-    }
+    const isFocused = document.activeElement === input;
+    const selectedTags = extractHashTags(input.value);
+    const allTags = (state.lastResult?.allTags || state.lastResult?.topTags || []).map((t) => String(t.tag || '').replace(/^#+/, ''));
+    const frequentTags = (state.lastResult?.topTags || []).map((t) => String(t.tag || '').replace(/^#+/, ''));
+    const resolved = resolveTagSuggestionList({
+      text: input.value,
+      cursorPos: input.selectionStart,
+      isFocused,
+      allTags,
+      frequentTags,
+      selectedTags,
+      limit: 12
+    });
+    drawerTagSuggestMode = resolved.mode;
+    const displayTags = resolved.tags.map((tg) => ({ key: tg.toLowerCase(), tag: `#${tg}` }));
     if (displayTags.length === 0) {
       row.innerHTML = '';
       row.classList.add('hidden');
@@ -2963,10 +2936,12 @@ export function createLedgerUI(deps) {
       .join('');
     row.querySelectorAll('[data-insert-tag]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        clearTimeout(ldRefBlurTimer);
         const tag = btn.dataset.insertTag;
         if (!tag) return;
         const curVal = input.value || '';
         const tagLower = tag.toLowerCase();
+        const bareLower = tagLower.replace(/^#+/, '');
         const existingMatches = curVal.match(/#[^\s,，、;；#]+/g) || [];
         const hasTag = existingMatches.some((tok) => tok.toLowerCase() === tagLower);
 
@@ -2983,8 +2958,10 @@ export function createLedgerUI(deps) {
           return;
         }
 
-        const curPrefix = extractActiveHashPrefix(curVal, input.selectionStart);
-        if (curPrefix) {
+        const curPrefix = drawerTagSuggestMode === 'prefix'
+          ? extractActiveHashPrefix(curVal, input.selectionStart)
+          : null;
+        if (curPrefix && bareLower.startsWith(curPrefix.prefix.toLowerCase())) {
           const before = curVal.slice(0, curPrefix.start);
           const after = curVal.slice(curPrefix.end);
           const needSep = !after || !/^[\s,，、;；]/.test(after);
@@ -3651,40 +3628,29 @@ export function createLedgerUI(deps) {
       b.classList.toggle('active', state.statuses.includes(b.dataset.lmStatus));
     });
 
-    // Tags (matched 1:1 with Task mobileFilterTagChips: prefix filter when typing #X, else selected + 30-day top 12)
+    // Tags (Plan A: smart prefix filter only while focused & typing, else pinned selected + 30-day top 12)
     const tagBox = $('lmTagChips');
     const lmInput = $('lmSearchInput');
-    const activePrefix = extractActiveHashPrefix(lmInput?.value || state.search, lmInput?.selectionStart);
+    const isLmFocused = document.activeElement === lmInput;
     const allTags = state.lastResult?.allTags || state.lastResult?.topTags || [];
     const topTags = state.lastResult?.topTags || [];
     for (const t of allTags) {
       state.tagDisplayMap.set(t.key, t.tag);
     }
-    const combinedTags = [];
-    const seenTags = new Set();
-    if (activePrefix) {
-      const pLower = activePrefix.prefix.toLowerCase();
-      for (const t of allTags) {
-        if (String(t.key || '').startsWith(pLower) && !seenTags.has(t.key) && combinedTags.length < 12) {
-          seenTags.add(t.key);
-          combinedTags.push({ key: t.key, tag: t.tag });
-        }
-      }
-    } else {
-      for (const k of state.tags) {
-        seenTags.add(k);
-        combinedTags.push({
-          key: k,
-          tag: state.tagDisplayMap.get(k) || `#${k}`
-        });
-      }
-      for (const t of topTags) {
-        if (!seenTags.has(t.key) && combinedTags.length < 12) {
-          seenTags.add(t.key);
-          combinedTags.push({ key: t.key, tag: t.tag });
-        }
-      }
-    }
+    const resolvedLm = resolveTagSuggestionList({
+      text: lmInput?.value || state.search,
+      cursorPos: lmInput?.selectionStart,
+      isFocused: isLmFocused,
+      allTags: allTags.map((t) => String(t.tag || '').replace(/^#+/, '')),
+      frequentTags: topTags.map((t) => String(t.tag || '').replace(/^#+/, '')),
+      selectedTags: state.tags.map((k) => String(state.tagDisplayMap.get(k) || k).replace(/^#+/, '')),
+      limit: 12
+    });
+    mobileFilterTagSuggestMode = resolvedLm.mode;
+    const combinedTags = resolvedLm.tags.map((tg) => ({
+      key: tg.toLowerCase(),
+      tag: `#${tg}`
+    }));
     $('lmTagField').classList.toggle('hidden', combinedTags.length === 0);
     tagBox.innerHTML = combinedTags.map((t) => {
       const active = state.tags.includes(t.key);
@@ -3694,8 +3660,10 @@ export function createLedgerUI(deps) {
       btn.addEventListener('click', () => {
         const key = btn.dataset.lmTag;
         const curInput = $('lmSearchInput');
-        const curPrefix = extractActiveHashPrefix(curInput?.value || state.search, curInput?.selectionStart);
-        if (curPrefix) {
+        const curPrefix = mobileFilterTagSuggestMode === 'prefix'
+          ? extractActiveHashPrefix(curInput?.value || state.search, curInput?.selectionStart)
+          : null;
+        if (curPrefix && key.startsWith(curPrefix.prefix.toLowerCase())) {
           const val = curInput?.value || state.search;
           state.search = `${val.slice(0, curPrefix.start)}${val.slice(curPrefix.end)}`.replace(/\s{2,}/g, ' ').trim();
           if (curInput) curInput.value = state.search;
@@ -4532,7 +4500,7 @@ export function createLedgerUI(deps) {
             `;
           }).join('')}
         </div>
-        <div class="list-end-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
+        <div class="list-end-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>
       `;
       listMount.querySelectorAll('[data-jump-month]').forEach((card) => {
         card.addEventListener('click', () => {
@@ -4549,7 +4517,7 @@ export function createLedgerUI(deps) {
         <div class="empty-state ledger-empty">
           <div class="empty-title">此區間尚無收支紀錄</div>
           <div class="empty-sub"><span class="desktop-only-inline">可在上方快速新增收支，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增收支，或左右滑動切換日期查看。</span></div>
-          <div class="brand-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>
+          <div class="brand-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>
         </div>
       `;
       return;
@@ -4628,7 +4596,7 @@ export function createLedgerUI(deps) {
           </div>
         </div>
       `;
-    }).join('') + '<div class="list-end-tagline ledger-tagline">錢錢沒有不見‧它即將要翻本獲利</div>';
+    }).join('') + '<div class="list-end-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>';
 
     listMount.querySelectorAll('[data-mark-paid]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {

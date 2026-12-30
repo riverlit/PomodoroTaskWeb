@@ -4,14 +4,18 @@
  * contract with PomodoroTaskClock desktop UI.
  */
 
+import { createDateRangePicker } from './date-range-picker.js';
+
 export function createStatsUI(deps) {
   const {
     statsCharts,
     fetchStatsSnapshot,
     getRange,
     getAnchorDate,
+    getDateRange = null,
     getTodayStr,
     getDayStartHour,
+    getStatsTimeMode = () => 'focus',
     escapeHtml = statsCharts.escapeHtml,
     showToast = () => {},
     onSnapshotRefreshed = null,
@@ -23,6 +27,7 @@ export function createStatsUI(deps) {
     renderMobileLedgerOverview = null,
     onOpenLedgerStats = null,
     onOpenTaskStatsFromOverview = null,
+    onToggleLedgerShowAmount = null,
     isStatsDomainTasks = null,
     onStatsModalClosed = null
   } = deps;
@@ -32,6 +37,9 @@ export function createStatsUI(deps) {
     activeSection: 'overview', // overview | custom
     range: 'weekly', // daily | weekly | monthly | yearly | all
     anchorDate: null,
+    dateFrom: null,
+    dateTo: null,
+    dateRangePopOpen: false,
     donutMetric: 'focus', // focus | completed | total
     trendMetric: 'focus', // focus | completed
     catViewMode: 'group', // group (top-level parent) | flat (all hierarchy items)
@@ -55,8 +63,10 @@ export function createStatsUI(deps) {
     presets: statsCharts.loadCustomStatsPresets(),
     activePresetId: null,
     filterExpanded: true,
+    presetBlockExpanded: true,
     catBlockExpanded: true,
     tagBlockExpanded: true,
+    expandedCatGroups: new Set(),
     donutMetric: 'focus', // focus | completed | total
     mobileDonutTab: 'category', // category | tag
     trendView: 'total', // total | multi
@@ -75,6 +85,9 @@ export function createStatsUI(deps) {
     return statsState.snapshot;
   }
 
+  let detailTagSuggestMode = 'frequent';
+  let detailRefBlurTimer = null;
+
   async function renderDetailHashTagSuggestions() {
     const container = document.getElementById('detailHashTagSuggestions');
     const input = document.getElementById('detailRefCode');
@@ -82,22 +95,27 @@ export function createStatsUI(deps) {
 
     try {
       const snap = await ensureStatsSnapshot(false);
-      const activePrefix = statsCharts.extractActiveHashPrefix(input.value, input.selectionStart);
-      let displayTags = [];
-      if (activePrefix) {
-        const pLower = activePrefix.prefix.toLowerCase();
-        displayTags = statsCharts.collectAllHashTags(snap.tasks, snap.categories)
-          .filter((tg) => tg.toLowerCase().startsWith(pLower))
-          .slice(0, 12);
-      } else {
-        displayTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
-          limit: 12,
-          days: 30,
-          todayYmd: getTodayStr(),
-          dayStartHour: getDayStartHour(),
-          categories: snap.categories
-        });
-      }
+      const isFocused = document.activeElement === input;
+      const selectedTags = statsCharts.extractHashTags(input.value);
+      const allTags = statsCharts.collectAllHashTags(snap.tasks, snap.categories);
+      const frequentTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
+        limit: 12,
+        days: 30,
+        todayYmd: getTodayStr(),
+        dayStartHour: getDayStartHour(),
+        categories: snap.categories
+      });
+      const resolved = statsCharts.resolveTagSuggestionList({
+        text: input.value,
+        cursorPos: input.selectionStart,
+        isFocused,
+        allTags,
+        frequentTags,
+        selectedTags,
+        limit: 12
+      });
+      detailTagSuggestMode = resolved.mode;
+      const displayTags = resolved.tags;
 
       if (!displayTags.length) {
         container.classList.add('hidden');
@@ -105,9 +123,7 @@ export function createStatsUI(deps) {
         return;
       }
 
-      const currentTagsLower = new Set(
-        statsCharts.extractHashTags(input.value).map((t) => t.toLowerCase())
-      );
+      const currentTagsLower = new Set(selectedTags.map((t) => t.toLowerCase()));
       container.innerHTML = displayTags
         .map((tag) => {
           const isActive = currentTagsLower.has(tag.toLowerCase());
@@ -142,8 +158,10 @@ export function createStatsUI(deps) {
       return;
     }
 
-    const activePrefix = statsCharts.extractActiveHashPrefix(currentVal, input.selectionStart);
-    if (activePrefix) {
+    const activePrefix = detailTagSuggestMode === 'prefix'
+      ? statsCharts.extractActiveHashPrefix(currentVal, input.selectionStart)
+      : null;
+    if (activePrefix && lowerTarget.startsWith(activePrefix.prefix.toLowerCase())) {
       const replacement = `#${tag}`;
       const before = currentVal.slice(0, activePrefix.start);
       const after = currentVal.slice(activePrefix.end);
@@ -216,7 +234,8 @@ export function createStatsUI(deps) {
       sessions: snap.sessions,
       range: effRange,
       anchorDate: effAnchor,
-      dayStartHour
+      dayStartHour,
+      statsTimeMode: getStatsTimeMode()
     });
 
     const periodText = effRange === 'all' ? '全部紀錄' : data.window.shortLabel;
@@ -280,10 +299,18 @@ export function createStatsUI(deps) {
     if (opts && opts.overrideWindow) {
       statsState.range = opts.overrideWindow.range || 'weekly';
       statsState.anchorDate = opts.overrideWindow.anchorDate || getTodayStr();
+      statsState.dateFrom = null;
+      statsState.dateTo = null;
     } else {
       statsState.range = getRange() || 'weekly';
       statsState.anchorDate = getAnchorDate() || getTodayStr();
+      const dr = typeof getDateRange === 'function' ? (getDateRange() || {}) : {};
+      statsState.dateFrom = dr.dateFrom || null;
+      statsState.dateTo = dr.dateTo || null;
     }
+    statsState.dateRangePopOpen = false;
+    document.getElementById('taskStatsDateRangePop')?.classList.add('hidden');
+    document.getElementById('btnTaskStatsDateRange')?.setAttribute('aria-expanded', 'false');
     statsState.drillParentSyncId = null;
     statsState.activeCatSlice = -1;
     statsState.activeTagSlice = -1;
@@ -318,7 +345,13 @@ export function createStatsUI(deps) {
     }
   }
 
+  let taskStatsDatePicker = null;
+
   function closeStatsModal() {
+    statsState.dateRangePopOpen = false;
+    taskStatsDatePicker?.resetPicking();
+    document.getElementById('taskStatsDateRangePop')?.classList.add('hidden');
+    document.getElementById('btnTaskStatsDateRange')?.setAttribute('aria-expanded', 'false');
     const modal = document.getElementById('statsModal');
     const card = document.getElementById('statsModalCard');
     if (card) {
@@ -348,19 +381,44 @@ export function createStatsUI(deps) {
     document.getElementById('statsOverviewSection')?.classList.toggle('hidden', isCustom);
     document.getElementById('statsCustomSection')?.classList.toggle('hidden', !isCustom);
 
+    const hasCustom = Boolean(statsState.dateFrom || statsState.dateTo);
+    const isAll = !hasCustom && statsState.range === 'all';
+
     // Sync shared range buttons
     document.querySelectorAll('#statsRangeTabs [data-stats-range]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.statsRange === statsState.range);
+      btn.classList.toggle('active', !hasCustom && btn.dataset.statsRange === statsState.range);
     });
 
-    // Sync shared date nav
-    const win = statsCharts.getRangeWindow(statsState.range, statsState.anchorDate || getTodayStr());
+    // Sync shared date nav (keep visible in custom & all modes so calendar icon stays reachable)
+    const todayVal = getTodayStr();
+    const win = statsCharts.getTaskStatsWindow({
+      range: statsState.range,
+      anchorDate: statsState.anchorDate || todayVal,
+      dateFrom: statsState.dateFrom,
+      dateTo: statsState.dateTo,
+      todayStr: todayVal
+    });
+    const curWin = !hasCustom && !isAll
+      ? statsCharts.getTaskStatsWindow({ range: statsState.range, anchorDate: todayVal, todayStr: todayVal })
+      : null;
+    const isCurrentPeriod = Boolean(curWin && curWin.startDate === win.startDate && curWin.endDate === win.endDate);
     const dateNav = document.getElementById('statsDateNav');
     const dateLabel = document.getElementById('statsDateLabel');
     if (dateNav && dateLabel) {
-      dateNav.classList.toggle('hidden', statsState.range === 'all');
-      dateLabel.textContent = win.label;
+      dateNav.classList.remove('hidden');
+      dateNav.classList.toggle('is-custom-range', hasCustom);
+      dateNav.classList.toggle('is-all-mode', isAll);
+      dateLabel.textContent = hasCustom ? win.shortLabel : (isAll ? '全部紀錄' : win.label);
     }
+    document.getElementById('btnStatsPrev')?.classList.toggle('hidden', hasCustom || isAll);
+    document.getElementById('btnStatsNext')?.classList.toggle('hidden', hasCustom || isAll);
+    const todayBtn = document.getElementById('btnStatsToday');
+    if (todayBtn) {
+      todayBtn.classList.toggle('hidden', isAll);
+      todayBtn.classList.toggle('is-current', isCurrentPeriod);
+    }
+    document.getElementById('btnTaskStatsDateRange')?.classList.toggle('has-value', hasCustom);
+    taskStatsDatePicker?.syncFromState();
 
     if (isCustom) {
       renderCustomStatsSection();
@@ -374,8 +432,11 @@ export function createStatsUI(deps) {
       sessions: snap.sessions,
       range: statsState.range,
       anchorDate: statsState.anchorDate || getTodayStr(),
+      dateFrom: statsState.dateFrom,
+      dateTo: statsState.dateTo,
       dayStartHour,
-      includeUncat: statsState.includeUncat
+      includeUncat: statsState.includeUncat,
+      statsTimeMode: getStatsTimeMode()
     });
     statsState.computed = data;
 
@@ -393,8 +454,8 @@ export function createStatsUI(deps) {
       btn.classList.toggle('active', btn.dataset.statsTab === statsState.mobileTab);
     });
 
-    // Sync donut metric pills
-    document.querySelectorAll('#statsDonutMetricPills [data-donut-metric]').forEach((btn) => {
+    // Sync donut metric pills (desktop toolbar + mobile in-card pills)
+    document.querySelectorAll('#statsOverviewSection [data-donut-metric]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.donutMetric === statsState.donutMetric);
     });
 
@@ -403,26 +464,29 @@ export function createStatsUI(deps) {
       btn.classList.toggle('active', btn.dataset.trendMetric === statsState.trendMetric);
     });
 
-    // Render KPI Strip
+    // Render KPI Strip (Option A: Unified Metric Strip)
     const kpiGrid = document.getElementById('statsKpiGrid');
     if (kpiGrid) {
-      const manualHint = data.kpi.manualMinutes > 0
-        ? `含補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`
-        : '專注計時累計';
+      const timeHintParts = [];
+      if (data.kpi.manualMinutes > 0) timeHintParts.push(`補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`);
+      if (data.kpi.breakMinutes > 0) timeHintParts.push(`休息 ${statsCharts.formatMinutesShort(data.kpi.breakMinutes)}`);
+      const manualHint = timeHintParts.length > 0
+        ? `含${timeHintParts.join('・')}`
+        : (data.kpi.statsTimeMode === 'cycle' ? '專注＋休息累計' : '專注計時累計');
       kpiGrid.innerHTML = `
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">總投入時間</span>
-          <span class="stats-kpi-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
-          <span class="stats-kpi-sub">${escapeHtml(manualHint)}</span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#6e9e83"></i>總投入時間</span>
+          <span class="stats-kpi-val is-accent">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+          <span class="stats-kpi-sub" title="${escapeHtml(manualHint)}">${escapeHtml(manualHint)}</span>
         </div>
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">完成番茄數</span>
-          <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span style="font-size:13px;font-weight:500;">顆</span></span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#e05a47"></i>完成番茄數</span>
+          <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span class="kpi-unit">顆</span></span>
           <span class="stats-kpi-sub">完整專注階段</span>
         </div>
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">任務完成率</span>
-          <span class="stats-kpi-val">${data.kpi.completionRate}%</span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>任務完成率</span>
+          <span class="stats-kpi-val is-accent">${data.kpi.completionRate}%</span>
           <span class="stats-kpi-sub">已完成 ${data.kpi.completedTasks} / 全部 ${data.kpi.totalTasks}</span>
         </div>
       `;
@@ -594,11 +658,14 @@ export function createStatsUI(deps) {
       sessions: snap.sessions,
       range: statsState.range,
       anchorDate: statsState.anchorDate || getTodayStr(),
+      dateFrom: statsState.dateFrom,
+      dateTo: statsState.dateTo,
       dayStartHour,
       selectedCategoryKeys: customStatsState.categoryKeys,
       selectedTags: customStatsState.tags,
       tagMode: customStatsState.tagMode,
-      tagGroups: customStatsState.tagGroups
+      tagGroups: customStatsState.tagGroups,
+      statsTimeMode: getStatsTimeMode()
     });
     customStatsState.computed = data;
 
@@ -617,10 +684,26 @@ export function createStatsUI(deps) {
 
   function renderCustomStatsPresets() {
     const container = document.getElementById('customPresetChips');
+    const block = document.getElementById('customPresetFilterBlock');
+    const countEl = document.getElementById('customPresetCount');
+    const toggleBtn = document.getElementById('btnToggleCustomPresetBlock');
     if (!container) return;
     const presets = customStatsState.presets || [];
-    if (!presets.length) {
-      container.innerHTML = `<span class="custom-preset-empty">尚無已儲存條件</span>`;
+    const hasPresets = presets.length > 0;
+    const isExpanded = customStatsState.presetBlockExpanded;
+    if (countEl) {
+      countEl.textContent = hasPresets ? `(${presets.length})` : '';
+    }
+    if (block) {
+      block.classList.toggle('sub-collapsed', !isExpanded);
+      block.classList.toggle('is-empty', !hasPresets);
+    }
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+    }
+    container.classList.toggle('hidden', !hasPresets || !isExpanded);
+    if (!hasPresets) {
+      container.innerHTML = '';
       return;
     }
     container.innerHTML = presets.map((p) => {
@@ -692,29 +775,55 @@ export function createStatsUI(deps) {
         }
         const childKeys = group.children.map((ch) => ch.key);
         const allGroupKeys = Array.from(new Set([...childKeys, group.key]));
-        const checkedCount = childKeys.filter((k) => selectedSet.has(k)).length;
+        const checkedChildren = group.children.filter((ch) => selectedSet.has(ch.key));
+        const checkedCount = checkedChildren.length;
         const allChecked = childKeys.length > 0 && checkedCount === childKeys.length;
         const someChecked = checkedCount > 0 && !allChecked;
+        const isExpanded = customStatsState.expandedCatGroups.has(group.key);
+
+        let summaryText = '無';
+        let summaryCls = 'is-none';
+        let summaryTitle = '尚未勾選細項';
+        if (allChecked) {
+          summaryText = '全選';
+          summaryCls = 'is-all';
+          summaryTitle = '已全選此大類所有細項';
+        } else if (checkedCount > 0) {
+          const names = checkedChildren.map((ch) => ch.name);
+          summaryText = names.length <= 2
+            ? names.join('、')
+            : `${names.slice(0, 2).join('、')}…(+${names.length - 2})`;
+          summaryCls = 'is-partial';
+          summaryTitle = names.join('、');
+        }
 
         return `
-          <div class="custom-cat-group" data-parent-group="${escapeHtml(group.key)}">
-            <label class="custom-cat-parent-row${allChecked ? ' checked' : ''}">
-              <input type="checkbox" data-custom-cat-parent="${escapeHtml(group.key)}" data-group-keys="${escapeHtml(JSON.stringify(allGroupKeys))}" ${allChecked ? 'checked' : ''} data-indeterminate="${someChecked ? '1' : '0'}">
-              <span class="color-dot" style="background:${escapeHtml(group.color)}"></span>
-              <span class="custom-cat-parent-name">${escapeHtml(group.name)}</span>
-            </label>
-            <div class="custom-cat-children">
-              ${group.children.map((ch) => {
-                const chChecked = selectedSet.has(ch.key);
-                return `
-                  <label class="custom-cat-child-chip${chChecked ? ' checked' : ''}">
-                    <input type="checkbox" data-custom-cat-key="${escapeHtml(ch.key)}" ${chChecked ? 'checked' : ''}>
-                    <span class="color-dot" style="background:${escapeHtml(ch.color)}"></span>
-                    <span class="custom-cat-name">${escapeHtml(ch.name)}</span>
-                  </label>
-                `;
-              }).join('')}
+          <div class="custom-cat-group${isExpanded ? ' is-expanded' : ' is-collapsed'}" data-parent-group="${escapeHtml(group.key)}">
+            <div class="custom-cat-parent-header">
+              <label class="custom-cat-parent-check${allChecked ? ' checked' : ''}" title="全選／取消此大類">
+                <input type="checkbox" data-custom-cat-parent="${escapeHtml(group.key)}" data-group-keys="${escapeHtml(JSON.stringify(allGroupKeys))}" ${allChecked ? 'checked' : ''} data-indeterminate="${someChecked ? '1' : '0'}">
+                <span class="color-dot" style="background:${escapeHtml(group.color)}"></span>
+              </label>
+              <button type="button" class="custom-cat-parent-toggle" data-toggle-cat-group="${escapeHtml(group.key)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                <span class="custom-cat-parent-name">${escapeHtml(group.name)}</span>
+                ${!isExpanded ? `<span class="custom-cat-group-summary ${summaryCls}" title="${escapeHtml(summaryTitle)}">${escapeHtml(summaryText)}</span>` : ''}
+                <span class="custom-cat-group-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+              </button>
             </div>
+            ${isExpanded ? `
+              <div class="custom-cat-children">
+                ${group.children.map((ch) => {
+                  const chChecked = selectedSet.has(ch.key);
+                  return `
+                    <label class="custom-cat-child-chip${chChecked ? ' checked' : ''}">
+                      <input type="checkbox" data-custom-cat-key="${escapeHtml(ch.key)}" ${chChecked ? 'checked' : ''}>
+                      <span class="color-dot" style="background:${escapeHtml(ch.color)}"></span>
+                      <span class="custom-cat-name">${escapeHtml(ch.name)}</span>
+                    </label>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
           </div>
         `;
       }).join('');
@@ -865,31 +974,34 @@ export function createStatsUI(deps) {
       btn.classList.toggle('active', btn.dataset.customDonutTab === customStatsState.mobileDonutTab);
     });
 
-    // Sync metric pills
-    document.querySelectorAll('#customDonutMetricPills [data-custom-donut-metric]').forEach((btn) => {
+    // Sync metric pills (desktop toolbar + mobile in-card pills)
+    document.querySelectorAll('#statsCustomSection [data-custom-donut-metric]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.customDonutMetric === customStatsState.donutMetric);
     });
 
-    // Render deduplicated KPI strip
+    // Render deduplicated KPI strip (Option A: Unified Metric Strip)
     const kpiGrid = document.getElementById('customStatsKpiGrid');
     if (kpiGrid) {
-      const manualHint = data.kpi.manualMinutes > 0
-        ? `含補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`
-        : '已去重合計';
+      const timeHintParts = [];
+      if (data.kpi.manualMinutes > 0) timeHintParts.push(`補記 ${statsCharts.formatMinutesShort(data.kpi.manualMinutes)}`);
+      if (data.kpi.breakMinutes > 0) timeHintParts.push(`休息 ${statsCharts.formatMinutesShort(data.kpi.breakMinutes)}`);
+      const manualHint = timeHintParts.length > 0
+        ? `含${timeHintParts.join('・')}`
+        : (data.kpi.statsTimeMode === 'cycle' ? '專注＋休息（已去重）' : '已去重合計');
       kpiGrid.innerHTML = `
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">總投入時間</span>
-          <span class="stats-kpi-val">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
-          <span class="stats-kpi-sub">${escapeHtml(manualHint)}</span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#6e9e83"></i>總投入時間</span>
+          <span class="stats-kpi-val is-accent">${escapeHtml(statsCharts.formatMinutesShort(data.kpi.totalFocusMinutes))}</span>
+          <span class="stats-kpi-sub" title="${escapeHtml(manualHint)}">${escapeHtml(manualHint)}</span>
         </div>
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">完成番茄數</span>
-          <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span style="font-size:13px;font-weight:500;">顆</span></span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#e05a47"></i>完成番茄數</span>
+          <span class="stats-kpi-val">${data.kpi.totalPomodoros} <span class="kpi-unit">顆</span></span>
           <span class="stats-kpi-sub">完整專注階段</span>
         </div>
         <div class="stats-kpi-box">
-          <span class="stats-kpi-label">任務完成率</span>
-          <span class="stats-kpi-val">${data.kpi.completionRate}%</span>
+          <span class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>任務完成率</span>
+          <span class="stats-kpi-val is-accent">${data.kpi.completionRate}%</span>
           <span class="stats-kpi-sub">已完成 ${data.kpi.completedTasks} / 全部 ${data.kpi.totalTasks}</span>
         </div>
       `;
@@ -1029,6 +1141,12 @@ export function createStatsUI(deps) {
 
     // Mobile timer-tab overview card domain switcher + "詳細圖表" & "自訂分析" buttons (delegated)
     document.getElementById('mobileStatsOverviewCard')?.addEventListener('click', async (e) => {
+      const eyeBtn = e.target.closest('#btnMobileOverviewShowAmt');
+      if (eyeBtn && onToggleLedgerShowAmount) {
+        e.stopPropagation();
+        await onToggleLedgerShowAmount();
+        return;
+      }
       const rangeBtn = e.target.closest('#btnMobileOverviewRange');
       if (rangeBtn && onOpenMobileOverviewRangePicker) {
         e.stopPropagation();
@@ -1081,52 +1199,80 @@ export function createStatsUI(deps) {
       if (e.target.id === 'statsModal') closeStatsModal();
     });
 
-    // Range tabs
-    document.getElementById('statsRangeTabs')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-stats-range]');
-      if (!btn) return;
-      statsState.range = btn.dataset.statsRange;
+    const resetTaskStatsHighlights = () => {
       statsState.activeCatSlice = -1;
       statsState.activeTagSlice = -1;
       statsState.activeTrendIdx = -1;
       customStatsState.activeCatSlice = -1;
       customStatsState.activeTagSlice = -1;
       customStatsState.activeTrendIdx = -1;
-      renderStatsModalContent();
+    };
+
+    const closeTaskDatePop = () => {
+      statsState.dateRangePopOpen = false;
+      taskStatsDatePicker?.resetPicking();
+      document.getElementById('taskStatsDateRangePop')?.classList.add('hidden');
+      document.getElementById('btnTaskStatsDateRange')?.setAttribute('aria-expanded', 'false');
+    };
+
+    taskStatsDatePicker = createDateRangePicker({
+      containerEl: document.getElementById('taskStatsDateRangePop'),
+      theme: 'task',
+      mode: 'popover',
+      getTodayStr,
+      getState: () => ({
+        range: statsState.range,
+        anchorDate: statsState.anchorDate || getTodayStr(),
+        dateFrom: statsState.dateFrom,
+        dateTo: statsState.dateTo
+      }),
+      onChange: (next) => {
+        statsState.range = next.range;
+        statsState.anchorDate = next.anchorDate;
+        statsState.dateFrom = next.dateFrom;
+        statsState.dateTo = next.dateTo;
+        resetTaskStatsHighlights();
+        renderStatsModalContent();
+      },
+      onRequestClose: closeTaskDatePop
     });
 
     // Date navigation
     document.getElementById('btnStatsPrev')?.addEventListener('click', () => {
       statsState.anchorDate = statsCharts.shiftAnchorDate(statsState.range, statsState.anchorDate || getTodayStr(), -1);
-      statsState.activeCatSlice = -1;
-      statsState.activeTagSlice = -1;
-      statsState.activeTrendIdx = -1;
-      customStatsState.activeCatSlice = -1;
-      customStatsState.activeTagSlice = -1;
-      customStatsState.activeTrendIdx = -1;
+      resetTaskStatsHighlights();
       renderStatsModalContent();
     });
 
     document.getElementById('btnStatsNext')?.addEventListener('click', () => {
       statsState.anchorDate = statsCharts.shiftAnchorDate(statsState.range, statsState.anchorDate || getTodayStr(), 1);
-      statsState.activeCatSlice = -1;
-      statsState.activeTagSlice = -1;
-      statsState.activeTrendIdx = -1;
-      customStatsState.activeCatSlice = -1;
-      customStatsState.activeTagSlice = -1;
-      customStatsState.activeTrendIdx = -1;
+      resetTaskStatsHighlights();
       renderStatsModalContent();
     });
 
     document.getElementById('btnStatsToday')?.addEventListener('click', () => {
+      statsState.dateFrom = null;
+      statsState.dateTo = null;
       statsState.anchorDate = getTodayStr();
-      statsState.activeCatSlice = -1;
-      statsState.activeTagSlice = -1;
-      statsState.activeTrendIdx = -1;
-      customStatsState.activeCatSlice = -1;
-      customStatsState.activeTagSlice = -1;
-      customStatsState.activeTrendIdx = -1;
+      closeTaskDatePop();
+      resetTaskStatsHighlights();
       renderStatsModalContent();
+    });
+
+    // Shared date range popover toggle
+    document.getElementById('btnTaskStatsDateRange')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      statsState.dateRangePopOpen = !statsState.dateRangePopOpen;
+      if (statsState.dateRangePopOpen) {
+        taskStatsDatePicker?.syncFromState({ resetView: true });
+      }
+      document.getElementById('taskStatsDateRangePop')?.classList.toggle('hidden', !statsState.dateRangePopOpen);
+      document.getElementById('btnTaskStatsDateRange')?.setAttribute('aria-expanded', statsState.dateRangePopOpen ? 'true' : 'false');
+    });
+    document.addEventListener('click', (e) => {
+      if (!statsState.dateRangePopOpen) return;
+      if (e.target.closest('#taskStatsDrWrap')) return;
+      closeTaskDatePop();
     });
 
     // Mobile 3-tab view switcher
@@ -1137,8 +1283,8 @@ export function createStatsUI(deps) {
       renderStatsModalContent();
     });
 
-    // Shared Donut Metric switcher (focus / completed / total)
-    document.getElementById('statsDonutMetricPills')?.addEventListener('click', (e) => {
+    // Shared Donut Metric switcher (delegated for desktop toolbar + mobile in-card pills)
+    document.getElementById('statsOverviewSection')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-donut-metric]');
       if (!btn) return;
       statsState.donutMetric = btn.dataset.donutMetric;
@@ -1260,15 +1406,29 @@ export function createStatsUI(deps) {
       });
     }
 
-    // Task detail `#tag` suggestion chips click & live sync on input
+    // Task detail `#tag` suggestion chips click & live sync on input/focus/blur
+    document.getElementById('detailHashTagSuggestions')?.addEventListener('mousedown', (e) => {
+      if (e.target.closest('[data-suggest-tag]')) e.preventDefault();
+    });
     document.getElementById('detailHashTagSuggestions')?.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-suggest-tag]');
       if (!chip) return;
+      clearTimeout(detailRefBlurTimer);
       toggleHashTagInRefInput(chip.dataset.suggestTag);
     });
 
-    document.getElementById('detailRefCode')?.addEventListener('input', () => {
+    const detailRefEl = document.getElementById('detailRefCode');
+    detailRefEl?.addEventListener('input', () => {
+      clearTimeout(detailRefBlurTimer);
       renderDetailHashTagSuggestions();
+    });
+    detailRefEl?.addEventListener('focus', () => {
+      clearTimeout(detailRefBlurTimer);
+      renderDetailHashTagSuggestions();
+    });
+    detailRefEl?.addEventListener('blur', () => {
+      clearTimeout(detailRefBlurTimer);
+      detailRefBlurTimer = setTimeout(() => renderDetailHashTagSuggestions(), 120);
     });
 
     // ---------- v2.2.0: Custom Analysis Events ----------
@@ -1290,6 +1450,11 @@ export function createStatsUI(deps) {
       if (card) card.classList.toggle('collapsed', !customStatsState.filterExpanded);
       if (body) body.classList.toggle('hidden', !customStatsState.filterExpanded);
       if (btn) btn.setAttribute('aria-expanded', customStatsState.filterExpanded ? 'true' : 'false');
+    });
+
+    document.getElementById('btnToggleCustomPresetBlock')?.addEventListener('click', () => {
+      customStatsState.presetBlockExpanded = !customStatsState.presetBlockExpanded;
+      renderCustomStatsPresets();
     });
 
     document.getElementById('btnToggleCustomCatBlock')?.addEventListener('click', () => {
@@ -1350,8 +1515,23 @@ export function createStatsUI(deps) {
       onCustomFilterChanged();
     });
 
-    // Category 2-level checkbox tree changes (delegated)
-    document.getElementById('customCatTreeMount')?.addEventListener('change', (e) => {
+    // Category 2-level checkbox tree changes & group collapse toggle (delegated)
+    const customCatTreeEl = document.getElementById('customCatTreeMount');
+    customCatTreeEl?.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-toggle-cat-group]');
+      if (!toggleBtn) return;
+      const gKey = toggleBtn.dataset.toggleCatGroup;
+      if (!gKey) return;
+      if (customStatsState.expandedCatGroups.has(gKey)) {
+        customStatsState.expandedCatGroups.delete(gKey);
+      } else {
+        customStatsState.expandedCatGroups.add(gKey);
+      }
+      if (statsState.snapshot) {
+        renderCustomStatsFilterPanel(statsState.snapshot, customStatsState.computed);
+      }
+    });
+    customCatTreeEl?.addEventListener('change', (e) => {
       const cb = e.target;
       if (!cb || cb.type !== 'checkbox') return;
       const set = new Set(customStatsState.categoryKeys);
@@ -1578,6 +1758,7 @@ export function createStatsUI(deps) {
       };
       customStatsState.presets = [newPreset, ...customStatsState.presets].slice(0, 20);
       customStatsState.activePresetId = newPreset.id;
+      customStatsState.presetBlockExpanded = true;
       statsCharts.saveCustomStatsPresets(customStatsState.presets);
       presetSaveRow?.classList.add('hidden');
       renderCustomStatsPresets();
@@ -1668,13 +1849,13 @@ export function createStatsUI(deps) {
     }, { passive: false });
 
     // Custom Donut metric switcher & mobile donut dimension switcher
-    document.getElementById('customDonutMetricPills')?.addEventListener('click', (e) => {
+    document.getElementById('statsCustomSection')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-custom-donut-metric]');
       if (!btn) return;
       customStatsState.donutMetric = btn.dataset.customDonutMetric;
       customStatsState.activeCatSlice = -1;
       customStatsState.activeTagSlice = -1;
-      document.querySelectorAll('#customDonutMetricPills [data-custom-donut-metric]').forEach((b) => {
+      document.querySelectorAll('#statsCustomSection [data-custom-donut-metric]').forEach((b) => {
         b.classList.toggle('active', b.dataset.customDonutMetric === customStatsState.donutMetric);
       });
       renderCustomStatsDonuts();

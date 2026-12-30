@@ -4,6 +4,7 @@
  */
 
 import * as fxRates from './fx-rates.js';
+import { createDateRangePicker } from './date-range-picker.js';
 
 export function createLedgerStatsUI(deps) {
   const {
@@ -38,6 +39,7 @@ export function createLedgerStatsUI(deps) {
     activeCatSlice: -1,
     activeTagSlice: -1,
     activeTrendIdx: -1,
+    ovScopeExpanded: false,
     detailSort: {
       ovCat: 'amount',
       ovTag: 'amount',
@@ -63,8 +65,11 @@ export function createLedgerStatsUI(deps) {
     presets: ledgerCharts.loadLedgerCustomPresets(),
     activePresetId: null,
     filterExpanded: true,
+    presetBlockExpanded: true,
+    scopeBlockExpanded: false,
     catBlockExpanded: true,
     tagBlockExpanded: true,
+    expandedCatGroups: new Set(),
     mobileDonutTab: 'category', // category | tag
     trendView: 'total', // total | multi
     trendDim: 'category', // category | tag
@@ -125,6 +130,11 @@ export function createLedgerStatsUI(deps) {
     const fmt = ledgerCharts.formatYmdLocal;
     if (preset === 'last7') return { from: fmt(new Date(y, mo, d.getDate() - 6)), to: fmt(d) };
     if (preset === 'last30') return { from: fmt(new Date(y, mo, d.getDate() - 29)), to: fmt(d) };
+    if (preset === 'last90') return { from: fmt(new Date(y, mo, d.getDate() - 89)), to: fmt(d) };
+    if (preset === 'thisQuarter') {
+      const qStartMo = Math.floor(mo / 3) * 3;
+      return { from: fmt(new Date(y, qStartMo, 1)), to: fmt(new Date(y, qStartMo + 3, 0)) };
+    }
     if (preset === 'thisMonth') return { from: fmt(new Date(y, mo, 1)), to: fmt(new Date(y, mo + 1, 0)) };
     if (preset === 'lastMonth') return { from: fmt(new Date(y, mo - 1, 1)), to: fmt(new Date(y, mo, 0)) };
     return { from: null, to: null };
@@ -168,61 +178,48 @@ export function createLedgerStatsUI(deps) {
     if (!root) return;
 
     root.innerHTML = `
-      <div class="stats-toolbar lstats-toolbar" id="lstatsToolbar">
-        <div class="stats-range-tabs lstats-range-tabs" id="lstatsRangeTabs">
-          <button type="button" class="stats-seg-btn" data-ls-range="daily">日</button>
-          <button type="button" class="stats-seg-btn" data-ls-range="weekly">週</button>
-          <button type="button" class="stats-seg-btn active" data-ls-range="monthly">月</button>
-          <button type="button" class="stats-seg-btn" data-ls-range="yearly">年</button>
-          <button type="button" class="stats-seg-btn" data-ls-range="all">全部</button>
-        </div>
+      <div class="stats-toolbar stats-toolbar-compact lstats-toolbar" id="lstatsToolbar">
         <div class="stats-date-nav" id="lstatsDateNav">
           <button type="button" class="btn sm" id="btnLstatsPrev" title="上一區間">◀</button>
-          <span class="stats-date-label" id="lstatsDateLabel">--</span>
-          <button type="button" class="btn sm" id="btnLstatsToday">現在</button>
+          <div class="stats-dr-anchor" id="lstatsDrWrap">
+            <button type="button" class="btn sm stats-date-trigger is-ledger" id="btnLstatsDateRange" aria-haspopup="dialog" aria-expanded="false" aria-label="切換統計區間與日期" title="點擊切換日／週／月／年／全部或自訂起訖">
+              <span class="stats-date-label" id="lstatsDateLabel">--</span>
+              <svg class="ui-icon stats-dr-cal-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
+                <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
+                <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
+                <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
+              </svg>
+            </button>
+            <div class="desktop-date-range-pop is-ledger-theme stats-dr-pop lstats-dr-pop hidden" id="lstatsDateRangePop" role="dialog" aria-label="記帳報表區間與日期"></div>
+          </div>
+          <button type="button" class="btn sm stats-today-btn" id="btnLstatsToday">現在</button>
           <button type="button" class="btn sm" id="btnLstatsNext" title="下一區間">▶</button>
         </div>
-        <div class="lstats-date-range-wrap">
-          <button type="button" class="btn sm desktop-date-range-btn lstats-dr-btn" id="btnLstatsDateRange" aria-haspopup="dialog" aria-expanded="false" title="自訂起訖日期">
-            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
-              <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
-              <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
-              <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
-            </svg>
-            <span id="lstatsDateRangeLabel">起訖</span>
-            <span class="desktop-dr-clear hidden" id="btnLstatsDateRangeClear" role="button" aria-label="清除起訖日期" title="清除起訖日期">×</span>
-          </button>
-          <div class="desktop-date-range-pop is-ledger-theme lstats-dr-pop hidden" id="lstatsDateRangePop" role="dialog" aria-label="記帳報表起訖日期">
-            <div class="filter-date-range-title">自訂統計起訖（覆蓋上方區間）</div>
-            <div class="lstats-dr-inputs">
-              <input type="date" id="lstatsDateFromInput" class="lstats-date-input" aria-label="起始日期">
-              <span class="filter-date-sep" aria-hidden="true">～</span>
-              <input type="date" id="lstatsDateToInput" class="lstats-date-input" aria-label="結束日期">
-            </div>
-            <div class="filter-date-presets">
-              <button type="button" class="chip filter-preset-chip" data-ls-preset="last7">近 7 天</button>
-              <button type="button" class="chip filter-preset-chip" data-ls-preset="last30">近 30 天</button>
-              <button type="button" class="chip filter-preset-chip" data-ls-preset="thisMonth">本月</button>
-              <button type="button" class="chip filter-preset-chip" data-ls-preset="lastMonth">上月</button>
-              <button type="button" class="chip filter-preset-chip" data-ls-preset="clear">清除</button>
-            </div>
-          </div>
-        </div>
       </div>
-
-      <div class="lstats-sub-toolbar" id="lstatsSubToolbar">
-        <div class="stats-metric-pills lstats-status-pills" id="lstatsStatusPills" role="group" aria-label="收支狀態範圍">
-          <button type="button" class="stats-pill-btn active" data-ls-status="actual">已實</button>
-          <button type="button" class="stats-pill-btn" data-ls-status="all">含預約</button>
-          <button type="button" class="stats-pill-btn" data-ls-status="planned">僅預約</button>
-        </div>
-        <div class="lstats-currency-wrap" id="lstatsCurrencyWrap"></div>
-      </div>
-      <div class="lstats-fx-bar hidden" id="lstatsFxBar"></div>
 
       <!-- Ledger Overview Section -->
       <div class="stats-overview-section lstats-overview-section" id="lstatsOverviewSection">
+        <div class="lstats-ov-scope-card" id="lstatsOvScopeBar">
+          <button type="button" class="lstats-ov-scope-toggle" id="btnToggleLstatsOvScope" aria-expanded="false">
+            <svg class="ui-icon lstats-ov-scope-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            <span class="lstats-ov-scope-label">篩選</span>
+            <span class="lstats-ov-scope-summary" id="lstatsOvScopeSummary">已實</span>
+          </button>
+          <div class="lstats-scope-slot hidden" id="lstatsOvScopeSlot">
+            <div class="lstats-scope-content" id="lstatsScopeContent">
+              <div class="lstats-sub-toolbar" id="lstatsSubToolbar">
+                <div class="stats-metric-pills lstats-status-pills" id="lstatsStatusPills" role="group" aria-label="收支狀態範圍">
+                  <button type="button" class="stats-pill-btn active" data-ls-status="actual">已實</button>
+                  <button type="button" class="stats-pill-btn" data-ls-status="all">含預約</button>
+                  <button type="button" class="stats-pill-btn" data-ls-status="planned">僅預約</button>
+                </div>
+                <div class="lstats-currency-wrap" id="lstatsCurrencyWrap"></div>
+              </div>
+              <div class="lstats-fx-bar hidden" id="lstatsFxBar"></div>
+            </div>
+          </div>
+        </div>
         <div class="stats-kpi-grid lstats-kpi-grid" id="lstatsKpiGrid"></div>
         <div class="lstats-planned-hint hidden" id="lstatsPlannedHint"></div>
 
@@ -233,7 +230,6 @@ export function createLedgerStatsUI(deps) {
         </div>
 
         <div class="stats-donut-toolbar" id="lstatsDonutToolbar">
-          <span class="stats-section-hint">圓餅統計依據</span>
           <div class="stats-metric-pills" id="lstatsDonutTypePills">
             <button type="button" class="stats-pill-btn active" data-ls-donut-type="expense">支出</button>
             <button type="button" class="stats-pill-btn" data-ls-donut-type="income">收入</button>
@@ -242,15 +238,21 @@ export function createLedgerStatsUI(deps) {
 
         <div class="stats-donuts-grid" id="lstatsDonutsGrid">
           <section class="stats-card" id="lstatsCatCard" data-ls-mpanel="category">
-            <div class="stats-card-head">
-              <h4 id="lstatsCatCardTitle">支出分類</h4>
-              <label class="stats-uncat-toggle" title="是否將未分類紀錄計入統計">
-                <input type="checkbox" id="lstatsIncludeUncat" checked>
-                <span>未分類</span>
-              </label>
-              <div class="stats-metric-pills stats-cat-mode-pills hidden" id="lstatsCatViewModePills">
-                <button type="button" class="stats-pill-btn active" data-ls-cat-mode="group">大分類</button>
-                <button type="button" class="stats-pill-btn" data-ls-cat-mode="flat">全部細項</button>
+            <div class="stats-card-head stats-card-head-metric">
+              <h4 class="desktop-card-title" id="lstatsCatCardTitle">支出分類</h4>
+              <div class="stats-metric-pills mobile-card-metric-pills lstats-mobile-type-pills">
+                <button type="button" class="stats-pill-btn active" data-ls-donut-type="expense">支出</button>
+                <button type="button" class="stats-pill-btn" data-ls-donut-type="income">收入</button>
+              </div>
+              <div class="stats-card-head-right">
+                <label class="stats-uncat-toggle" title="是否將未分類紀錄計入統計">
+                  <input type="checkbox" id="lstatsIncludeUncat" checked>
+                  <span>未分類</span>
+                </label>
+                <div class="stats-metric-pills stats-cat-mode-pills hidden" id="lstatsCatViewModePills">
+                  <button type="button" class="stats-pill-btn active" data-ls-cat-mode="group">大分類</button>
+                  <button type="button" class="stats-pill-btn" data-ls-cat-mode="flat"><span class="lbl-full">全部細項</span><span class="lbl-short">細項</span></button>
+                </div>
               </div>
             </div>
             <div class="stats-drill-bar hidden" id="lstatsCatDrillBar"></div>
@@ -259,8 +261,13 @@ export function createLedgerStatsUI(deps) {
           </section>
 
           <section class="stats-card" id="lstatsTagCard" data-ls-mpanel="tag">
-            <div class="stats-card-head">
-              <h4>#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
+            <div class="stats-card-head stats-card-head-metric">
+              <h4 class="desktop-card-title">#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
+              <div class="stats-metric-pills mobile-card-metric-pills lstats-mobile-type-pills">
+                <button type="button" class="stats-pill-btn active" data-ls-donut-type="expense">支出</button>
+                <button type="button" class="stats-pill-btn" data-ls-donut-type="income">收入</button>
+              </div>
+              <span class="stats-card-sub mobile-card-sub">Top 6＋其他</span>
             </div>
             <div id="lstatsTagChartMount"></div>
             <div id="lstatsTagDetailMount"></div>
@@ -286,17 +293,6 @@ export function createLedgerStatsUI(deps) {
 
       <!-- Ledger Custom Analysis Section -->
       <div class="stats-custom-section lstats-custom-section hidden" id="lstatsCustomSection">
-        <div class="custom-preset-bar">
-          <span class="custom-preset-label">常用條件</span>
-          <div class="custom-preset-chips" id="lstatsCustomPresetChips"></div>
-          <button type="button" class="btn sm custom-save-preset-btn" id="btnLstatsSavePreset">＋ 儲存條件</button>
-        </div>
-        <div class="custom-preset-save-row hidden" id="lstatsPresetSaveRow">
-          <input type="text" id="lstatsPresetNameInput" maxlength="30" placeholder="輸入條件名稱，例如：固定訂閱、外食咖啡">
-          <button type="button" class="btn sm primary" id="btnLstatsConfirmSavePreset">儲存</button>
-          <button type="button" class="btn sm" id="btnLstatsCancelSavePreset">取消</button>
-        </div>
-
         <section class="stats-card custom-filter-card" id="lstatsCustomFilterCard">
           <div class="custom-filter-head">
             <button type="button" class="custom-filter-toggle" id="btnToggleLstatsFilter" aria-expanded="true">
@@ -308,54 +304,81 @@ export function createLedgerStatsUI(deps) {
           </div>
 
           <div class="custom-filter-body" id="lstatsCustomFilterBody">
-            <div class="lstats-custom-type-row">
-              <span class="custom-block-label">收支類型</span>
-              <div class="stats-metric-pills" id="lstatsCustomTypePills">
-                <button type="button" class="stats-pill-btn" data-lsc-type="all">全部</button>
-                <button type="button" class="stats-pill-btn active" data-lsc-type="expense">支出</button>
-                <button type="button" class="stats-pill-btn" data-lsc-type="income">收入</button>
+            <!-- Saved Presets Sub-block (collapsible) -->
+            <div class="custom-filter-block custom-preset-block" id="lstatsCustomPresetBlock">
+              <div class="custom-block-head">
+                <button type="button" class="custom-sub-toggle" id="btnToggleLstatsPresetBlock" aria-expanded="true">
+                  <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  <span class="custom-block-label">常用條件 <span class="custom-preset-count" id="lstatsPresetCount"></span></span>
+                </button>
+                <button type="button" class="btn sm custom-save-preset-btn" id="btnLstatsSavePreset" title="將目前的分類與 #標籤 條件存為常用條件">＋ 存條件</button>
               </div>
+              <div class="custom-preset-save-row hidden" id="lstatsPresetSaveRow">
+                <input type="text" id="lstatsPresetNameInput" maxlength="30" placeholder="輸入條件名稱，例如：固定訂閱、外食咖啡">
+                <button type="button" class="btn sm primary" id="btnLstatsConfirmSavePreset">儲存</button>
+                <button type="button" class="btn sm" id="btnLstatsCancelSavePreset">取消</button>
+              </div>
+              <div class="custom-preset-chips" id="lstatsCustomPresetChips"></div>
             </div>
 
-            <div class="custom-filter-block" id="lstatsCustomCatBlock">
+            <!-- Scope (Status / Currency / FX) Sub-block (collapsible, shares #lstatsScopeContent) -->
+            <div class="custom-filter-block custom-scope-block sub-collapsed" id="lstatsCustomScopeBlock">
               <div class="custom-block-head">
-                <button type="button" class="custom-sub-toggle" id="btnToggleLstatsCatBlock" aria-expanded="true">
+                <button type="button" class="custom-sub-toggle" id="btnToggleLstatsScopeBlock" aria-expanded="false">
                   <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                  <span class="custom-block-label">帳本分類 / 細項 <span class="stats-card-sub">（可跨大類多選）</span></span>
+                  <span class="custom-block-label">狀態與幣別</span>
+                  <span class="lstats-custom-scope-summary" id="lstatsCustomScopeSummary">已實</span>
                 </button>
-                <div class="custom-block-actions">
-                  <button type="button" class="custom-mini-link" id="btnLstatsCatSelectAll">全選</button>
-                  <button type="button" class="custom-mini-link" id="btnLstatsCatClear">清除</button>
-                </div>
               </div>
-              <div class="custom-cat-tree" id="lstatsCustomCatTreeMount"></div>
+              <div class="lstats-scope-slot hidden" id="lstatsCustomScopeSlot"></div>
             </div>
 
-            <div class="custom-filter-block" id="lstatsCustomTagBlock">
-              <div class="custom-block-head">
-                <button type="button" class="custom-sub-toggle" id="btnToggleLstatsTagBlock" aria-expanded="true">
-                  <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                  <span class="custom-block-label">#標籤</span>
-                </button>
-                <div class="stats-metric-pills custom-tag-mode-pills" id="lstatsTagModePills">
-                  <button type="button" class="stats-pill-btn active" data-lsc-tag-mode="or">任一(OR)</button>
-                  <button type="button" class="stats-pill-btn" data-lsc-tag-mode="and">同時(AND)</button>
-                  <button type="button" class="stats-pill-btn" data-lsc-tag-mode="cmb">組合(CMB)</button>
+            <div class="custom-filter-cols">
+              <div class="custom-filter-block" id="lstatsCustomCatBlock">
+                <div class="stats-metric-pills lstats-type-bar-full" id="lstatsCustomTypePills">
+                  <button type="button" class="stats-pill-btn" data-lsc-type="all">全部</button>
+                  <button type="button" class="stats-pill-btn active" data-lsc-type="expense">支出</button>
+                  <button type="button" class="stats-pill-btn" data-lsc-type="income">收入</button>
                 </div>
-              </div>
-              <div class="custom-tag-block-body" id="lstatsCustomTagBlockBody">
-                <div class="custom-cmb-wrap hidden" id="lstatsCmbWrap">
-                  <div class="custom-cmb-groups" id="lstatsCmbGroupsMount"></div>
-                  <div class="custom-cmb-footer">
-                    <button type="button" class="btn sm" id="btnLstatsAddCmbGroup">＋ 新增群組</button>
-                    <span class="custom-cmb-hint">點選某組後，由下方輸入或點選常用標籤加入該組</span>
+                <div class="custom-block-head">
+                  <button type="button" class="custom-sub-toggle" id="btnToggleLstatsCatBlock" aria-expanded="true">
+                    <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span class="custom-block-label">分類</span>
+                  </button>
+                  <div class="custom-block-actions">
+                    <button type="button" class="custom-mini-link" id="btnLstatsCatSelectAll">全選</button>
+                    <button type="button" class="custom-mini-link" id="btnLstatsCatClear">清除</button>
                   </div>
                 </div>
-                <div class="custom-tag-input-row">
-                  <input type="text" id="lstatsTagInput" maxlength="32" placeholder="輸入 #標籤 後按 Enter 加入（如 #咖啡 或 咖啡）" autocomplete="off">
-                  <button type="button" class="btn sm" id="btnLstatsAddTag" title="加入 #標籤">＋ 加入</button>
+                <div class="custom-cat-tree" id="lstatsCustomCatTreeMount"></div>
+              </div>
+
+              <div class="custom-filter-block" id="lstatsCustomTagBlock">
+                <div class="custom-block-head">
+                  <button type="button" class="custom-sub-toggle" id="btnToggleLstatsTagBlock" aria-expanded="true">
+                    <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span class="custom-block-label">#標籤</span>
+                  </button>
+                  <div class="stats-metric-pills custom-tag-mode-pills" id="lstatsTagModePills">
+                    <button type="button" class="stats-pill-btn active" data-lsc-tag-mode="or">OR</button>
+                    <button type="button" class="stats-pill-btn" data-lsc-tag-mode="and">AND</button>
+                    <button type="button" class="stats-pill-btn" data-lsc-tag-mode="cmb">組合</button>
+                  </div>
                 </div>
-                <div class="custom-tag-chips-row" id="lstatsTagChipsMount"></div>
+                <div class="custom-tag-block-body" id="lstatsCustomTagBlockBody">
+                  <div class="custom-cmb-wrap hidden" id="lstatsCmbWrap">
+                    <div class="custom-cmb-groups" id="lstatsCmbGroupsMount"></div>
+                    <div class="custom-cmb-footer">
+                      <button type="button" class="btn sm" id="btnLstatsAddCmbGroup">＋ 新增群組</button>
+                      <span class="custom-cmb-hint">點選某組後，由下方輸入或點選常用標籤加入該組</span>
+                    </div>
+                  </div>
+                  <div class="custom-tag-input-row">
+                    <input type="text" id="lstatsTagInput" maxlength="32" placeholder="輸入 #標籤 後按 Enter 加入（如 #咖啡）" autocomplete="off">
+                    <button type="button" class="btn sm" id="btnLstatsAddTag" title="加入 #標籤">＋ 加入</button>
+                  </div>
+                  <div class="custom-tag-chips-row" id="lstatsTagChipsMount"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -555,30 +578,95 @@ export function createLedgerStatsUI(deps) {
     bar.classList.remove('hidden');
   }
 
+  function buildScopeSummaryText(data) {
+    const statusMap = { actual: '已實', all: '含預約', planned: '僅預約' };
+    const parts = [statusMap[state.statusScope] || '已實'];
+    if (data) {
+      const defCur = getDefaultCurrency();
+      if (data.isConvertedMode) {
+        parts.push(`全部(≈${data.displayCurrency || defCur})`);
+        const pairs = data.usedFxPairs || [];
+        if (pairs.length > 0) {
+          const hasManual = pairs.some((p) => p.isManual);
+          if (hasManual) {
+            parts.push('自訂匯率');
+          } else if (state.fxSnapshot?.date) {
+            parts.push(`匯率 ${state.fxSnapshot.date.slice(5).replace('-', '/')}`);
+          } else {
+            parts.push('匯率估算');
+          }
+        }
+      } else {
+        parts.push(data.displayCurrency || data.activeCurrency || defCur);
+      }
+    }
+    return parts.join(' · ');
+  }
+
+  function syncScopeSlotAndSummary(data) {
+    const isCustom = state.activeSection === 'custom';
+    const contentEl = $('lstatsScopeContent');
+    const ovSlot = $('lstatsOvScopeSlot');
+    const cuSlot = $('lstatsCustomScopeSlot');
+    if (contentEl) {
+      const targetSlot = isCustom ? cuSlot : ovSlot;
+      if (targetSlot && contentEl.parentElement !== targetSlot) {
+        targetSlot.appendChild(contentEl);
+      }
+    }
+
+    const summaryText = buildScopeSummaryText(data);
+    const ovSummary = $('lstatsOvScopeSummary');
+    if (ovSummary) ovSummary.textContent = summaryText;
+    const cuSummary = $('lstatsCustomScopeSummary');
+    if (cuSummary) cuSummary.textContent = summaryText;
+
+    const ovBar = $('lstatsOvScopeBar');
+    ovBar?.classList.toggle('is-expanded', state.ovScopeExpanded);
+    ovSlot?.classList.toggle('hidden', !state.ovScopeExpanded);
+    $('btnToggleLstatsOvScope')?.setAttribute('aria-expanded', state.ovScopeExpanded ? 'true' : 'false');
+
+    const cuBlock = $('lstatsCustomScopeBlock');
+    cuBlock?.classList.toggle('sub-collapsed', !customState.scopeBlockExpanded);
+    cuSlot?.classList.toggle('hidden', !customState.scopeBlockExpanded);
+    $('btnToggleLstatsScopeBlock')?.setAttribute('aria-expanded', customState.scopeBlockExpanded ? 'true' : 'false');
+  }
+
+  let ledgerStatsDatePicker = null;
+
   function syncToolbarUI(win) {
     const hasCustom = Boolean(state.dateFrom || state.dateTo);
+    const isAll = !hasCustom && state.range === 'all';
     document.querySelectorAll('#lstatsRangeTabs [data-ls-range]').forEach((b) => {
       b.classList.toggle('active', !hasCustom && b.dataset.lsRange === state.range);
     });
 
+    const todayVal = getTodayStr();
+    const curWin = !hasCustom && !isAll
+      ? ledgerCharts.getLedgerStatsWindow({ range: state.range, anchorDate: todayVal, todayStr: todayVal })
+      : null;
+    const isCurrentPeriod = Boolean(curWin && win && curWin.startDate === win.startDate && curWin.endDate === win.endDate);
+
     const dateNav = $('lstatsDateNav');
     const dateLabel = $('lstatsDateLabel');
     if (dateNav && dateLabel) {
-      dateNav.classList.toggle('hidden', hasCustom || state.range === 'all');
-      dateLabel.textContent = win.label;
+      dateNav.classList.remove('hidden');
+      dateNav.classList.toggle('is-custom-range', hasCustom);
+      dateNav.classList.toggle('is-all-mode', isAll);
+      dateLabel.textContent = hasCustom ? win.shortLabel : (isAll ? '全部紀錄' : win.label);
+    }
+    $('btnLstatsPrev')?.classList.toggle('hidden', hasCustom || isAll);
+    $('btnLstatsNext')?.classList.toggle('hidden', hasCustom || isAll);
+    const todayBtn = $('btnLstatsToday');
+    if (todayBtn) {
+      todayBtn.classList.toggle('hidden', isAll);
+      todayBtn.classList.toggle('is-current', isCurrentPeriod);
     }
 
     const drBtn = $('btnLstatsDateRange');
-    const drLabel = $('lstatsDateRangeLabel');
-    const drClear = $('btnLstatsDateRangeClear');
     if (drBtn) drBtn.classList.toggle('has-value', hasCustom);
-    if (drLabel) drLabel.textContent = hasCustom ? win.shortLabel : '起訖';
-    if (drClear) drClear.classList.toggle('hidden', !hasCustom);
 
-    const fromInput = $('lstatsDateFromInput');
-    const toInput = $('lstatsDateToInput');
-    if (fromInput && fromInput.value !== (state.dateFrom || '')) fromInput.value = state.dateFrom || '';
-    if (toInput && toInput.value !== (state.dateTo || '')) toInput.value = state.dateTo || '';
+    ledgerStatsDatePicker?.syncFromState();
 
     document.querySelectorAll('#lstatsStatusPills [data-ls-status]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lsStatus === state.statusScope);
@@ -634,6 +722,7 @@ export function createLedgerStatsUI(deps) {
     syncToolbarUI(data.window);
     renderCurrencySwitcher(data);
     renderFxBar(data);
+    syncScopeSlotAndSummary(data);
 
     const uncatCb = $('lstatsIncludeUncat');
     if (uncatCb) uncatCb.checked = state.includeUncat;
@@ -650,36 +739,40 @@ export function createLedgerStatsUI(deps) {
     const showAmt = isShowAmount();
     const isMob = isMobileViewport();
     const cur = data.displayCurrency || data.activeCurrency;
-    const approxPfx = data.isConvertedMode && data.usedFxPairs?.length ? '≈' : '';
-    const isConvDisplay = Boolean(approxPfx);
+    const isConvDisplay = Boolean(data.isConvertedMode && data.usedFxPairs?.length);
     const kpi = data.kpi;
     const fmtKpi = (v, signed = false) => showAmt
-      ? `${approxPfx}${ledgerCharts.formatKpiMoney(v, cur, { isMobile: isMob, isConverted: isConvDisplay, signed })}`
+      ? ledgerCharts.formatKpiMoney(v, cur, { isMobile: isMob, isConverted: isConvDisplay, signed })
       : MASKED_AMT;
+    const fmtExact = (v, signed = false) => showAmt
+      ? ledgerCharts.formatMoney(v, cur, { signed })
+      : '';
 
     const kpiGrid = $('lstatsKpiGrid');
     if (kpiGrid) {
       if (expOnly) {
         const expText = fmtKpi(kpi.totalExpense);
+        const expExact = fmtExact(kpi.totalExpense);
         const isSingleDay = data.window?.range === 'daily' || kpi.windowDays <= 1;
         const avgLabel = isSingleDay ? '單筆平均' : '日均支出';
         const avgVal = isSingleDay ? kpi.avgExpensePerEntry : kpi.avgDailyExpense;
         const avgText = fmtKpi(avgVal);
+        const avgExact = fmtExact(avgVal);
         const avgSub = isSingleDay ? '每筆平均支出' : `共 ${kpi.windowDays} 天`;
         kpiGrid.innerHTML = `
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">總支出</div>
-            <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}">${escapeHtml(expText)}</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#d0634f"></i>總支出</div>
+            <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}" title="${escapeHtml(expExact)}">${escapeHtml(expText)}</div>
             <div class="stats-kpi-sub">${escapeHtml(cur)}</div>
           </div>
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">支出筆數</div>
-            <div class="stats-kpi-value">${kpi.expenseCount} 筆</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>支出筆數</div>
+            <div class="stats-kpi-value">${kpi.expenseCount} <span class="kpi-unit">筆</span></div>
             <div class="stats-kpi-sub">${escapeHtml(data.window.shortLabel)}</div>
           </div>
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">${avgLabel}</div>
-            <div class="stats-kpi-value${kpiValSizeClass(avgText)}">${escapeHtml(avgText)}</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#cfa055"></i>${avgLabel}</div>
+            <div class="stats-kpi-value${kpiValSizeClass(avgText)}" title="${escapeHtml(avgExact)}">${escapeHtml(avgText)}</div>
             <div class="stats-kpi-sub">${escapeHtml(avgSub)}</div>
           </div>
         `;
@@ -689,7 +782,7 @@ export function createLedgerStatsUI(deps) {
           ? `儲蓄率 ${kpi.savingsRate}%`
           : `共 ${kpi.totalCount} 筆`;
         const expSub = (showAmt && kpi.avgDailyExpense > 0)
-          ? `${kpi.expenseCount} 筆 · 日均 ${ledgerCharts.formatMoney(kpi.avgDailyExpense, cur, { compact: true })}`
+          ? `${kpi.expenseCount} 筆 · 日均 ${ledgerCharts.formatKpiMoney(kpi.avgDailyExpense, cur, { isMobile: isMob })}`
           : `${kpi.expenseCount} 筆`;
         const incSub = `${kpi.incomeCount} 筆`;
         const expText = fmtKpi(kpi.totalExpense);
@@ -697,18 +790,18 @@ export function createLedgerStatsUI(deps) {
         const netText = fmtKpi(kpi.netBalance, true);
         kpiGrid.innerHTML = `
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">總支出</div>
-            <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}">${escapeHtml(expText)}</div>
-            <div class="stats-kpi-sub">${escapeHtml(expSub)}</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#d0634f"></i>總支出</div>
+            <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}" title="${escapeHtml(fmtExact(kpi.totalExpense))}">${escapeHtml(expText)}</div>
+            <div class="stats-kpi-sub" title="${escapeHtml(expSub)}">${escapeHtml(expSub)}</div>
           </div>
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">總收入</div>
-            <div class="stats-kpi-value is-inc${kpiValSizeClass(incText)}">${escapeHtml(incText)}</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#4f8567"></i>總收入</div>
+            <div class="stats-kpi-value is-inc${kpiValSizeClass(incText)}" title="${escapeHtml(fmtExact(kpi.totalIncome))}">${escapeHtml(incText)}</div>
             <div class="stats-kpi-sub">${escapeHtml(incSub)}</div>
           </div>
           <div class="stats-kpi-card">
-            <div class="stats-kpi-label">淨結餘</div>
-            <div class="stats-kpi-value ${netCls}${kpiValSizeClass(netText)}">${escapeHtml(netText)}</div>
+            <div class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>淨結餘</div>
+            <div class="stats-kpi-value ${netCls}${kpiValSizeClass(netText)}" title="${escapeHtml(fmtExact(kpi.netBalance, true))}">${escapeHtml(netText)}</div>
             <div class="stats-kpi-sub">${escapeHtml(netSub)}</div>
           </div>
         `;
@@ -750,8 +843,12 @@ export function createLedgerStatsUI(deps) {
 
     // Donut type pills (locked to expense & hidden when expenseOnly)
     if (expOnly) state.donutType = 'expense';
+    ovSec?.classList.toggle('is-expense-only', expOnly);
     $('lstatsDonutToolbar')?.classList.toggle('hidden', expOnly);
-    document.querySelectorAll('#lstatsDonutTypePills [data-ls-donut-type]').forEach((b) => {
+    document.querySelectorAll('#lstatsOverviewSection .lstats-mobile-type-pills').forEach((el) => {
+      el.classList.toggle('hidden', expOnly);
+    });
+    document.querySelectorAll('#lstatsOverviewSection [data-ls-donut-type]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lsDonutType === state.donutType);
     });
     const catTitle = $('lstatsCatCardTitle');
@@ -947,7 +1044,7 @@ export function createLedgerStatsUI(deps) {
     });
     const fxSnap = maybeRefreshFxForWindow(preWin, false);
     const fxOv = fxRates.loadFxOverrides();
-    const effectiveTypeFilter = isExpenseOnly() ? 'expense' : customState.typeFilter;
+    const effectiveTypeFilter = customState.typeFilter || 'expense';
     const data = ledgerCharts.computeLedgerCustomStatsData({
       categories: snap.categories,
       entries: snap.entries,
@@ -971,6 +1068,7 @@ export function createLedgerStatsUI(deps) {
     syncToolbarUI(data.window);
     renderCurrencySwitcher(data);
     renderFxBar(data);
+    syncScopeSlotAndSummary(data);
 
     renderCustomPresets();
     renderCustomFilterPanel(snap, data);
@@ -981,17 +1079,29 @@ export function createLedgerStatsUI(deps) {
 
   function renderCustomPresets() {
     const mount = $('lstatsCustomPresetChips');
+    const block = $('lstatsCustomPresetBlock');
+    const countEl = $('lstatsPresetCount');
+    const toggleBtn = $('btnToggleLstatsPresetBlock');
     if (!mount) return;
-    if (!customState.presets.length) {
-      mount.innerHTML = `<span class="custom-preset-empty">尚無已儲存條件</span>`;
+    const hasPresets = customState.presets.length > 0;
+    const isExpanded = customState.presetBlockExpanded;
+    if (countEl) countEl.textContent = hasPresets ? `(${customState.presets.length})` : '';
+    if (block) {
+      block.classList.toggle('sub-collapsed', !isExpanded);
+      block.classList.toggle('is-empty', !hasPresets);
+    }
+    toggleBtn?.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+    mount.classList.toggle('hidden', !hasPresets || !isExpanded);
+    if (!hasPresets) {
+      mount.innerHTML = '';
       return;
     }
     mount.innerHTML = customState.presets.map((p) => {
       const isAct = customState.activePresetId === p.id;
       return `
         <span class="custom-preset-chip${isAct ? ' active' : ''}" data-lsc-preset-apply="${escapeHtml(p.id)}">
-          <button type="button" class="custom-preset-apply-btn" data-lsc-preset-apply="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>
-          <button type="button" class="custom-preset-del-btn" data-lsc-preset-del="${escapeHtml(p.id)}" aria-label="刪除 ${escapeHtml(p.name)}" title="刪除此常用條件">×</button>
+          <button type="button" class="custom-preset-apply" data-lsc-preset-apply="${escapeHtml(p.id)}" title="套用「${escapeHtml(p.name)}」">${escapeHtml(p.name)}</button>
+          <button type="button" class="custom-preset-del" data-lsc-preset-del="${escapeHtml(p.id)}" aria-label="刪除 ${escapeHtml(p.name)}" title="刪除此常用條件">×</button>
         </span>
       `;
     }).join('');
@@ -1011,18 +1121,22 @@ export function createLedgerStatsUI(deps) {
     const summaryEl = $('lstatsFilterSummary');
     if (summaryEl) {
       const parts = [];
+      if (state.statusScope === 'all') parts.push('含預約');
+      else if (state.statusScope === 'planned') parts.push('僅預約');
+      if (data && data.canConvertAll && !data.isConvertedMode && data.displayCurrency) {
+        parts.push(data.displayCurrency);
+      }
       if (catCount > 0) parts.push(`${catCount}個分類`);
       if (tagCount > 0) parts.push(`${tagCount}個標籤(${modeLabel})`);
-      summaryEl.textContent = parts.length ? parts.join(', ') : '未選';
+      summaryEl.textContent = parts.length ? parts.join(' · ') : '未選';
     }
 
     const hasGroups = customState.tagMode === 'cmb' && (customState.tagGroups || []).some((g) => g.tags.length > 0);
     $('btnClearLstatsFilters')?.classList.toggle('hidden', catCount === 0 && tagCount === 0 && !hasGroups);
 
-    // Type pills (hidden & locked to expense when global expenseOnly is enabled)
-    const expOnly = isExpenseOnly();
-    const effTypeFilter = expOnly ? 'expense' : customState.typeFilter;
-    document.querySelector('#lstatsCustomFilterBody .lstats-custom-type-row')?.classList.toggle('hidden', expOnly);
+    // Type pills (always available in Custom Analysis; defaults to expense)
+    const effTypeFilter = customState.typeFilter || 'expense';
+    $('lstatsCustomTypePills')?.classList.remove('hidden');
     document.querySelectorAll('#lstatsCustomTypePills [data-lsc-type]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lscType === effTypeFilter);
     });
@@ -1062,27 +1176,55 @@ export function createLedgerStatsUI(deps) {
               </label>
             `;
           }
+          const isExpanded = customState.expandedCatGroups.has(g.parentKey);
+          const checkedNames = [];
+          if (g.directItem && g.directItem.checked) checkedNames.push(g.directItem.name);
+          for (const ch of g.children) {
+            if (ch.checked) checkedNames.push(ch.name);
+          }
+          let summaryText = '無';
+          let summaryCls = 'is-none';
+          let summaryTitle = '尚未勾選細項';
+          if (g.allChecked) {
+            summaryText = '全選';
+            summaryCls = 'is-all';
+            summaryTitle = '已全選此大類所有細項';
+          } else if (checkedNames.length > 0) {
+            summaryText = checkedNames.length <= 2
+              ? checkedNames.join('、')
+              : `${checkedNames.slice(0, 2).join('、')}…(+${checkedNames.length - 2})`;
+            summaryCls = 'is-partial';
+            summaryTitle = checkedNames.join('、');
+          }
           return `
-            <div class="custom-cat-group">
-              <label class="custom-cat-parent-row${g.allChecked ? ' checked' : ''}">
-                <input type="checkbox" data-lsc-cat-parent="${escapeHtml(g.parentKey)}" data-group-keys="${escapeHtml(JSON.stringify(g.groupKeys))}" data-indeterminate="${g.someChecked ? '1' : '0'}"${g.allChecked ? ' checked' : ''}>
-                <span class="color-dot" style="background:${escapeHtml(g.color)}"></span>
-                <span class="custom-cat-parent-name">${escapeHtml(g.name)}</span>
-              </label>
-              <div class="custom-cat-children">
-                <label class="custom-cat-child-chip${g.directItem.checked ? ' checked' : ''}">
-                  <input type="checkbox" data-lsc-cat-key="${escapeHtml(g.directItem.key)}"${g.directItem.checked ? ' checked' : ''}>
-                  <span class="color-dot" style="background:${escapeHtml(g.directItem.color)}"></span>
-                  <span class="custom-cat-name">${escapeHtml(g.directItem.name)}</span>
+            <div class="custom-cat-group${isExpanded ? ' is-expanded' : ' is-collapsed'}" data-parent-group="${escapeHtml(g.parentKey)}">
+              <div class="custom-cat-parent-header">
+                <label class="custom-cat-parent-check${g.allChecked ? ' checked' : ''}" title="全選／取消此大類">
+                  <input type="checkbox" data-lsc-cat-parent="${escapeHtml(g.parentKey)}" data-group-keys="${escapeHtml(JSON.stringify(g.groupKeys))}" data-indeterminate="${g.someChecked ? '1' : '0'}"${g.allChecked ? ' checked' : ''}>
+                  <span class="color-dot" style="background:${escapeHtml(g.color)}"></span>
                 </label>
-                ${g.children.map((ch) => `
-                  <label class="custom-cat-child-chip${ch.checked ? ' checked' : ''}">
-                    <input type="checkbox" data-lsc-cat-key="${escapeHtml(ch.key)}"${ch.checked ? ' checked' : ''}>
-                    <span class="color-dot" style="background:${escapeHtml(ch.color)}"></span>
-                    <span class="custom-cat-name">${escapeHtml(ch.name)}</span>
-                  </label>
-                `).join('')}
+                <button type="button" class="custom-cat-parent-toggle" data-toggle-cat-group="${escapeHtml(g.parentKey)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                  <span class="custom-cat-parent-name">${escapeHtml(g.name)}</span>
+                  ${!isExpanded ? `<span class="custom-cat-group-summary ${summaryCls}" title="${escapeHtml(summaryTitle)}">${escapeHtml(summaryText)}</span>` : ''}
+                  <span class="custom-cat-group-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+                </button>
               </div>
+              ${isExpanded ? `
+                <div class="custom-cat-children">
+                  <label class="custom-cat-child-chip${g.directItem.checked ? ' checked' : ''}">
+                    <input type="checkbox" data-lsc-cat-key="${escapeHtml(g.directItem.key)}"${g.directItem.checked ? ' checked' : ''}>
+                    <span class="color-dot" style="background:${escapeHtml(g.directItem.color)}"></span>
+                    <span class="custom-cat-name">${escapeHtml(g.directItem.name)}</span>
+                  </label>
+                  ${g.children.map((ch) => `
+                    <label class="custom-cat-child-chip${ch.checked ? ' checked' : ''}">
+                      <input type="checkbox" data-lsc-cat-key="${escapeHtml(ch.key)}"${ch.checked ? ' checked' : ''}>
+                      <span class="color-dot" style="background:${escapeHtml(ch.color)}"></span>
+                      <span class="custom-cat-name">${escapeHtml(ch.name)}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              ` : ''}
             </div>
           `;
         }).join('');
@@ -1242,17 +1384,18 @@ export function createLedgerStatsUI(deps) {
     resultsWrap?.classList.remove('hidden');
     const grid = $('lstatsCustomKpiGrid');
     if (!grid) return;
-    const expOnly = isExpenseOnly();
     const showAmt = isShowAmount();
-    const effType = expOnly ? 'expense' : customState.typeFilter;
+    const effType = customState.typeFilter || 'expense';
     const isMob = isMobileViewport();
     const cur = data.displayCurrency || data.activeCurrency;
-    const approxPfx = data.isConvertedMode && data.usedFxPairs?.length ? '≈' : '';
-    const isConvDisplay = Boolean(approxPfx);
+    const isConvDisplay = Boolean(data.isConvertedMode && data.usedFxPairs?.length);
     const kpi = data.kpi;
     const fmtKpi = (v, signed = false) => showAmt
-      ? `${approxPfx}${ledgerCharts.formatKpiMoney(v, cur, { isMobile: isMob, isConverted: isConvDisplay, signed })}`
+      ? ledgerCharts.formatKpiMoney(v, cur, { isMobile: isMob, isConverted: isConvDisplay, signed })
       : MASKED_AMT;
+    const fmtExact = (v, signed = false) => showAmt
+      ? ledgerCharts.formatMoney(v, cur, { signed })
+      : '';
 
     if (effType === 'all') {
       const netCls = showAmt ? (kpi.netBalance < 0 ? 'is-exp' : (kpi.netBalance > 0 ? 'is-inc' : '')) : '';
@@ -1261,18 +1404,18 @@ export function createLedgerStatsUI(deps) {
       const netText = fmtKpi(kpi.netBalance, true);
       grid.innerHTML = `
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">符合支出</div>
-          <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}">${escapeHtml(expText)}</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:#d0634f"></i>符合支出</div>
+          <div class="stats-kpi-value is-exp${kpiValSizeClass(expText)}" title="${escapeHtml(fmtExact(kpi.totalExpense))}">${escapeHtml(expText)}</div>
           <div class="stats-kpi-sub">${kpi.expenseCount} 筆</div>
         </div>
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">符合收入</div>
-          <div class="stats-kpi-value is-inc${kpiValSizeClass(incText)}">${escapeHtml(incText)}</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:#4f8567"></i>符合收入</div>
+          <div class="stats-kpi-value is-inc${kpiValSizeClass(incText)}" title="${escapeHtml(fmtExact(kpi.totalIncome))}">${escapeHtml(incText)}</div>
           <div class="stats-kpi-sub">${kpi.incomeCount} 筆</div>
         </div>
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">淨結餘（去重）</div>
-          <div class="stats-kpi-value ${netCls}${kpiValSizeClass(netText)}">${escapeHtml(netText)}</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>淨結餘</div>
+          <div class="stats-kpi-value ${netCls}${kpiValSizeClass(netText)}" title="${escapeHtml(fmtExact(kpi.netBalance, true))}">${escapeHtml(netText)}</div>
           <div class="stats-kpi-sub">共 ${kpi.count} 筆</div>
         </div>
       `;
@@ -1282,18 +1425,18 @@ export function createLedgerStatsUI(deps) {
       const avgText = fmtKpi(kpi.avgAmount);
       grid.innerHTML = `
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">${isInc ? '符合收入總額' : '符合支出總額'}</div>
-          <div class="stats-kpi-value ${isInc ? 'is-inc' : 'is-exp'}${kpiValSizeClass(amtText)}">${escapeHtml(amtText)}</div>
-          <div class="stats-kpi-sub">已排除多標籤重複</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:${isInc ? '#4f8567' : '#d0634f'}"></i>${isInc ? '符合收入' : '符合支出'}</div>
+          <div class="stats-kpi-value ${isInc ? 'is-inc' : 'is-exp'}${kpiValSizeClass(amtText)}" title="${escapeHtml(fmtExact(kpi.totalAmount))}">${escapeHtml(amtText)}</div>
+          <div class="stats-kpi-sub">已排除重複</div>
         </div>
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">符合筆數</div>
-          <div class="stats-kpi-value">${kpi.count} 筆</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:#6685b2"></i>符合筆數</div>
+          <div class="stats-kpi-value">${kpi.count} <span class="kpi-unit">筆</span></div>
           <div class="stats-kpi-sub">${escapeHtml(data.window.shortLabel)}</div>
         </div>
         <div class="stats-kpi-card">
-          <div class="stats-kpi-label">單筆平均</div>
-          <div class="stats-kpi-value${kpiValSizeClass(avgText)}">${escapeHtml(avgText)}</div>
+          <div class="stats-kpi-label"><i class="kpi-dot" style="background:#cfa055"></i>單筆平均</div>
+          <div class="stats-kpi-value${kpiValSizeClass(avgText)}" title="${escapeHtml(fmtExact(kpi.avgAmount))}">${escapeHtml(avgText)}</div>
           <div class="stats-kpi-sub">${escapeHtml(cur)}</div>
         </div>
       `;
@@ -1401,15 +1544,15 @@ export function createLedgerStatsUI(deps) {
   function renderCustomTrend() {
     const data = customState.computed;
     if (!data || !data.hasAnyFilter) return;
-    const expOnly = isExpenseOnly();
     const showAmt = isShowAmount();
-    const effType = expOnly ? 'expense' : customState.typeFilter;
+    const effType = customState.typeFilter || 'expense';
+    const isSingleType = effType !== 'all';
     const isMulti = customState.trendView === 'multi';
     document.querySelectorAll('#lstatsCustomTrendViewPills [data-lsc-trend-view]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lscTrendView === customState.trendView);
     });
     $('lstatsCustomTrendDimPills')?.classList.toggle('hidden', !isMulti);
-    $('lstatsCustomTrendModePills')?.classList.toggle('hidden', isMulti || expOnly);
+    $('lstatsCustomTrendModePills')?.classList.toggle('hidden', isMulti || isSingleType);
 
     document.querySelectorAll('#lstatsCustomTrendDimPills [data-lsc-trend-dim]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lscTrendDim === customState.trendDim);
@@ -1419,7 +1562,12 @@ export function createLedgerStatsUI(deps) {
     });
 
     const sub = $('lstatsCustomTrendSubtitle');
-    if (sub) sub.textContent = expOnly ? String(data.trend.subtitle || '').replace(/收支/g, '支出') : (data.trend.subtitle || '');
+    if (sub) {
+      const rawSub = String(data.trend.subtitle || '');
+      sub.textContent = effType === 'expense'
+        ? rawSub.replace(/收支/g, '支出')
+        : (effType === 'income' ? rawSub.replace(/收支/g, '收入') : rawSub);
+    }
     const mount = $('lstatsCustomTrendChartMount');
     if (!mount) return;
 
@@ -1436,20 +1584,16 @@ export function createLedgerStatsUI(deps) {
         showAmount: showAmt
       });
     } else {
-      const mode = expOnly
+      const mode = effType === 'expense'
         ? 'expense'
-        : (effType === 'expense' && customState.trendMode === 'compare'
-          ? 'expense'
-          : (effType === 'income' && customState.trendMode === 'compare'
-            ? 'income'
-            : customState.trendMode));
+        : (effType === 'income' ? 'income' : customState.trendMode);
       mount.innerHTML = ledgerCharts.renderLedgerTrendChartHTML({
         points: data.trend.totalPoints,
         mode,
         currency: data.displayCurrency || data.activeCurrency,
         activeIndex: customState.activeTrendIdx,
         hitAttr: 'data-lcustom-trend-idx',
-        expenseOnly: expOnly,
+        expenseOnly: effType === 'expense',
         showAmount: showAmt
       });
     }
@@ -1504,83 +1648,89 @@ export function createLedgerStatsUI(deps) {
   }
 
   function wireEvents() {
-    // Range tabs
-    $('lstatsRangeTabs')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-ls-range]');
-      if (!btn) return;
-      state.range = btn.dataset.lsRange;
-      state.dateFrom = null;
-      state.dateTo = null;
-      state.drillParentSyncId = null;
+    const resetLedgerHighlights = () => {
       state.activeCatSlice = -1;
       state.activeTagSlice = -1;
       state.activeTrendIdx = -1;
       customState.activeCatSlice = -1;
       customState.activeTagSlice = -1;
       customState.activeTrendIdx = -1;
-      renderAll();
+    };
+
+    const closeLedgerDatePop = () => {
+      state.dateRangePopOpen = false;
+      ledgerStatsDatePicker?.resetPicking();
+      $('lstatsDateRangePop')?.classList.add('hidden');
+      $('btnLstatsDateRange')?.setAttribute('aria-expanded', 'false');
+    };
+
+    ledgerStatsDatePicker = createDateRangePicker({
+      containerEl: $('lstatsDateRangePop'),
+      theme: 'ledger',
+      mode: 'popover',
+      getTodayStr,
+      getState: () => ({
+        range: state.range,
+        anchorDate: state.anchorDate || getTodayStr(),
+        dateFrom: state.dateFrom,
+        dateTo: state.dateTo
+      }),
+      onChange: (next) => {
+        state.range = next.range;
+        state.anchorDate = next.anchorDate;
+        state.dateFrom = next.dateFrom;
+        state.dateTo = next.dateTo;
+        state.drillParentSyncId = null;
+        resetLedgerHighlights();
+        renderAll();
+      },
+      onRequestClose: closeLedgerDatePop
     });
 
     // Date navigation
     $('btnLstatsPrev')?.addEventListener('click', () => {
       state.anchorDate = ledgerCharts.shiftAnchorDate(state.range, state.anchorDate || getTodayStr(), -1);
-      state.activeCatSlice = -1;
-      state.activeTagSlice = -1;
-      state.activeTrendIdx = -1;
+      resetLedgerHighlights();
       renderAll();
     });
     $('btnLstatsNext')?.addEventListener('click', () => {
       state.anchorDate = ledgerCharts.shiftAnchorDate(state.range, state.anchorDate || getTodayStr(), 1);
-      state.activeCatSlice = -1;
-      state.activeTagSlice = -1;
-      state.activeTrendIdx = -1;
+      resetLedgerHighlights();
       renderAll();
     });
     $('btnLstatsToday')?.addEventListener('click', () => {
+      state.dateFrom = null;
+      state.dateTo = null;
       state.anchorDate = getTodayStr();
-      state.activeCatSlice = -1;
-      state.activeTagSlice = -1;
-      state.activeTrendIdx = -1;
+      closeLedgerDatePop();
+      resetLedgerHighlights();
       renderAll();
     });
 
-    // Custom date range popover
+    // Shared date range popover toggle
     $('btnLstatsDateRange')?.addEventListener('click', (e) => {
-      if (e.target.closest('#btnLstatsDateRangeClear')) {
-        e.stopPropagation();
-        setDateRange(null, null);
-        $('lstatsDateRangePop')?.classList.add('hidden');
-        $('btnLstatsDateRange')?.setAttribute('aria-expanded', 'false');
-        state.dateRangePopOpen = false;
-        return;
-      }
+      e.stopPropagation();
       state.dateRangePopOpen = !state.dateRangePopOpen;
+      if (state.dateRangePopOpen) {
+        ledgerStatsDatePicker?.syncFromState({ resetView: true });
+      }
       $('lstatsDateRangePop')?.classList.toggle('hidden', !state.dateRangePopOpen);
       $('btnLstatsDateRange')?.setAttribute('aria-expanded', state.dateRangePopOpen ? 'true' : 'false');
     });
-
-    $('lstatsDateFromInput')?.addEventListener('change', (e) => {
-      setDateRange(e.target.value || null, state.dateTo);
-    });
-    $('lstatsDateToInput')?.addEventListener('change', (e) => {
-      setDateRange(state.dateFrom, e.target.value || null);
-    });
-    $('lstatsDateRangePop')?.addEventListener('click', (e) => {
-      const pBtn = e.target.closest('[data-ls-preset]');
-      if (!pBtn) return;
-      const preset = pBtn.dataset.lsPreset;
-      const { from, to } = computeDatePresetRange(preset);
-      setDateRange(from, to);
-      state.dateRangePopOpen = false;
-      $('lstatsDateRangePop')?.classList.add('hidden');
-      $('btnLstatsDateRange')?.setAttribute('aria-expanded', 'false');
-    });
     document.addEventListener('click', (e) => {
       if (!state.dateRangePopOpen) return;
-      if (e.target.closest('.lstats-date-range-wrap')) return;
-      state.dateRangePopOpen = false;
-      $('lstatsDateRangePop')?.classList.add('hidden');
-      $('btnLstatsDateRange')?.setAttribute('aria-expanded', 'false');
+      if (e.target.closest('#lstatsDrWrap')) return;
+      closeLedgerDatePop();
+    });
+
+    // Overview & Custom collapsible scope (Status / Currency / FX)
+    $('btnToggleLstatsOvScope')?.addEventListener('click', () => {
+      state.ovScopeExpanded = !state.ovScopeExpanded;
+      syncScopeSlotAndSummary(state.computed);
+    });
+    $('btnToggleLstatsScopeBlock')?.addEventListener('click', () => {
+      customState.scopeBlockExpanded = !customState.scopeBlockExpanded;
+      syncScopeSlotAndSummary(customState.computed);
     });
 
     // Status scope 3-state
@@ -1684,7 +1834,7 @@ export function createLedgerStatsUI(deps) {
     });
 
     // Donut type (expense / income)
-    $('lstatsDonutTypePills')?.addEventListener('click', (e) => {
+    $('lstatsOverviewSection')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-ls-donut-type]');
       if (!btn) return;
       state.donutType = btn.dataset.lsDonutType === 'income' ? 'income' : 'expense';
@@ -1835,6 +1985,7 @@ export function createLedgerStatsUI(deps) {
       };
       customState.presets = [newPreset, ...customState.presets].slice(0, 20);
       customState.activePresetId = id;
+      customState.presetBlockExpanded = true;
       ledgerCharts.saveLedgerCustomPresets(customState.presets);
       $('lstatsPresetSaveRow')?.classList.add('hidden');
       renderCustomPresets();
@@ -1883,11 +2034,18 @@ export function createLedgerStatsUI(deps) {
       customState.activeCatSlice = -1;
       customState.activeTagSlice = -1;
       customState.activeTrendIdx = -1;
+      if (isMobileViewport()) {
+        customState.filterExpanded = false;
+      }
       persistCustomFilterState();
       renderCustomSection();
     });
 
     // Outer & sub filter collapse toggles
+    $('btnToggleLstatsPresetBlock')?.addEventListener('click', () => {
+      customState.presetBlockExpanded = !customState.presetBlockExpanded;
+      renderCustomPresets();
+    });
     $('btnToggleLstatsFilter')?.addEventListener('click', (e) => {
       if (e.target.closest('#btnClearLstatsFilters')) return;
       customState.filterExpanded = !customState.filterExpanded;
@@ -1911,7 +2069,7 @@ export function createLedgerStatsUI(deps) {
         state.snapshot.categories,
         state.snapshot.entries,
         [],
-        isExpenseOnly() ? 'expense' : customState.typeFilter
+        customState.typeFilter || 'expense'
       );
       const keys = ['uncat'];
       for (const sec of tree.sections) {
@@ -1942,8 +2100,23 @@ export function createLedgerStatsUI(deps) {
       onCustomFilterChanged();
     });
 
-    // Category tree checkboxes
-    $('lstatsCustomCatTreeMount')?.addEventListener('change', (e) => {
+    // Category tree checkboxes & group collapse toggle
+    const lscCatTreeEl = $('lstatsCustomCatTreeMount');
+    lscCatTreeEl?.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-toggle-cat-group]');
+      if (!toggleBtn) return;
+      const gKey = toggleBtn.dataset.toggleCatGroup;
+      if (!gKey) return;
+      if (customState.expandedCatGroups.has(gKey)) {
+        customState.expandedCatGroups.delete(gKey);
+      } else {
+        customState.expandedCatGroups.add(gKey);
+      }
+      if (state.snapshot) {
+        renderCustomFilterPanel(state.snapshot, customState.computed);
+      }
+    });
+    lscCatTreeEl?.addEventListener('change', (e) => {
       const cb = e.target;
       if (!cb || cb.type !== 'checkbox') return;
       const set = new Set(customState.categoryKeys);
@@ -2317,12 +2490,18 @@ export function createLedgerStatsUI(deps) {
     const expCat = data.categoryCharts.expense;
     const barHtml = ledgerCharts.renderMiniStackedBarHTML(expCat.groupItems, expCat.total);
     const calIconSvg = `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="16" y1="2.5" x2="16" y2="6.5"/></svg>`;
+    const eyeIconSvg = showAmt
+      ? `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`
+      : `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
 
     cardEl.innerHTML = `
       <div class="mobile-stats-head">
-        <div class="mobile-overview-domain-tabs" role="tablist" aria-label="概覽類型">
-          <button type="button" class="mobile-overview-domain-btn" data-overview-domain="tasks" role="tab" aria-selected="false">任務</button>
-          <button type="button" class="mobile-overview-domain-btn active is-ledger" data-overview-domain="ledger" role="tab" aria-selected="true">帳務</button>
+        <div class="mobile-stats-head-left">
+          <div class="mobile-overview-domain-tabs" role="tablist" aria-label="概覽類型">
+            <button type="button" class="mobile-overview-domain-btn" data-overview-domain="tasks" role="tab" aria-selected="false">任務</button>
+            <button type="button" class="mobile-overview-domain-btn active is-ledger" data-overview-domain="ledger" role="tab" aria-selected="true">帳務</button>
+          </div>
+          <button type="button" class="ledger-amt-eye-btn${showAmt ? '' : ' is-masked'}" id="btnMobileOverviewShowAmt" aria-label="${showAmt ? '隱藏報表金額' : '顯示報表金額'}" aria-pressed="${showAmt ? 'false' : 'true'}" title="${showAmt ? '隱藏金額' : '顯示金額'}">${eyeIconSvg}</button>
         </div>
         <button type="button" class="mobile-stats-period-btn is-ledger" id="btnMobileOverviewRange" title="切換概覽統計區間"><span>${escapeHtml(periodLabel)}</span>${calIconSvg}</button>
       </div>

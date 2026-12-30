@@ -14,6 +14,7 @@ import * as ledgerStatsCharts from './ledger-stats-charts.js';
 import { createLedgerStatsUI } from './ledger-stats-ui.js';
 import { createLedgerUI } from './ledger-ui.js';
 import { openColorPickerPopover, closeColorPickerPopover, normalizeHexColor } from './color-picker.js';
+import { createDateRangePicker } from './date-range-picker.js';
 
 // ---------- Unified 2D Flat Minimalist SVG Icons ----------
 const UI_ICONS = {
@@ -1327,6 +1328,9 @@ function clearTaskFilterDateRange(silent = false) {
   if (!silent) refreshTasks();
 }
 
+let desktopTaskDatePicker = null;
+let mobileTaskDatePicker = null;
+
 function setMobileDateRangeSectionOpen(open) {
   const sec = document.getElementById('mobileDateRangeSection');
   const body = document.getElementById('mobileDateRangeBody');
@@ -1334,6 +1338,7 @@ function setMobileDateRangeSectionOpen(open) {
   if (sec) sec.classList.toggle('is-open', Boolean(open));
   if (body) body.classList.toggle('hidden', !open);
   if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) mobileTaskDatePicker?.syncFromState({ resetView: true });
 }
 
 function syncTaskDateRangeUI() {
@@ -1351,28 +1356,8 @@ function syncTaskDateRangeUI() {
   if (dtLabel) dtLabel.textContent = hasRange ? customText : '起訖';
   if (dtClear) dtClear.classList.toggle('hidden', !hasRange);
 
-  const pairs = [
-    ['mobTaskDateFromBtn', 'mobTaskDateFromClear', filterDateFrom, '起始日期'],
-    ['mobTaskDateToBtn', 'mobTaskDateToClear', filterDateTo, '結束日期'],
-    ['dtTaskDateFromBtn', 'dtTaskDateFromClear', filterDateFrom, '起始日期'],
-    ['dtTaskDateToBtn', 'dtTaskDateToClear', filterDateTo, '結束日期']
-  ];
-  for (const [btnId, clrId, val, placeholder] of pairs) {
-    const b = document.getElementById(btnId);
-    const c = document.getElementById(clrId);
-    if (b) {
-      b.textContent = val || placeholder;
-      b.classList.toggle('has-value', Boolean(val));
-    }
-    if (c) c.classList.toggle('hidden', !val);
-  }
-
-  const activePreset = hasRange
-    ? detectActiveDatePreset(filterDateFrom, filterDateTo, todayStr())
-    : (currentRange === 'all' ? 'clear' : null);
-  document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
-    btn.classList.toggle('active', Boolean(activePreset) && btn.dataset.drPreset === activePreset);
-  });
+  desktopTaskDatePicker?.syncFromState();
+  mobileTaskDatePicker?.syncFromState();
 }
 
 function shiftAnchor(delta) {
@@ -1489,18 +1474,27 @@ function renderTaskList() {
 
   const statsEl = document.getElementById('rangeStatsPill');
   const rc = queryResult.rangeCounts ? queryResult.rangeCounts[currentRange] : null;
-  const taskPart = rc ? `任務 ${rc.completed}/${rc.total} ｜ ` : '';
   const estTotal = rc ? (rc.estimatedPomodoros || 0) : 0;
   const pomoPart = estTotal > 0
     ? `${UI_ICONS.tomato} ${queryResult.totalPomodorosInRange}/${estTotal}`
     : `${UI_ICONS.tomato} ${queryResult.totalPomodorosInRange}`;
-  const actualFocusMin = queryResult.totalFocusMinutesInRange || 0;
-  const actualBreakMin = queryResult.totalBreakMinutesInRange || 0;
+  const actualFocusSecs = queryResult.totalFocusSecondsInRange != null
+    ? queryResult.totalFocusSecondsInRange
+    : (queryResult.totalFocusMinutesInRange || 0) * 60;
+  const actualManualSecs = queryResult.totalManualSecondsInRange != null
+    ? queryResult.totalManualSecondsInRange
+    : (queryResult.totalManualMinutesInRange || 0) * 60;
+  const actualBreakSecs = queryResult.totalBreakSecondsInRange != null
+    ? queryResult.totalBreakSecondsInRange
+    : (queryResult.totalBreakMinutesInRange || 0) * 60;
   const estFocusMin = rc ? (rc.estimatedFocusMinutes || 0) : 0;
   const estOtherMin = rc ? (rc.estimatedOtherMinutes || 0) : 0;
 
   const isCycleMode = Boolean(pomoSettings && pomoSettings.statsTimeMode === 'cycle');
-  const actualDisplayMin = isCycleMode ? (actualFocusMin + actualBreakMin) : actualFocusMin;
+  const actualTotalSecs = isCycleMode
+    ? (actualFocusSecs + actualManualSecs + actualBreakSecs)
+    : (actualFocusSecs + actualManualSecs);
+  const actualDisplayMin = Math.round(actualTotalSecs / 60);
   let estBreakMin = 0;
   if (isCycleMode && estTotal > 0) {
     const shortBreak = (pomoSettings && Number(pomoSettings.shortBreakMinutes)) || 5;
@@ -1510,16 +1504,17 @@ function renderTaskList() {
     const longBreakCount = longBreakEnabled ? Math.floor(estTotal / longInterval) : 0;
     estBreakMin = estTotal * shortBreak + longBreakCount * Math.max(0, longBreak - shortBreak);
   }
-  const estDisplayMin = isCycleMode ? (estFocusMin + estBreakMin) : estFocusMin;
+  const estWorkTotalMin = estFocusMin + estOtherMin;
+  const estDisplayMin = isCycleMode ? (estWorkTotalMin + estBreakMin) : estWorkTotalMin;
 
   const timePart = estDisplayMin > 0
-    ? `(${formatDurationShortZh(actualDisplayMin)}/${formatDurationShortZh(estDisplayMin)})`
-    : `(${formatDurationShortZh(actualDisplayMin)})`;
+    ? `${UI_ICONS.clock} ${formatDurationShortZh(actualDisplayMin)}/${formatDurationShortZh(estDisplayMin)}`
+    : `${UI_ICONS.clock} ${formatDurationShortZh(actualDisplayMin)}`;
 
   const statSegments = [];
   if (rc) statSegments.push(`<span class="stats-seg">任務 ${rc.completed}/${rc.total}</span>`);
-  statSegments.push(`<span class="stats-seg">${pomoPart} ${timePart}</span>`);
-  if (estOtherMin > 0) statSegments.push(`<span class="stats-seg">${UI_ICONS.clock} ${formatDurationShortZh(estOtherMin)}</span>`);
+  statSegments.push(`<span class="stats-seg">${pomoPart}</span>`);
+  statSegments.push(`<span class="stats-seg">${timePart}</span>`);
   statsEl.innerHTML = statSegments.join('<span class="stats-sep">｜</span>');
 
   const container = document.getElementById('taskListContainer');
@@ -1571,7 +1566,7 @@ function renderTaskList() {
     applyFilterBtn.textContent = `查看結果（${visibleCount} 筆）`;
   }
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
-    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div></div>`;
+    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦舒展活力</div></div>`;
   } else if (isCustomDate) {
     for (const t of tasks) {
       html += renderTaskRowHtml(t, true);
@@ -1658,7 +1653,7 @@ function renderTaskList() {
   }
 
   if (tasks.length > 0 || overdue.length > 0) {
-    html += `<div class="list-end-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div>`;
+    html += `<div class="list-end-tagline task-tagline">生活常有疲倦·釋出待辦舒展活力</div>`;
   }
 
   container.innerHTML = html;
@@ -2299,13 +2294,18 @@ async function loadDetailSessions(taskId) {
   }
 }
 
-function applyDrawerModeUI(mode, task) {
+let drawerSaveAsDraft = false;
+
+function applyDrawerModeUI(mode, task, opts = {}) {
   drawerMode = mode;
+  drawerSaveAsDraft = Boolean(mode === 'copy' && opts.saveAs);
   const isCreate = mode === 'create';
   const isCopy = mode === 'copy';
   const isDraft = isCreate || isCopy;
-  document.getElementById('drawerTitle').textContent = isCreate ? '新增任務' : (isCopy ? '複製任務' : '任務詳情');
-  document.getElementById('btnSaveDetail').textContent = isCreate ? '新增任務' : (isCopy ? '儲存' : '儲存變更');
+  const titleText = opts.title || (isCreate ? '新增任務' : (isCopy ? '複製任務' : '任務詳情'));
+  const saveText = opts.saveLabel || (isCreate ? '新增任務' : (isCopy ? '儲存' : '儲存變更'));
+  document.getElementById('drawerTitle').textContent = titleText;
+  document.getElementById('btnSaveDetail').textContent = saveText;
   document.getElementById('detailCompletedField').classList.toggle('hidden', isDraft);
   document.getElementById('detailCompletedPomosWrap').classList.toggle('hidden', isDraft);
   document.getElementById('detailSessionsField').classList.toggle('hidden', isDraft);
@@ -3121,6 +3121,9 @@ function syncQuickAddDateDefault() {
   renderScheduleButton(document.getElementById('btnNewTaskSchedule'), newTaskSchedule);
 }
 
+let mobileTaskTagSuggestMode = 'frequent';
+let mobileTaskSearchBlurTimer = null;
+
 async function renderMobileFilterTagChips() {
   const sec = document.getElementById('mobileFilterTagSection');
   const container = document.getElementById('mobileFilterTagChips');
@@ -3128,42 +3131,27 @@ async function renderMobileFilterTagChips() {
   try {
     const snap = await ensureStatsSnapshot(false);
     const mInput = document.getElementById('mobileSearchInput');
-    const activePrefix = statsCharts.extractActiveHashPrefix(mInput?.value || searchKeyword, mInput?.selectionStart);
-    const combined = [];
-    const seen = new Set();
-
-    if (activePrefix) {
-      const pLower = activePrefix.prefix.toLowerCase();
-      const matched = statsCharts.collectAllHashTags(snap.tasks, snap.categories)
-        .filter((tg) => tg.toLowerCase().startsWith(pLower))
-        .slice(0, 12);
-      for (const tg of matched) {
-        const k = tg.toLowerCase();
-        if (!seen.has(k)) {
-          seen.add(k);
-          combined.push(tg);
-        }
-      }
-    } else {
-      const frequentTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
-        limit: 12,
-        days: 30,
-        todayYmd: todayStr(),
-        dayStartHour: pomoSettings ? pomoSettings.dayStartHour : 0,
-        categories: snap.categories
-      });
-      for (const k of selectedTagFilters) {
-        seen.add(k);
-        combined.push(selectedTagFilterDisplay.get(k) || k);
-      }
-      for (const tg of frequentTags) {
-        const k = tg.toLowerCase();
-        if (!seen.has(k)) {
-          seen.add(k);
-          combined.push(tg);
-        }
-      }
-    }
+    const isFocused = document.activeElement === mInput;
+    const allTags = statsCharts.collectAllHashTags(snap.tasks, snap.categories);
+    const frequentTags = statsCharts.collectRecentFrequentHashTags(snap.tasks, {
+      limit: 12,
+      days: 30,
+      todayYmd: todayStr(),
+      dayStartHour: pomoSettings ? pomoSettings.dayStartHour : 0,
+      categories: snap.categories
+    });
+    const selectedTags = [...selectedTagFilters].map((k) => selectedTagFilterDisplay.get(k) || k);
+    const resolved = statsCharts.resolveTagSuggestionList({
+      text: mInput?.value || searchKeyword,
+      cursorPos: mInput?.selectionStart,
+      isFocused,
+      allTags,
+      frequentTags,
+      selectedTags,
+      limit: 12
+    });
+    mobileTaskTagSuggestMode = resolved.mode;
+    const combined = resolved.tags;
 
     if (!combined.length) {
       sec.classList.add('hidden');
@@ -3178,11 +3166,14 @@ async function renderMobileFilterTagChips() {
     }).join('');
     container.querySelectorAll('[data-filter-tag]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        clearTimeout(mobileTaskSearchBlurTimer);
         const display = btn.dataset.filterTag;
         const k = display.toLowerCase();
         const curInput = document.getElementById('mobileSearchInput');
-        const curPrefix = statsCharts.extractActiveHashPrefix(curInput?.value || searchKeyword, curInput?.selectionStart);
-        if (curPrefix) {
+        const curPrefix = mobileTaskTagSuggestMode === 'prefix'
+          ? statsCharts.extractActiveHashPrefix(curInput?.value || searchKeyword, curInput?.selectionStart)
+          : null;
+        if (curPrefix && k.startsWith(curPrefix.prefix.toLowerCase())) {
           const val = curInput?.value || searchKeyword;
           const cleaned = `${val.slice(0, curPrefix.start)}${val.slice(curPrefix.end)}`.replace(/\s{2,}/g, ' ').trim();
           searchKeyword = cleaned;
@@ -3563,12 +3554,25 @@ function wireEvents() {
     openCategoryModal();
   });
 
-  document.getElementById('mobileSearchInput')?.addEventListener('input', (e) => {
+  const mobileSearchEl = document.getElementById('mobileSearchInput');
+  mobileSearchEl?.addEventListener('input', (e) => {
+    clearTimeout(mobileTaskSearchBlurTimer);
     searchKeyword = e.target.value;
     syncMobileFilterControls();
     renderMobileFilterTagChips();
     renderMobileActiveFilters();
     refreshTasks();
+  });
+  mobileSearchEl?.addEventListener('focus', () => {
+    clearTimeout(mobileTaskSearchBlurTimer);
+    renderMobileFilterTagChips();
+  });
+  mobileSearchEl?.addEventListener('blur', () => {
+    clearTimeout(mobileTaskSearchBlurTimer);
+    mobileTaskSearchBlurTimer = setTimeout(() => renderMobileFilterTagChips(), 120);
+  });
+  document.getElementById('mobileFilterTagChips')?.addEventListener('mousedown', (e) => {
+    if (e.target.closest('[data-filter-tag]')) e.preventDefault();
   });
 
   document.getElementById('btnClearMobileSearch')?.addEventListener('click', () => {
@@ -3592,81 +3596,65 @@ function wireEvents() {
     setMobileDateRangeSectionOpen(isHidden);
   });
 
-  const openTaskRangePicker = (btn, which) => {
-    const cur = which === 'from' ? filterDateFrom : filterDateTo;
-    openSchedulePopover(
-      btn,
-      { type: cur ? 'day' : 'none', date: cur || null },
-      (picked) => {
-        const val = picked.type === 'day' ? picked.date : null;
-        if (which === 'from') setTaskFilterDateRange(val, filterDateTo);
-        else setTaskFilterDateRange(filterDateFrom, val);
-      },
-      { dayOnly: true, footerNoneLabel: '清除此日期' }
-    );
-  };
-
   const desktopDrBtn = document.getElementById('btnDesktopTaskDateRange');
   const desktopDrPop = document.getElementById('desktopTaskDateRangePop');
+  const closeDesktopTaskDrPop = () => {
+    desktopDrPop?.classList.add('hidden');
+    desktopDrBtn?.setAttribute('aria-expanded', 'false');
+    desktopTaskDatePicker?.resetPicking();
+  };
+  const applyTaskDatePickerChange = (next) => {
+    currentRange = next.range;
+    anchorDate = next.anchorDate || todayStr();
+    filterDateFrom = next.dateFrom || null;
+    filterDateTo = next.dateTo || null;
+    syncTaskDateRangeUI();
+    syncRangeTabsUI();
+    renderMobileActiveFilters();
+    refreshTasks();
+  };
+  const getTaskDatePickerState = () => ({
+    range: currentRange,
+    anchorDate,
+    dateFrom: filterDateFrom,
+    dateTo: filterDateTo
+  });
+
+  desktopTaskDatePicker = createDateRangePicker({
+    containerEl: desktopDrPop,
+    theme: 'task',
+    mode: 'popover',
+    getTodayStr: () => todayStr(),
+    getState: getTaskDatePickerState,
+    onChange: applyTaskDatePickerChange,
+    onRequestClose: closeDesktopTaskDrPop
+  });
+
+  mobileTaskDatePicker = createDateRangePicker({
+    containerEl: document.getElementById('mobileDateRangeBody'),
+    theme: 'task',
+    mode: 'inline',
+    getTodayStr: () => todayStr(),
+    getState: getTaskDatePickerState,
+    onChange: applyTaskDatePickerChange
+  });
+
   desktopDrBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     if (e.target.closest('#btnClearDesktopTaskDateRange')) return;
     const isHidden = desktopDrPop?.classList.contains('hidden');
     if (isHidden) {
-      syncTaskDateRangeUI();
+      desktopTaskDatePicker?.syncFromState({ resetView: true });
       desktopDrPop.classList.remove('hidden');
       desktopDrBtn.setAttribute('aria-expanded', 'true');
     } else {
-      desktopDrPop?.classList.add('hidden');
-      desktopDrBtn.setAttribute('aria-expanded', 'false');
+      closeDesktopTaskDrPop();
     }
   });
   desktopDrPop?.addEventListener('click', (e) => e.stopPropagation());
   document.getElementById('btnClearDesktopTaskDateRange')?.addEventListener('click', (e) => {
     e.stopPropagation();
     clearTaskFilterDateRange();
-  });
-
-  ['mobTaskDateFromBtn', 'dtTaskDateFromBtn'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openTaskRangePicker(e.currentTarget, 'from');
-    });
-  });
-  ['mobTaskDateToBtn', 'dtTaskDateToBtn'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openTaskRangePicker(e.currentTarget, 'to');
-    });
-  });
-  ['mobTaskDateFromClear', 'dtTaskDateFromClear'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setTaskFilterDateRange(null, filterDateTo);
-    });
-  });
-  ['mobTaskDateToClear', 'dtTaskDateToClear'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setTaskFilterDateRange(filterDateFrom, null);
-    });
-  });
-  document.querySelectorAll('#mobileDateRangeSection [data-dr-preset], #desktopTaskDateRangePop [data-dr-preset]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.dataset.drPreset === 'clear') {
-        filterDateFrom = null;
-        filterDateTo = null;
-        currentRange = 'all';
-        syncTaskDateRangeUI();
-        syncRangeTabsUI();
-        renderMobileActiveFilters();
-        refreshTasks();
-        return;
-      }
-      const { from, to } = computeDatePresetRange(btn.dataset.drPreset, todayStr());
-      setTaskFilterDateRange(from, to);
-    });
   });
 
   document.querySelectorAll('#mobileStatusPills .filter-pill').forEach((btn) => {
@@ -4165,25 +4153,15 @@ function wireEvents() {
     };
   };
 
-  document.getElementById('btnSaveAsNewTask').addEventListener('click', async () => {
+  document.getElementById('btnSaveAsNewTask').addEventListener('click', () => {
     if (detailActionBusy) return;
-    const formInput = collectDetailFormInput();
-    if (!formInput.title) {
-      showToast('任務名稱不可空白');
-      return;
-    }
-    blurActiveInside(document.getElementById('detailDrawer'));
-    detailActionBusy = true;
-    try {
-      const created = await db.createTask(formInput);
-      closeDetailDrawer();
-      await refreshTasks();
-      showToast(`已另存新任務「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
-    } catch (err) {
-      showToast(String(err.message || err));
-    } finally {
-      detailActionBusy = false;
-    }
+    selectedTaskId = null;
+    applyDrawerModeUI('copy', null, { title: '另存新任務', saveLabel: '新增任務', saveAs: true });
+    document.getElementById('detailCompleted').checked = false;
+    renderDetailCompletedAt(null);
+    document.getElementById('manualLogForm').classList.add('hidden');
+    detailInitialSnapshot = captureTaskDetailSnapshot();
+    showToast('已切換為另存草稿，可修改後儲存');
   });
 
   document.getElementById('btnSaveDetail').addEventListener('click', async () => {
@@ -4196,12 +4174,13 @@ function wireEvents() {
     blurActiveInside(document.getElementById('detailDrawer'));
     if (drawerMode === 'copy' || drawerMode === 'create') {
       const isCreate = drawerMode === 'create';
+      const isSaveAs = drawerSaveAsDraft;
       detailActionBusy = true;
       try {
         const created = await db.createTask(formInput);
         closeDetailDrawer();
         await refreshTasks();
-        const prefix = isCreate ? '已新增任務' : '已建立複製任務';
+        const prefix = isCreate ? '已新增任務' : (isSaveAs ? '已另存新任務' : '已建立複製任務');
         showToast(`${prefix}「${created.title}」（${formatScheduleLabel(created.scheduleType, created.scheduledDate)}）`);
       } catch (err) {
         showToast(String(err.message || err));
@@ -4519,9 +4498,12 @@ function wireEvents() {
     stopSound();
     await refreshTasks();
     await ledgerUI.refresh();
+    statsUI.invalidateStatsSnapshot();
     ledgerStatsUI.invalidateSnapshot();
+    syncLedgerAmtEyeButton();
     if (ledgerStatsUI.isOpen()) await ledgerStatsUI.refreshIfOpen();
-    else if (mobileOverviewDomain === 'ledger') await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+    if (mobileOverviewDomain === 'ledger') await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+    if (!ledgerStatsUI.isOpen() && mobileOverviewDomain !== 'ledger') await statsUI.refreshStatsViews();
     renderPomodoro();
     showToast('已儲存設定');
   });
@@ -5376,6 +5358,34 @@ function openMobileOverviewRangePicker(anchorBtn, domain) {
   );
 }
 
+function syncLedgerAmtEyeButton() {
+  const btn = document.getElementById('btnStatsLedgerShowAmt');
+  if (!btn) return;
+  const isLedger = activeStatsDomain === 'ledger';
+  btn.classList.toggle('hidden', !isLedger);
+  const showAmt = pomoSettings?.ledgerReportShowAmount !== false;
+  btn.classList.toggle('is-masked', !showAmt);
+  btn.setAttribute('aria-pressed', showAmt ? 'false' : 'true');
+  btn.setAttribute('aria-label', showAmt ? '隱藏報表金額' : '顯示報表金額');
+  btn.title = showAmt ? '隱藏金額' : '顯示金額';
+  btn.innerHTML = renderCatHideIconSvg(!showAmt);
+}
+
+async function toggleLedgerReportShowAmount() {
+  const cur = pomoSettings?.ledgerReportShowAmount !== false;
+  const nextVal = !cur;
+  pomoSettings = await db.updateSettings({ ...pomoSettings, ledgerReportShowAmount: nextVal });
+  const chkEl = document.getElementById('setLedgerReportShowAmount');
+  if (chkEl) chkEl.checked = nextVal;
+  syncLedgerAmtEyeButton();
+  if (ledgerStatsUI.isOpen()) {
+    await ledgerStatsUI.refreshIfOpen();
+  }
+  if (mobileOverviewDomain === 'ledger') {
+    await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+  }
+}
+
 function syncStatsDomainChrome(domain) {
   activeStatsDomain = domain === 'ledger' ? 'ledger' : 'tasks';
   const isLedger = activeStatsDomain === 'ledger';
@@ -5387,17 +5397,28 @@ function syncStatsDomainChrome(domain) {
     btn.classList.toggle('active', act);
     btn.setAttribute('aria-selected', act ? 'true' : 'false');
   });
+  syncLedgerAmtEyeButton();
 }
 
 async function openLedgerStatsModal(initialSection = 'overview', opts = {}) {
-  syncStatsDomainChrome('ledger');
-  await ledgerStatsUI.openModal(initialSection, opts);
+  try {
+    syncStatsDomainChrome('ledger');
+    await ledgerStatsUI.openModal(initialSection, opts);
+  } catch (err) {
+    console.error('[openLedgerStatsModal] failed:', err);
+    showToast('開啟記帳報表時發生錯誤，請重新整理後再試');
+  }
 }
 
 async function openTaskStatsModal(initialSection = 'overview', opts = {}) {
-  ledgerStatsUI.closeModal();
-  syncStatsDomainChrome('tasks');
-  await statsUI.openStatsModal(initialSection, opts);
+  try {
+    ledgerStatsUI.closeModal();
+    syncStatsDomainChrome('tasks');
+    await statsUI.openStatsModal(initialSection, opts);
+  } catch (err) {
+    console.error('[openTaskStatsModal] failed:', err);
+    showToast('開啟任務報表時發生錯誤，請重新整理後再試');
+  }
 }
 
 const statsUI = createStatsUI({
@@ -5405,8 +5426,10 @@ const statsUI = createStatsUI({
   fetchStatsSnapshot: () => db.getStatsSnapshot(),
   getRange: () => currentRange,
   getAnchorDate: () => anchorDate,
+  getDateRange: () => ({ dateFrom: filterDateFrom, dateTo: filterDateTo }),
   getTodayStr: () => todayStr(),
   getDayStartHour: () => (pomoSettings ? pomoSettings.dayStartHour : 0),
+  getStatsTimeMode: () => (pomoSettings && pomoSettings.statsTimeMode === 'cycle' ? 'cycle' : 'focus'),
   escapeHtml,
   showToast,
   onOpenStatsButton: () => {
@@ -5420,6 +5443,7 @@ const statsUI = createStatsUI({
   renderMobileLedgerOverview: (cardEl) => ledgerStatsUI.renderMobileLedgerOverview(cardEl),
   onOpenLedgerStats: (sec, opts) => openLedgerStatsModal(sec || 'overview', opts || {}),
   onOpenTaskStatsFromOverview: (sec) => openTaskStatsModal(sec || 'overview', mobileTaskOverviewOverride ? { overrideWindow: mobileTaskOverviewOverride } : {}),
+  onToggleLedgerShowAmount: () => toggleLedgerReportShowAmount(),
   isStatsDomainTasks: () => activeStatsDomain === 'tasks',
   onStatsModalClosed: () => {
     ledgerStatsUI.closeModal();
@@ -5494,6 +5518,10 @@ function wireStatsEvents() {
     const currentSec = document.querySelector('#statsMainTabs .stats-main-tab.active')?.dataset.statsSection || 'overview';
     if (nextDom === 'ledger') openLedgerStatsModal(currentSec);
     else openTaskStatsModal(currentSec);
+  });
+
+  document.getElementById('btnStatsLedgerShowAmt')?.addEventListener('click', () => {
+    toggleLedgerReportShowAmount();
   });
 
   // Main section tabs delegation when Ledger domain is active
@@ -5668,6 +5696,7 @@ async function init() {
   });
 
   wireEvents();
+  syncLedgerAmtEyeButton();
   syncTaskDateRangeUI();
   syncQuickAddDateDefault();
   await timer.init(pomoSettings);

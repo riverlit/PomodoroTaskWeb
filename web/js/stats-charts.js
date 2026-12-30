@@ -141,6 +141,73 @@ export function extractActiveHashPrefix(text, cursorPos = null) {
   };
 }
 
+/**
+ * Resolve smart `#tag` suggestion list (Plan A + pinned selected tags):
+ * - Only enters prefix-search mode when the input is actively focused AND the active token
+ *   matches >= 1 known tag AND is NOT already a lone exact completed `#tag`.
+ * - Otherwise displays currently selected tags pinned at the front (highlighted), followed
+ *   by the recent frequent tags up to `Math.max(limit, selected.length)`.
+ */
+export function resolveTagSuggestionList({
+  text = '',
+  cursorPos = null,
+  isFocused = false,
+  allTags = [],
+  frequentTags = [],
+  selectedTags = [],
+  limit = 12
+} = {}) {
+  if (isFocused) {
+    const activePrefix = extractActiveHashPrefix(text, cursorPos);
+    if (activePrefix) {
+      const pLower = activePrefix.prefix.toLowerCase();
+      const matched = [];
+      const seen = new Set();
+      for (const raw of allTags || []) {
+        const tg = String(raw || '').replace(/^#+/, '').trim();
+        if (!tg) continue;
+        const k = tg.toLowerCase();
+        if (k.startsWith(pLower) && !seen.has(k)) {
+          seen.add(k);
+          matched.push(tg);
+          if (matched.length >= limit) break;
+        }
+      }
+      const isCompletedExactHash =
+        activePrefix.hasHash &&
+        matched.length === 1 &&
+        matched[0].toLowerCase() === pLower;
+      if (matched.length > 0 && !isCompletedExactHash) {
+        return { mode: 'prefix', prefix: activePrefix, tags: matched };
+      }
+    }
+  }
+
+  const combined = [];
+  const seen = new Set();
+  for (const raw of selectedTags || []) {
+    const tg = String(raw || '').replace(/^#+/, '').trim();
+    if (!tg) continue;
+    const k = tg.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      combined.push(tg);
+    }
+  }
+  const targetCap = Math.max(limit, combined.length);
+  for (const raw of frequentTags || []) {
+    const tg = String(raw || '').replace(/^#+/, '').trim();
+    if (!tg) continue;
+    const k = tg.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      combined.push(tg);
+      if (combined.length >= targetCap) break;
+    }
+  }
+  return { mode: 'frequent', prefix: null, tags: combined };
+}
+
 function shiftYmdDaysLocal(ymd, delta) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
   const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
@@ -406,9 +473,95 @@ export function shiftAnchorDate(range, anchorDateStr, delta) {
   return formatYmdLocal(anchor);
 }
 
+export function getTaskStatsWindow({
+  range = 'weekly',
+  anchorDate = null,
+  dateFrom = null,
+  dateTo = null,
+  todayStr = null
+} = {}) {
+  const today = parseYmdLocal(todayStr) ? todayStr : formatYmdLocal(new Date());
+  let f = dateFrom && parseYmdLocal(dateFrom) ? dateFrom.trim() : null;
+  let t = dateTo && parseYmdLocal(dateTo) ? dateTo.trim() : null;
+  if (f && t && f > t) {
+    const tmp = f;
+    f = t;
+    t = tmp;
+  }
+  if (f || t) {
+    const fmtCompact = (ymd) => {
+      if (!ymd) return '';
+      const curY = today.slice(0, 4);
+      return ymd.startsWith(`${curY}-`) ? ymd.slice(5).replace('-', '/') : ymd.replace(/-/g, '/');
+    };
+    let label = '';
+    let shortLabel = '';
+    if (f && t) {
+      label = f === t ? f : `${f} ~ ${t}`;
+      shortLabel = f === t ? fmtCompact(f) : `${fmtCompact(f)}~${fmtCompact(t)}`;
+    } else if (f) {
+      label = `${f} 起`;
+      shortLabel = `${fmtCompact(f)} 起`;
+    } else {
+      label = `至 ${t}`;
+      shortLabel = `至 ${fmtCompact(t)}`;
+    }
+    const base = getRangeWindow(range || 'weekly', anchorDate || today);
+    return {
+      ...base,
+      range: 'custom',
+      isCustomRange: true,
+      anchorDate: anchorDate || today,
+      startDate: f,
+      endDate: t,
+      label,
+      shortLabel
+    };
+  }
+  const base = getRangeWindow(range || 'weekly', anchorDate || today);
+  return {
+    ...base,
+    isCustomRange: false
+  };
+}
+
+function isLogicalDateInWindow(ld, win) {
+  if (!ld) return false;
+  if (win.startDate && ld < win.startDate) return false;
+  if (win.endDate && ld > win.endDate) return false;
+  return true;
+}
+
 function matchesTaskRange(t, win) {
   const st = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
   const sd = t.scheduledDate;
+  if (win.range === 'custom') {
+    if (st === 'none' || !sd) return false;
+    let tStart = null;
+    let tEnd = null;
+    if (st === 'day' && parseYmdLocal(sd)) {
+      tStart = sd;
+      tEnd = sd;
+    } else if (st === 'week') {
+      const mon = parseYmdLocal(sd);
+      if (mon) {
+        tStart = sd;
+        tEnd = formatYmdLocal(addDaysLocal(mon, 6));
+      }
+    } else if (st === 'month' && /^\d{4}-\d{2}$/.test(sd)) {
+      const [yy, mm] = sd.split('-').map(Number);
+      const last = new Date(yy, mm, 0);
+      tStart = `${sd}-01`;
+      tEnd = formatYmdLocal(last);
+    } else if (st === 'year' && /^\d{4}$/.test(sd)) {
+      tStart = `${sd}-01-01`;
+      tEnd = `${sd}-12-31`;
+    }
+    if (!tStart || !tEnd) return false;
+    if (win.startDate && tEnd < win.startDate) return false;
+    if (win.endDate && tStart > win.endDate) return false;
+    return true;
+  }
   if (win.range === 'daily') {
     return st === 'day' && sd === win.startDate;
   }
@@ -438,6 +591,19 @@ function isFocusSession(s) {
   return s && !s.deletedAt && (s.phase === 'work' || s.phase === 'work_partial' || s.phase === 'manual');
 }
 
+function isBreakSession(s) {
+  return s && !s.deletedAt && (
+    s.phase === 'shortBreak' ||
+    s.phase === 'longBreak' ||
+    s.phase === 'short_break' ||
+    s.phase === 'long_break'
+  );
+}
+
+function isCountedTimeSession(s, includeBreak = false) {
+  return isFocusSession(s) || (includeBreak && isBreakSession(s));
+}
+
 function getTaskCompletionLogicalDate(t, dayStartHour) {
   if (!t || !t.isCompleted) return null;
   if (t.completedAt) {
@@ -465,10 +631,14 @@ export function computeStatsData({
   sessions = [],
   range = 'weekly',
   anchorDate,
+  dateFrom = null,
+  dateTo = null,
   dayStartHour = 0,
-  includeUncat = true
+  includeUncat = true,
+  statsTimeMode = 'focus'
 }) {
-  const win = getRangeWindow(range, anchorDate);
+  const includeBreak = statsTimeMode === 'cycle';
+  const win = getTaskStatsWindow({ range, anchorDate, dateFrom, dateTo });
   const hiddenCatIds = buildHiddenCategoryIdSet(categories);
   const activeCats = (categories || []).filter((c) => c && !c.deletedAt && !hiddenCatIds.has(c.id));
   const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
@@ -540,6 +710,7 @@ export function computeStatsData({
   // 1. Filter sessions in window & compute KPI focus metrics
   let totalFocusSecs = 0;
   let totalManualSecs = 0;
+  let totalBreakSecs = 0;
   let totalPomodoros = 0;
 
   const catFocusSecs = new Map(); // catId (or 'uncat') -> seconds
@@ -549,12 +720,9 @@ export function computeStatsData({
   let dedupTagFocusSecs = 0;
 
   for (const s of scopedSessions) {
-    if (!isFocusSession(s)) continue;
+    if (!isCountedTimeSession(s, includeBreak)) continue;
     const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
-    if (!ld) continue;
-    if (win.startDate && win.endDate) {
-      if (ld < win.startDate || ld > win.endDate) continue;
-    }
+    if (!isLogicalDateInWindow(ld, win)) continue;
 
     const secs = Math.max(0, Number(s.durationSeconds) || 0);
     if (s.phase === 'work') {
@@ -564,6 +732,8 @@ export function computeStatsData({
       totalFocusSecs += secs;
     } else if (s.phase === 'manual') {
       totalManualSecs += secs;
+    } else if (includeBreak && isBreakSession(s)) {
+      totalBreakSecs += secs;
     }
 
     const task = resolveTaskForSession(s);
@@ -838,16 +1008,19 @@ export function computeStatsData({
     win,
     activeTasks: scopedTasks,
     activeSessions: scopedSessions,
-    dayStartHour
+    dayStartHour,
+    includeBreak
   });
 
-  const combinedSecs = totalFocusSecs + totalManualSecs;
+  const combinedSecs = totalFocusSecs + totalManualSecs + (includeBreak ? totalBreakSecs : 0);
   return {
     window: win,
     kpi: {
       totalFocusMinutes: Math.round(combinedSecs / 60),
       workFocusMinutes: Math.round(totalFocusSecs / 60),
       manualMinutes: Math.round(totalManualSecs / 60),
+      breakMinutes: includeBreak ? Math.round(totalBreakSecs / 60) : 0,
+      statsTimeMode: includeBreak ? 'cycle' : 'focus',
       totalPomodoros,
       completedTasks,
       totalTasks,
@@ -862,7 +1035,7 @@ export function computeStatsData({
   };
 }
 
-function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
+function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour, includeBreak = false }) {
   const buckets = [];
   const bucketMap = new Map();
   let mode = 'day'; // 'day' | 'month'
@@ -945,6 +1118,94 @@ function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
       buckets.push(b);
       bucketMap.set(key, b);
     }
+  } else if (win.range === 'custom') {
+    let effStart = win.startDate;
+    let effEnd = win.endDate;
+    if (!effStart || !effEnd) {
+      let minD = null;
+      let maxD = null;
+      const consider = (ld) => {
+        if (!isLogicalDateInWindow(ld, win)) return;
+        if (!minD || ld < minD) minD = ld;
+        if (!maxD || ld > maxD) maxD = ld;
+      };
+      for (const s of activeSessions) {
+        if (!isCountedTimeSession(s, includeBreak)) continue;
+        consider(logicalDateOfTimestamp(s.endedAt, dayStartHour));
+      }
+      for (const t of activeTasks) {
+        if (t.isCompleted) consider(getTaskCompletionLogicalDate(t, dayStartHour));
+      }
+      const fallback = formatYmdLocal(anchor);
+      if (!effStart) effStart = minD || effEnd || fallback;
+      if (!effEnd) effEnd = maxD || effStart || fallback;
+    }
+    if (effStart > effEnd) {
+      const tmp = effStart;
+      effStart = effEnd;
+      effEnd = tmp;
+    }
+    const sDate = parseYmdLocal(effStart) || anchor;
+    const eDate = parseYmdLocal(effEnd) || anchor;
+    const spanDays = Math.max(1, Math.round((Date.UTC(eDate.getFullYear(), eDate.getMonth(), eDate.getDate()) - Date.UTC(sDate.getFullYear(), sDate.getMonth(), sDate.getDate())) / 86400000) + 1);
+    if (spanDays <= 62) {
+      mode = 'day';
+      subtitle = '自訂區間每日趨勢';
+      let cur = sDate;
+      if (spanDays === 1) {
+        cur = addDaysLocal(sDate, -1);
+      }
+      const totalPts = spanDays === 1 ? 2 : spanDays;
+      for (let i = 0; i < totalPts; i++) {
+        const d = addDaysLocal(cur, i);
+        const key = formatYmdLocal(d);
+        const b = {
+          key,
+          label: `${key} (${wdNames[d.getDay()]})`,
+          shortLabel: `${d.getMonth() + 1}/${d.getDate()}`,
+          focusSeconds: 0,
+          focusMinutes: 0,
+          completedTasks: 0,
+          isHighlight: spanDays === 1 && key === effStart
+        };
+        buckets.push(b);
+        bucketMap.set(key, b);
+      }
+    } else {
+      mode = 'month';
+      subtitle = '自訂區間各月趨勢';
+      let y = sDate.getFullYear();
+      let m = sDate.getMonth() + 1;
+      const ey = eDate.getFullYear();
+      const em = eDate.getMonth() + 1;
+      const allMonths = [];
+      let guard = 0;
+      while ((y < ey || (y === ey && m <= em)) && guard < 120) {
+        allMonths.push({ y, m });
+        m += 1;
+        if (m > 12) { m = 1; y += 1; }
+        guard += 1;
+      }
+      const slice = allMonths.length > 24 ? allMonths.slice(-24) : allMonths;
+      if (slice.length === 1) {
+        const prevD = new Date(slice[0].y, slice[0].m - 2, 1);
+        slice.unshift({ y: prevD.getFullYear(), m: prevD.getMonth() + 1 });
+      }
+      for (const item of slice) {
+        const key = `${item.y}-${pad2(item.m)}`;
+        const b = {
+          key,
+          label: `${item.y} 年 ${item.m} 月`,
+          shortLabel: `${String(item.y).slice(2)}/${pad2(item.m)}`,
+          focusSeconds: 0,
+          focusMinutes: 0,
+          completedTasks: 0,
+          isHighlight: false
+        };
+        buckets.push(b);
+        bucketMap.set(key, b);
+      }
+    }
   } else {
     // 'all': aggregate by month across all historical sessions & completed tasks
     mode = 'month';
@@ -958,7 +1219,7 @@ function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
       if (!maxYm || ym > maxYm) maxYm = ym;
     };
     for (const s of activeSessions) {
-      if (!isFocusSession(s)) continue;
+      if (!isCountedTimeSession(s, includeBreak)) continue;
       considerYm(logicalDateOfTimestamp(s.endedAt, dayStartHour));
     }
     for (const t of activeTasks) {
@@ -1026,9 +1287,10 @@ function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
   }
 
   for (const s of activeSessions) {
-    if (!isFocusSession(s)) continue;
+    if (!isCountedTimeSession(s, includeBreak)) continue;
     const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
     if (!ld) continue;
+    if (win.range === 'custom' && !isLogicalDateInWindow(ld, win)) continue;
     const bKey = mode === 'month' ? ld.slice(0, 7) : ld;
     const b = bucketMap.get(bKey);
     if (b) {
@@ -1040,6 +1302,7 @@ function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
     if (!t.isCompleted) continue;
     const ld = getTaskCompletionLogicalDate(t, dayStartHour);
     if (!ld) continue;
+    if (win.range === 'custom' && !isLogicalDateInWindow(ld, win)) continue;
     const bKey = mode === 'month' ? ld.slice(0, 7) : ld;
     const b = bucketMap.get(bKey);
     if (b) {
@@ -1060,7 +1323,7 @@ function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour }) {
 
 // ---------- Pure Native SVG Renderers ----------
 
-function formatMetricValue(value, metric) {
+export function formatMetricValue(value, metric) {
   if (metric === 'focus') return formatMinutesShort(value);
   return `${value} 筆`;
 }
@@ -1596,10 +1859,13 @@ export function collectRangeTopHashTags({
   sessions = [],
   range = 'weekly',
   anchorDate,
+  dateFrom = null,
+  dateTo = null,
   dayStartHour = 0,
+  includeBreak = false,
   limit = 12
 }) {
-  const win = getRangeWindow(range, anchorDate);
+  const win = getTaskStatsWindow({ range, anchorDate, dateFrom, dateTo });
   const hiddenCatIds = buildHiddenCategoryIdSet(categories);
   const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
   const activeTasks = rawActiveTasks.filter((t) => t.categoryId == null || !hiddenCatIds.has(t.categoryId));
@@ -1625,10 +1891,9 @@ export function collectRangeTopHashTags({
   };
 
   for (const s of activeSessions) {
-    if (!isFocusSession(s)) continue;
+    if (!isCountedTimeSession(s, includeBreak)) continue;
     const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
-    if (!ld) continue;
-    if (win.startDate && win.endDate && (ld < win.startDate || ld > win.endDate)) continue;
+    if (!isLogicalDateInWindow(ld, win)) continue;
     const task = (s.taskId != null && taskById.get(s.taskId)) || (s.taskSyncId && taskBySyncId.get(s.taskSyncId)) || null;
     if (!task || !task.refCode) continue;
     const secs = Math.max(0, Number(s.durationSeconds) || 0);
@@ -1727,13 +1992,17 @@ export function computeCustomStatsData({
   sessions = [],
   range = 'weekly',
   anchorDate,
+  dateFrom = null,
+  dateTo = null,
   dayStartHour = 0,
   selectedCategoryKeys = [],
   selectedTags = [],
   tagMode = 'or',
-  tagGroups = []
+  tagGroups = [],
+  statsTimeMode = 'focus'
 }) {
-  const win = getRangeWindow(range, anchorDate);
+  const includeBreak = statsTimeMode === 'cycle';
+  const win = getTaskStatsWindow({ range, anchorDate, dateFrom, dateTo });
   const hiddenCatIds = buildHiddenCategoryIdSet(categories);
   const activeCats = (categories || []).filter((c) => c && !c.deletedAt && !hiddenCatIds.has(c.id));
   const rawActiveTasks = (tasks || []).filter((t) => t && !t.deletedAt);
@@ -1789,7 +2058,10 @@ export function computeCustomStatsData({
     sessions: activeSessions,
     range,
     anchorDate,
+    dateFrom,
+    dateTo,
     dayStartHour,
+    includeBreak,
     limit: 12
   });
 
@@ -1802,6 +2074,8 @@ export function computeCustomStatsData({
         totalFocusMinutes: 0,
         workFocusMinutes: 0,
         manualMinutes: 0,
+        breakMinutes: 0,
+        statsTimeMode: includeBreak ? 'cycle' : 'focus',
         totalPomodoros: 0,
         completedTasks: 0,
         totalTasks: 0,
@@ -1930,6 +2204,7 @@ export function computeCustomStatsData({
   // 1. Deduplicated KPI + per-category / per-tag(or group) aggregation in window
   let totalFocusSecs = 0;
   let totalManualSecs = 0;
+  let totalBreakSecs = 0;
   let totalPomodoros = 0;
 
   const catFocusSecs = new Map();
@@ -1988,10 +2263,9 @@ export function computeCustomStatsData({
   }
 
   for (const s of matchedSessions) {
-    if (!isFocusSession(s)) continue;
+    if (!isCountedTimeSession(s, includeBreak)) continue;
     const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
-    if (!ld) continue;
-    if (win.startDate && win.endDate && (ld < win.startDate || ld > win.endDate)) continue;
+    if (!isLogicalDateInWindow(ld, win)) continue;
 
     const secs = Math.max(0, Number(s.durationSeconds) || 0);
     if (s.phase === 'work') {
@@ -2001,6 +2275,8 @@ export function computeCustomStatsData({
       totalFocusSecs += secs;
     } else if (s.phase === 'manual') {
       totalManualSecs += secs;
+    } else if (includeBreak && isBreakSession(s)) {
+      totalBreakSecs += secs;
     }
 
     const task = resolveTaskForSession(s);
@@ -2093,7 +2369,8 @@ export function computeCustomStatsData({
     win,
     activeTasks: matchedTasks,
     activeSessions: matchedSessions,
-    dayStartHour
+    dayStartHour,
+    includeBreak
   });
 
   const bucketKeys = totalTrend.points.map((p) => p.key);
@@ -2126,7 +2403,7 @@ export function computeCustomStatsData({
 
     if (seriesList.length > 0) {
       for (const s of matchedSessions) {
-        if (!isFocusSession(s)) continue;
+        if (!isCountedTimeSession(s, includeBreak)) continue;
         const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
         if (!ld) continue;
         const bKey = totalTrend.mode === 'month' ? ld.slice(0, 7) : ld;
@@ -2187,7 +2464,7 @@ export function computeCustomStatsData({
     true
   );
 
-  const combinedSecs = totalFocusSecs + totalManualSecs;
+  const combinedSecs = totalFocusSecs + totalManualSecs + (includeBreak ? totalBreakSecs : 0);
   return {
     hasAnyFilter: true,
     window: win,
@@ -2196,6 +2473,8 @@ export function computeCustomStatsData({
       totalFocusMinutes: Math.round(combinedSecs / 60),
       workFocusMinutes: Math.round(totalFocusSecs / 60),
       manualMinutes: Math.round(totalManualSecs / 60),
+      breakMinutes: includeBreak ? Math.round(totalBreakSecs / 60) : 0,
+      statsTimeMode: includeBreak ? 'cycle' : 'focus',
       totalPomodoros,
       completedTasks,
       totalTasks,

@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=86">
-  <link rel="icon" href="./icons/favicon.svg?v=86" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=86">
-  <link rel="stylesheet" href="./css/app.css?v=86">
+  <link rel="manifest" href="./manifest.webmanifest?v=97">
+  <link rel="icon" href="./icons/favicon.svg?v=97" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=97">
+  <link rel="stylesheet" href="./css/app.css?v=97">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -103,7 +103,7 @@
       </div>
 
       <div class="mobile-pomo-footer-stack">
-        <div class="mobile-pomo-tagline">生活&amp;錢錢都要番本活力</div>
+        <div class="mobile-pomo-tagline">生活&amp;錢錢都來番本活力</div>
         <div class="app-signature mobile-pomo-signature" aria-label="作者署名">
           <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
           <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -186,27 +186,7 @@
               <span id="desktopTaskDateRangeLabel">起訖</span>
               <span class="desktop-dr-clear hidden" id="btnClearDesktopTaskDateRange" role="button" aria-label="清除起訖日期" title="清除起訖日期">×</span>
             </button>
-            <div class="desktop-date-range-pop hidden" id="desktopTaskDateRangePop" role="dialog" aria-label="任務起訖日期篩選">
-              <div class="filter-date-range-title">日期區間篩選（覆蓋上方區間）</div>
-              <div class="filter-date-range-row">
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="dtTaskDateFromBtn">起始日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="dtTaskDateFromClear" aria-label="清除起始日期" title="清除">×</button>
-                </div>
-                <span class="filter-date-sep" aria-hidden="true">～</span>
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="dtTaskDateToBtn">結束日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="dtTaskDateToClear" aria-label="清除結束日期" title="清除">×</button>
-                </div>
-              </div>
-              <div class="filter-date-presets">
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="last7">近 7 天</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="last30">近 30 天</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="thisMonth">本月</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="lastMonth">上月</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="clear">全部</button>
-              </div>
-            </div>
+            <div class="desktop-date-range-pop hidden" id="desktopTaskDateRangePop" role="dialog" aria-label="任務起訖日期篩選"></div>
           </div>
         </div>
       </div>
@@ -382,7 +362,7 @@
             <div class="session-list" id="detailSessions"></div>
           </div>
 
-          <div class="drawer-tagline task-tagline">生活沒有極限‧它隨時能返奔活力</div>
+          <div class="drawer-tagline task-tagline">生活常有疲倦·釋出待辦舒展活力</div>
         </div>
         <div class="drawer-footer">
           <div class="field-row">
@@ -437,26 +417,7 @@
                 <span class="filter-collapse-val" id="mobileDateRangeSummary">全部</span>
               </span>
             </button>
-            <div class="filter-collapse-body hidden" id="mobileDateRangeBody">
-              <div class="filter-date-range-row">
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="mobTaskDateFromBtn">起始日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="mobTaskDateFromClear" aria-label="清除起始日期" title="清除">×</button>
-                </div>
-                <span class="filter-date-sep" aria-hidden="true">～</span>
-                <div class="filter-date-input-box">
-                  <button type="button" class="filter-date-pick-btn" id="mobTaskDateToBtn">結束日期</button>
-                  <button type="button" class="filter-date-clear-btn hidden" id="mobTaskDateToClear" aria-label="清除結束日期" title="清除">×</button>
-                </div>
-              </div>
-              <div class="filter-date-presets">
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="last7">近 7 天</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="last30">近 30 天</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="thisMonth">本月</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="lastMonth">上月</button>
-                <button type="button" class="chip filter-preset-chip" data-dr-preset="clear">全部</button>
-              </div>
-            </div>
+            <div class="filter-collapse-body hidden" id="mobileDateRangeBody"></div>
           </div>
 
           <div class="filter-section filter-collapsible" id="mobileStatusSection">
@@ -495,7 +456,7 @@
 
     <!-- Desktop Ultra-Slim Centered Author Footer -->
     <footer class="app-signature desktop-app-footer" aria-label="作者署名">
-      <span class="desktop-footer-tagline">生活&amp;錢錢都要番本活力</span>
+      <span class="desktop-footer-tagline">生活&amp;錢錢都來番本活力</span>
       <span class="desktop-footer-sep" aria-hidden="true">｜</span>
       <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
       <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -817,7 +778,7 @@
             <span>本機資料重置</span>
           </div>
           <p class="danger-zone-desc">
-            清除此瀏覽器內所有離線資料（任務、分類、專注紀錄、安全快照、登入狀態與偏好設定）。<strong>不會刪除雲端帳號內的資料</strong>；若您尚未登入雲端，清空後資料將無法復原。
+            清除此瀏覽器內所有離線資料（任務、收支、分類、專注紀錄、安全快照、登入狀態與偏好設定）。<strong>不會刪除雲端帳號內的資料</strong>；若您尚未登入雲端，清空後資料將無法復原。
           </p>
           <button type="button" class="danger-zone-btn" id="btnOpenClearLocalModal">
             <svg class="sync-flat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
@@ -848,7 +809,7 @@
         <div class="clear-local-alert-box">
           <strong>此操作將會永久移除此裝置上的以下資料：</strong>
           <ul>
-            <li>所有任務、記帳收支紀錄、分類與番茄鐘專注／休息紀錄</li>
+            <li>所有任務／收支紀錄、分類與番茄鐘專注／休息紀錄</li>
             <li>本機最近 3 份安全快照與所有偏好設定</li>
             <li>雲端登入憑證（將自動登出，<strong>不會刪除雲端資料</strong>）</li>
             <li>目前進行中的計時器暫存狀態</li>
@@ -1121,6 +1082,9 @@
           <button type="button" class="stats-domain-tab active" data-stats-domain="tasks" role="tab" aria-selected="true">任務</button>
           <button type="button" class="stats-domain-tab" data-stats-domain="ledger" role="tab" aria-selected="false">記帳</button>
         </div>
+        <button type="button" class="ledger-amt-eye-btn hidden" id="btnStatsLedgerShowAmt" aria-label="隱藏報表金額" aria-pressed="false" title="隱藏金額">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
         <div class="stats-main-tabs" id="statsMainTabs" role="tablist" aria-label="報表檢視模式">
           <button type="button" class="stats-main-tab active" data-stats-section="overview" role="tab" aria-selected="true">總覽</button>
           <button type="button" class="stats-main-tab" data-stats-section="custom" role="tab" aria-selected="false">自訂分析</button>
@@ -1131,19 +1095,23 @@
       </div>
       <div class="stats-modal-body" id="statsModalBody">
         <div id="taskStatsRoot">
-        <!-- Range & Date Controls (shared between Overview & Custom Analysis) -->
-        <div class="stats-toolbar">
-          <div class="stats-range-tabs" id="statsRangeTabs">
-            <button type="button" class="stats-seg-btn" data-stats-range="daily">日</button>
-            <button type="button" class="stats-seg-btn active" data-stats-range="weekly">週</button>
-            <button type="button" class="stats-seg-btn" data-stats-range="monthly">月</button>
-            <button type="button" class="stats-seg-btn" data-stats-range="yearly">年</button>
-            <button type="button" class="stats-seg-btn" data-stats-range="all">全部</button>
-          </div>
+        <!-- Date Controls (shared between Overview & Custom Analysis; Range tabs live inside calendar popover) -->
+        <div class="stats-toolbar stats-toolbar-compact">
           <div class="stats-date-nav" id="statsDateNav">
             <button type="button" class="btn sm" id="btnStatsPrev" title="上一區間">◀</button>
-            <span class="stats-date-label" id="statsDateLabel">--</span>
-            <button type="button" class="btn sm" id="btnStatsToday">現在</button>
+            <div class="stats-dr-anchor" id="taskStatsDrWrap">
+              <button type="button" class="btn sm stats-date-trigger" id="btnTaskStatsDateRange" aria-haspopup="dialog" aria-expanded="false" aria-label="切換統計區間與日期" title="點擊切換日／週／月／年／全部或自訂起訖">
+                <span class="stats-date-label" id="statsDateLabel">--</span>
+                <svg class="ui-icon stats-dr-cal-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="4.5" width="14" height="12.5" rx="2"></rect>
+                  <line x1="3" y1="8.5" x2="17" y2="8.5"></line>
+                  <line x1="7" y1="2.5" x2="7" y2="5.5"></line>
+                  <line x1="13" y1="2.5" x2="13" y2="5.5"></line>
+                </svg>
+              </button>
+              <div class="desktop-date-range-pop stats-dr-pop hidden" id="taskStatsDateRangePop" role="dialog" aria-label="任務報表區間與日期"></div>
+            </div>
+            <button type="button" class="btn sm stats-today-btn" id="btnStatsToday">現在</button>
             <button type="button" class="btn sm" id="btnStatsNext" title="下一區間">▶</button>
           </div>
         </div>
@@ -1160,9 +1128,8 @@
             <button type="button" class="stats-mobile-tab" data-stats-tab="trend">趨勢</button>
           </div>
 
-          <!-- Shared Donut Metric Switcher (Focus Time / Completed / All Tasks) -->
+          <!-- Shared Donut Metric Switcher (Desktop only; mobile lives inside card head) -->
           <div class="stats-donut-toolbar" id="statsDonutToolbar">
-            <span class="stats-section-hint">圓餅統計依據</span>
             <div class="stats-metric-pills" id="statsDonutMetricPills">
               <button type="button" class="stats-pill-btn active" data-donut-metric="focus">投入時間</button>
               <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
@@ -1173,15 +1140,22 @@
           <!-- Upper Row: 2 Donut Cards side by side on desktop -->
           <div class="stats-donuts-grid" id="statsDonutsGrid">
             <section class="stats-card" id="statsCatCard" data-mobile-panel="category">
-              <div class="stats-card-head">
-                <h4>任務分類</h4>
-                <label class="stats-uncat-toggle" title="是否將未分類的任務與自由專注計入統計">
-                  <input type="checkbox" id="statsIncludeUncat" checked>
-                  <span>未分類</span>
-                </label>
-                <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
-                  <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
-                  <button type="button" class="stats-pill-btn" data-cat-mode="flat">全部細項</button>
+              <div class="stats-card-head stats-card-head-metric">
+                <h4 class="desktop-card-title">任務分類</h4>
+                <div class="stats-metric-pills mobile-card-metric-pills">
+                  <button type="button" class="stats-pill-btn active" data-donut-metric="focus">投入時間</button>
+                  <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
+                  <button type="button" class="stats-pill-btn" data-donut-metric="total">全部</button>
+                </div>
+                <div class="stats-card-head-right">
+                  <label class="stats-uncat-toggle" title="是否將未分類的任務與自由專注計入統計">
+                    <input type="checkbox" id="statsIncludeUncat" checked>
+                    <span>未分類</span>
+                  </label>
+                  <div class="stats-metric-pills stats-cat-mode-pills hidden" id="statsCatViewModePills">
+                    <button type="button" class="stats-pill-btn active" data-cat-mode="group">大分類</button>
+                    <button type="button" class="stats-pill-btn" data-cat-mode="flat"><span class="lbl-full">全部細項</span><span class="lbl-short">細項</span></button>
+                  </div>
                 </div>
               </div>
               <div class="stats-drill-bar hidden" id="statsCatDrillBar"></div>
@@ -1189,8 +1163,14 @@
             </section>
 
             <section class="stats-card" id="statsTagCard" data-mobile-panel="tag">
-              <div class="stats-card-head">
-                <h4>#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
+              <div class="stats-card-head stats-card-head-metric">
+                <h4 class="desktop-card-title">#標籤 <span class="stats-card-sub">Top 6＋其他</span></h4>
+                <div class="stats-metric-pills mobile-card-metric-pills">
+                  <button type="button" class="stats-pill-btn active" data-donut-metric="focus">投入時間</button>
+                  <button type="button" class="stats-pill-btn" data-donut-metric="completed">已完成</button>
+                  <button type="button" class="stats-pill-btn" data-donut-metric="total">全部</button>
+                </div>
+                <span class="stats-card-sub mobile-card-sub">Top 6＋其他</span>
               </div>
               <div id="statsTagChartMount"></div>
             </section>
@@ -1214,19 +1194,7 @@
 
         <!-- Custom Cross-Category & `#Tag` Analysis Section (v2.2.0) -->
         <div class="stats-custom-section hidden" id="statsCustomSection" data-custom-donut-tab="category">
-          <!-- Saved Presets Bar (localStorage) -->
-          <div class="custom-preset-bar" id="customPresetBar">
-            <span class="custom-preset-label">常用條件</span>
-            <div class="custom-preset-chips" id="customPresetChips"></div>
-            <button type="button" class="btn sm custom-save-preset-btn" id="btnToggleSavePreset" title="將目前的分類與 #標籤 條件存為常用條件">＋ 儲存條件</button>
-          </div>
-          <div class="custom-preset-save-row hidden" id="customPresetSaveRow">
-            <input type="text" id="customPresetNameInput" maxlength="30" placeholder="輸入條件名稱（例如：跨專案開發、客戶追蹤）">
-            <button type="button" class="btn sm primary" id="btnConfirmSavePreset">儲存</button>
-            <button type="button" class="btn sm" id="btnCancelSavePreset">取消</button>
-          </div>
-
-          <!-- Collapsible Filter Card -->
+          <!-- Collapsible Filter Card (Presets + Category + `#Tag` unified) -->
           <section class="stats-card custom-filter-card" id="customFilterCard">
             <div class="custom-filter-head">
               <button type="button" class="custom-filter-toggle" id="btnToggleCustomFilter" aria-expanded="true">
@@ -1238,48 +1206,67 @@
             </div>
 
             <div class="custom-filter-body" id="customFilterBody">
-              <!-- Category / Subcategory 2-level Checkbox Tree (collapsible) -->
-              <div class="custom-filter-block" id="customCatFilterBlock">
+              <!-- Saved Presets Sub-block (collapsible) -->
+              <div class="custom-filter-block custom-preset-block" id="customPresetFilterBlock">
                 <div class="custom-block-head">
-                  <button type="button" class="custom-sub-toggle" id="btnToggleCustomCatBlock" aria-expanded="true">
+                  <button type="button" class="custom-sub-toggle" id="btnToggleCustomPresetBlock" aria-expanded="true">
                     <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                    <span class="custom-block-label">任務分類 / 細項 <span class="stats-card-sub">（可跨大類多選）</span></span>
+                    <span class="custom-block-label">常用條件 <span class="custom-preset-count" id="customPresetCount"></span></span>
                   </button>
-                  <div class="custom-block-actions">
-                    <button type="button" class="custom-mini-link" id="btnCustomCatSelectAll">全選</button>
-                    <button type="button" class="custom-mini-link" id="btnCustomCatClear">清除</button>
-                  </div>
+                  <button type="button" class="btn sm custom-save-preset-btn" id="btnToggleSavePreset" title="將目前的分類與 #標籤 條件存為常用條件">＋ 存條件</button>
                 </div>
-                <div class="custom-cat-tree" id="customCatTreeMount"></div>
+                <div class="custom-preset-save-row hidden" id="customPresetSaveRow">
+                  <input type="text" id="customPresetNameInput" maxlength="30" placeholder="輸入條件名稱（例如：跨專案開發、客戶追蹤）">
+                  <button type="button" class="btn sm primary" id="btnConfirmSavePreset">儲存</button>
+                  <button type="button" class="btn sm" id="btnCancelSavePreset">取消</button>
+                </div>
+                <div class="custom-preset-chips" id="customPresetChips"></div>
               </div>
 
-              <!-- `#Tag` Single-Row Scrollable Picker + Self Input + OR/AND/CMB (collapsible) -->
-              <div class="custom-filter-block" id="customTagFilterBlock">
-                <div class="custom-block-head">
-                  <button type="button" class="custom-sub-toggle" id="btnToggleCustomTagBlock" aria-expanded="true">
-                    <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                    <span class="custom-block-label">#標籤</span>
-                  </button>
-                  <div class="stats-metric-pills custom-tag-mode-pills" id="customTagModePills">
-                    <button type="button" class="stats-pill-btn active" data-tag-mode="or">任一(OR)</button>
-                    <button type="button" class="stats-pill-btn" data-tag-mode="and">同時(AND)</button>
-                    <button type="button" class="stats-pill-btn" data-tag-mode="cmb">組合(CMB)</button>
-                  </div>
-                </div>
-                <div class="custom-tag-block-body" id="customTagBlockBody">
-                  <!-- CMB Group Builder (shown only when tagMode === 'cmb') -->
-                  <div class="custom-cmb-wrap hidden" id="customCmbWrap">
-                    <div class="custom-cmb-groups" id="customCmbGroupsMount"></div>
-                    <div class="custom-cmb-footer">
-                      <button type="button" class="btn sm" id="btnAddCmbGroup">＋ 新增群組</button>
-                      <span class="custom-cmb-hint">點選某組後，由下方輸入或點選常用標籤加入該組</span>
+              <div class="custom-filter-cols">
+                <!-- Category / Subcategory 2-level Checkbox Tree (collapsible) -->
+                <div class="custom-filter-block" id="customCatFilterBlock">
+                  <div class="custom-block-head">
+                    <button type="button" class="custom-sub-toggle" id="btnToggleCustomCatBlock" aria-expanded="true">
+                      <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                      <span class="custom-block-label">分類</span>
+                    </button>
+                    <div class="custom-block-actions">
+                      <button type="button" class="custom-mini-link" id="btnCustomCatSelectAll">全選</button>
+                      <button type="button" class="custom-mini-link" id="btnCustomCatClear">清除</button>
                     </div>
                   </div>
-                  <div class="custom-tag-input-row">
-                    <input type="text" id="customTagInput" maxlength="32" placeholder="輸入 #標籤 後按 Enter 加入（如 #專案A 或 專案A）">
-                    <button type="button" class="btn sm" id="btnAddCustomTag" title="加入 #標籤">＋ 加入</button>
+                  <div class="custom-cat-tree" id="customCatTreeMount"></div>
+                </div>
+
+                <!-- `#Tag` Single-Row Scrollable Picker + Self Input + OR/AND/CMB (collapsible) -->
+                <div class="custom-filter-block" id="customTagFilterBlock">
+                  <div class="custom-block-head">
+                    <button type="button" class="custom-sub-toggle" id="btnToggleCustomTagBlock" aria-expanded="true">
+                      <svg class="ui-icon custom-sub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                      <span class="custom-block-label">#標籤</span>
+                    </button>
+                    <div class="stats-metric-pills custom-tag-mode-pills" id="customTagModePills">
+                      <button type="button" class="stats-pill-btn active" data-tag-mode="or">OR</button>
+                      <button type="button" class="stats-pill-btn" data-tag-mode="and">AND</button>
+                      <button type="button" class="stats-pill-btn" data-tag-mode="cmb">組合</button>
+                    </div>
                   </div>
-                  <div class="custom-tag-chips-row" id="customTagChipsMount"></div>
+                  <div class="custom-tag-block-body" id="customTagBlockBody">
+                    <!-- CMB Group Builder (shown only when tagMode === 'cmb') -->
+                    <div class="custom-cmb-wrap hidden" id="customCmbWrap">
+                      <div class="custom-cmb-groups" id="customCmbGroupsMount"></div>
+                      <div class="custom-cmb-footer">
+                        <button type="button" class="btn sm" id="btnAddCmbGroup">＋ 新增群組</button>
+                        <span class="custom-cmb-hint">點選某組後，由下方輸入或點選常用標籤加入該組</span>
+                      </div>
+                    </div>
+                    <div class="custom-tag-input-row">
+                      <input type="text" id="customTagInput" maxlength="32" placeholder="輸入 #標籤 後按 Enter 加入（如 #專案A）">
+                      <button type="button" class="btn sm" id="btnAddCustomTag" title="加入 #標籤">＋ 加入</button>
+                    </div>
+                    <div class="custom-tag-chips-row" id="customTagChipsMount"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1296,7 +1283,6 @@
             <div class="stats-kpi-grid" id="customStatsKpiGrid"></div>
 
             <div class="stats-donut-toolbar custom-donut-toolbar">
-              <span class="stats-section-hint">圓餅統計依據</span>
               <div class="stats-metric-pills" id="customDonutMetricPills">
                 <button type="button" class="stats-pill-btn active" data-custom-donut-metric="focus">投入時間</button>
                 <button type="button" class="stats-pill-btn" data-custom-donut-metric="completed">已完成</button>
@@ -1312,15 +1298,25 @@
 
             <div class="stats-donuts-grid custom-donuts-grid" id="customDonutsGrid">
               <section class="stats-card" id="customCatCard" data-custom-panel="category">
-                <div class="stats-card-head">
-                  <h4>分類 / 細項佔比 <span class="stats-card-sub" id="customCatChartSub"></span></h4>
+                <div class="stats-card-head stats-card-head-metric">
+                  <h4 class="desktop-card-title">分類 / 細項佔比 <span class="stats-card-sub" id="customCatChartSub"></span></h4>
+                  <div class="stats-metric-pills mobile-card-metric-pills">
+                    <button type="button" class="stats-pill-btn active" data-custom-donut-metric="focus">投入時間</button>
+                    <button type="button" class="stats-pill-btn" data-custom-donut-metric="completed">已完成</button>
+                    <button type="button" class="stats-pill-btn" data-custom-donut-metric="total">全部</button>
+                  </div>
                 </div>
                 <div id="customCatChartMount"></div>
               </section>
 
               <section class="stats-card" id="customTagCard" data-custom-panel="tag">
-                <div class="stats-card-head">
-                  <h4>#標籤佔比 <span class="stats-card-sub" id="customTagChartSub"></span></h4>
+                <div class="stats-card-head stats-card-head-metric">
+                  <h4 class="desktop-card-title">#標籤佔比 <span class="stats-card-sub" id="customTagChartSub"></span></h4>
+                  <div class="stats-metric-pills mobile-card-metric-pills">
+                    <button type="button" class="stats-pill-btn active" data-custom-donut-metric="focus">投入時間</button>
+                    <button type="button" class="stats-pill-btn" data-custom-donut-metric="completed">已完成</button>
+                    <button type="button" class="stats-pill-btn" data-custom-donut-metric="total">全部</button>
+                  </div>
                 </div>
                 <div id="customTagChartMount"></div>
               </section>
@@ -1413,6 +1409,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=86"></script>
+  <script type="module" src="./js/app.js?v=97"></script>
 </body>
 </html>

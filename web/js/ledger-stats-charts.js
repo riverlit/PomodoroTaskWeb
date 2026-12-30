@@ -147,9 +147,19 @@ export function formatOverviewNum(num, { signed = false } = {}) {
   return text;
 }
 
+function shortCurrencySymbol(cur = 'NTD') {
+  const c = String(cur || 'NTD').trim().toUpperCase();
+  if (c === 'NTD' || c === 'TWD' || c === 'USD' || c === 'HKD' || c === 'CAD' || c === 'AUD' || c === 'SGD') return '$';
+  if (c === 'JPY' || c === 'CNY') return '¥';
+  if (c === 'EUR') return '€';
+  if (c === 'GBP') return '£';
+  if (c === 'KRW') return '₩';
+  return `${c} `;
+}
+
 /**
- * KPI money formatter: desktop stays exact; mobile drops decimals on converted or >= 10k values
- * and compacts >= 1M values to prevent ellipsis truncation.
+ * KPI money formatter: desktop stays exact (e.g. NT$53,492);
+ * mobile rounds < 10k to integer and formats >= 10k as X.Y萬 with 1-char currency symbol.
  */
 export function formatKpiMoney(num, cur = 'NTD', { isMobile = false, isConverted = false, signed = false } = {}) {
   if (!isMobile) {
@@ -157,18 +167,11 @@ export function formatKpiMoney(num, cur = 'NTD', { isMobile = false, isConverted
   }
   const val = roundMoney2(num);
   const abs = Math.abs(val);
-  const prefix = currencyPrefix(cur);
-  let absText = '';
-  if (abs >= 1e6) {
-    absText = formatLedgerAmount(val, { compact: true });
-  } else if (isConverted || abs >= 1e4) {
-    absText = Math.round(abs).toLocaleString('en-US');
-  } else {
-    absText = formatLedgerAmount(val, { compact: false });
-  }
-  if (val < 0 && absText !== '0') return `-${prefix}${absText}`;
-  if (signed && val > 0 && absText !== '0') return `+${prefix}${absText}`;
-  return `${prefix}${absText}`;
+  const sym = shortCurrencySymbol(cur);
+  const absText = formatOverviewNum(abs, { signed: false });
+  if (val < 0 && absText !== '0') return `-${sym}${absText}`;
+  if (signed && val > 0 && absText !== '0') return `+${sym}${absText}`;
+  return `${sym}${absText}`;
 }
 
 function formatAxisMoney(val) {

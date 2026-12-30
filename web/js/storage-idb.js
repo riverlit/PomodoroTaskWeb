@@ -1607,6 +1607,7 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
   // Session stats by actual endedAt
   let totalPomodorosInRange = 0;
   let totalWorkSecs = 0;
+  let totalManualSecs = 0;
   let totalBreakSecs = 0;
 
   const hStr = String(rolloverH).padStart(2, '0');
@@ -1627,6 +1628,8 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
       totalWorkSecs += s.durationSeconds || 0;
     } else if (s.phase === 'work_partial') {
       totalWorkSecs += s.durationSeconds || 0;
+    } else if (s.phase === 'manual') {
+      totalManualSecs += s.durationSeconds || 0;
     } else if (
       s.phase === 'shortBreak' ||
       s.phase === 'longBreak' ||
@@ -1647,7 +1650,11 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
     rangeCounts,
     totalPomodorosInRange,
     totalFocusMinutesInRange: Math.floor(totalWorkSecs / 60),
+    totalManualMinutesInRange: Math.floor((totalManualSecs + 30) / 60),
     totalBreakMinutesInRange: Math.floor(totalBreakSecs / 60),
+    totalFocusSecondsInRange: totalWorkSecs,
+    totalManualSecondsInRange: totalManualSecs,
+    totalBreakSecondsInRange: totalBreakSecs,
     weekUnassignedCount,
     monthUnassignedCount
   };
