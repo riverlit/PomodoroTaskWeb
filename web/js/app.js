@@ -99,6 +99,88 @@ let detailNotesReadonly = false;
 let detailNotesReadonlyTimer = null;
 let mobileBottomNavSuppressUntil = 0;
 let mobileViewportResetTimers = [];
+let lastLogicalToday = db.logicalTodayStr(0);
+let dayRolloverTimer = null;
+let dayRolloverInFlight = false;
+
+function msUntilNextLogicalRollover(dayStartHour) {
+  const now = new Date();
+  const h = Math.max(0, Math.min(6, Number(dayStartHour) || 0));
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) {
+    next.setDate(next.getDate() + 1);
+  }
+  return Math.max(2000, Math.min(86405000, next.getTime() - now.getTime() + 1500));
+}
+
+function scheduleNextDayRollover() {
+  if (dayRolloverTimer) {
+    clearTimeout(dayRolloverTimer);
+    dayRolloverTimer = null;
+  }
+  const waitMs = msUntilNextLogicalRollover(pomoSettings ? pomoSettings.dayStartHour : 0);
+  dayRolloverTimer = setTimeout(() => {
+    dayRolloverTimer = null;
+    checkLogicalDayRollover('timer');
+  }, waitMs);
+}
+
+async function checkLogicalDayRollover(source = 'event') {
+  const nextToday = todayStr();
+  if (nextToday === lastLogicalToday) {
+    if (source === 'timer' || !dayRolloverTimer) {
+      scheduleNextDayRollover();
+    }
+    return;
+  }
+  if (dayRolloverInFlight) return;
+  dayRolloverInFlight = true;
+  const prevToday = lastLogicalToday;
+  lastLogicalToday = nextToday;
+  scheduleNextDayRollover();
+
+  try {
+    // Advance anchorDate ONLY if user was on yesterday's "today" (don't disrupt historical browsing)
+    if (anchorDate === prevToday) {
+      anchorDate = nextToday;
+    }
+    if (newTaskSchedule && newTaskSchedule.type === 'day' && newTaskSchedule.date === prevToday) {
+      newTaskSchedule = { type: 'day', date: nextToday };
+      const btnNewSched = document.getElementById('btnNewTaskSchedule');
+      if (btnNewSched) renderScheduleButton(btnNewSched, newTaskSchedule);
+    }
+    if (mobileTaskOverviewOverride && mobileTaskOverviewOverride.anchorDate === prevToday) {
+      mobileTaskOverviewOverride = { ...mobileTaskOverviewOverride, anchorDate: nextToday };
+    }
+    if (mobileLedgerOverviewOverride && mobileLedgerOverviewOverride.anchorDate === prevToday) {
+      mobileLedgerOverviewOverride = { ...mobileLedgerOverviewOverride, anchorDate: nextToday };
+    }
+    // Update copyright year if calendar year rolled over
+    const yr = String(new Date().getFullYear());
+    document.querySelectorAll('.sig-year').forEach((el) => {
+      if (el.textContent !== yr) el.textContent = yr;
+    });
+
+    // Silently refresh task list, ledger, stats & overview without closing open detail drawers or interrupting timer
+    await refreshTasks();
+    if (ledgerUI && typeof ledgerUI.handleDayRollover === 'function') {
+      await ledgerUI.handleDayRollover(prevToday, nextToday);
+    }
+    statsUI.invalidateStatsSnapshot();
+    ledgerStatsUI.invalidateSnapshot();
+    if (ledgerStatsUI.isOpen()) {
+      await ledgerStatsUI.refreshIfOpen();
+    } else if (mobileOverviewDomain === 'ledger') {
+      await ledgerStatsUI.renderMobileLedgerOverview(document.getElementById('mobileStatsOverviewCard'));
+    } else {
+      await statsUI.refreshStatsViews();
+    }
+  } catch (err) {
+    console.warn('[dayRollover] refresh failed:', err);
+  } finally {
+    dayRolloverInFlight = false;
+  }
+}
 
 function blurActiveInside(containerEl) {
   const active = document.activeElement;
@@ -1566,7 +1648,7 @@ function renderTaskList() {
     applyFilterBtn.textContent = `查看結果（${visibleCount} 筆）`;
   }
   if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
-    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦舒展活力</div></div>`;
+    html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div></div>`;
   } else if (isCustomDate) {
     for (const t of tasks) {
       html += renderTaskRowHtml(t, true);
@@ -1653,7 +1735,7 @@ function renderTaskList() {
   }
 
   if (tasks.length > 0 || overdue.length > 0) {
-    html += `<div class="list-end-tagline task-tagline">生活常有疲倦·釋出待辦舒展活力</div>`;
+    html += `<div class="list-end-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div>`;
   }
 
   container.innerHTML = html;
@@ -2327,6 +2409,7 @@ function showDrawerOverlay() {
   backdrop.style.opacity = '';
   drawer.classList.remove('hidden');
   backdrop.classList.remove('hidden');
+  document.body.classList.add('drawer-sheet-open');
 }
 
 function formatCompletedAt(ts) {
@@ -2522,6 +2605,7 @@ function closeDetailDrawer() {
   backdrop.style.opacity = '';
   drawer.classList.add('hidden');
   backdrop.classList.add('hidden');
+  document.body.classList.remove('drawer-sheet-open');
   if (window.innerWidth <= 900) {
     resetMobileViewportScrollSoon();
     suppressBottomNavClicks(360);
@@ -4498,6 +4582,8 @@ function wireEvents() {
     stopSound();
     await refreshTasks();
     await ledgerUI.refresh();
+    lastLogicalToday = todayStr();
+    scheduleNextDayRollover();
     statsUI.invalidateStatsSnapshot();
     ledgerStatsUI.invalidateSnapshot();
     syncLedgerAmtEyeButton();
@@ -5177,17 +5263,21 @@ function wireEvents() {
   // Mobile Detail Drawer: pull down to dismiss
   const detailDrawerEl = document.getElementById('detailDrawer');
   const drawerBackdropEl = document.getElementById('drawerBackdrop');
+  // Mobile Pull-Down-to-Dismiss for Task Detail Bottom Sheet
+  // Attach listeners ONLY to the handle bar & header so .drawer-body / readonly notes have zero non-passive touch interference on iOS.
   if (detailDrawerEl && drawerBackdropEl) {
-    const drawerBodyEl = detailDrawerEl.querySelector('.drawer-body');
+    const dragZones = [
+      document.getElementById('drawerHandleBar'),
+      document.getElementById('drawerHeader')
+    ].filter(Boolean);
     let sheetStartY = 0;
     let sheetStartX = 0;
     let sheetStartTime = 0;
     let sheetLastY = 0;
     let sheetCandidate = false;
     let sheetDragging = false;
-    let sheetFromHeader = false;
 
-    detailDrawerEl.addEventListener('touchstart', (e) => {
+    const onSheetTouchStart = (e) => {
       sheetCandidate = false;
       sheetDragging = false;
       if (window.innerWidth > 900 || detailDrawerEl.classList.contains('hidden')) return;
@@ -5195,24 +5285,21 @@ function wireEvents() {
       if (e.target.closest('button, input, textarea, select')) return;
 
       const t = e.touches[0];
-      sheetFromHeader = Boolean(e.target.closest('#drawerHandleBar, #drawerHeader'));
-      if (!sheetFromHeader) return;
-
       sheetStartY = t.clientY;
       sheetStartX = t.clientX;
       sheetLastY = t.clientY;
       sheetStartTime = Date.now();
       sheetCandidate = true;
-    }, { passive: true });
+    };
 
-    detailDrawerEl.addEventListener('touchmove', (e) => {
+    const onSheetTouchMove = (e) => {
       if (!sheetCandidate || !e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
       const dy = t.clientY - sheetStartY;
       const dx = t.clientX - sheetStartX;
 
       if (!sheetDragging) {
-        if (dy < 0 || (!sheetFromHeader && drawerBodyEl && drawerBodyEl.scrollTop > 0)) {
+        if (dy < 0) {
           sheetCandidate = false;
           return;
         }
@@ -5234,7 +5321,7 @@ function wireEvents() {
         const ratio = Math.max(0.15, 1 - offset / 420);
         drawerBackdropEl.style.opacity = String(ratio);
       }
-    }, { passive: false });
+    };
 
     const finishSheetDrag = () => {
       if (!sheetDragging) {
@@ -5267,8 +5354,12 @@ function wireEvents() {
       }
     };
 
-    detailDrawerEl.addEventListener('touchend', finishSheetDrag, { passive: true });
-    detailDrawerEl.addEventListener('touchcancel', finishSheetDrag, { passive: true });
+    dragZones.forEach((zone) => {
+      zone.addEventListener('touchstart', onSheetTouchStart, { passive: true });
+      zone.addEventListener('touchmove', onSheetTouchMove, { passive: false });
+      zone.addEventListener('touchend', finishSheetDrag, { passive: true });
+      zone.addEventListener('touchcancel', finishSheetDrag, { passive: true });
+    });
   }
 
   // Phase 5.1: Stats Charts & `#Tag` Suggestions events
@@ -5699,6 +5790,15 @@ async function init() {
   syncLedgerAmtEyeButton();
   syncTaskDateRangeUI();
   syncQuickAddDateDefault();
+  lastLogicalToday = todayStr();
+  scheduleNextDayRollover();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkLogicalDayRollover('visibility');
+    }
+  });
+  window.addEventListener('focus', () => checkLogicalDayRollover('focus'));
+  window.addEventListener('pageshow', () => checkLogicalDayRollover('pageshow'));
   await timer.init(pomoSettings);
   await syncClient.init();
   await refreshCategories();

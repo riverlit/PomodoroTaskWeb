@@ -2622,38 +2622,35 @@ export function createLedgerUI(deps) {
     const drawerEl = $('ledgerDetailDrawer');
     const backdropEl = $('ledgerDrawerBackdrop');
     if (!drawerEl || !backdropEl) return;
-    const bodyEl = drawerEl.querySelector('.drawer-body');
+    const dragZones = [$('ledgerDrawerHandle'), $('ledgerDrawerHeader')].filter(Boolean);
     let startY = 0;
     let startX = 0;
     let startTime = 0;
     let lastY = 0;
     let candidate = false;
     let dragging = false;
-    let fromHeader = false;
 
-    drawerEl.addEventListener('touchstart', (e) => {
+    const onTouchStart = (e) => {
       candidate = false;
       dragging = false;
       if (window.innerWidth > 900 || drawerEl.classList.contains('hidden')) return;
       if (!e.touches || e.touches.length !== 1) return;
       if (e.target.closest('button, input, textarea, select')) return;
       const t = e.touches[0];
-      fromHeader = Boolean(e.target.closest('#ledgerDrawerHandle, #ledgerDrawerHeader'));
-      if (!fromHeader) return;
       startY = t.clientY;
       startX = t.clientX;
       lastY = t.clientY;
       startTime = Date.now();
       candidate = true;
-    }, { passive: true });
+    };
 
-    drawerEl.addEventListener('touchmove', (e) => {
+    const onTouchMove = (e) => {
       if (!candidate || !e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
       const dy = t.clientY - startY;
       const dx = t.clientX - startX;
       if (!dragging) {
-        if (dy < 0 || (!fromHeader && bodyEl && bodyEl.scrollTop > 0)) {
+        if (dy < 0) {
           candidate = false;
           return;
         }
@@ -2673,7 +2670,7 @@ export function createLedgerUI(deps) {
         drawerEl.style.transform = `translateY(${offset}px)`;
         backdropEl.style.opacity = String(Math.max(0.15, 1 - offset / 420));
       }
-    }, { passive: false });
+    };
 
     const finish = () => {
       if (!dragging) {
@@ -2702,8 +2699,12 @@ export function createLedgerUI(deps) {
       }
     };
 
-    drawerEl.addEventListener('touchend', finish, { passive: true });
-    drawerEl.addEventListener('touchcancel', finish, { passive: true });
+    dragZones.forEach((zone) => {
+      zone.addEventListener('touchstart', onTouchStart, { passive: true });
+      zone.addEventListener('touchmove', onTouchMove, { passive: false });
+      zone.addEventListener('touchend', finish, { passive: true });
+      zone.addEventListener('touchcancel', finish, { passive: true });
+    });
   }
 
   function wireListSwipeNav() {
@@ -3116,6 +3117,7 @@ export function createLedgerUI(deps) {
     state.drawerInitialSnapshot = captureLedgerDetailSnapshot();
     backdropEl.classList.remove('hidden');
     drawerEl.classList.remove('hidden');
+    document.body.classList.add('drawer-sheet-open');
     syncSelectedRowHighlight();
     const drawerBody = drawerEl?.querySelector('.drawer-body');
     if (drawerBody) drawerBody.scrollTop = 0;
@@ -3530,6 +3532,7 @@ export function createLedgerUI(deps) {
       backdropEl.style.opacity = '';
       backdropEl.classList.add('hidden');
     }
+    document.body.classList.remove('drawer-sheet-open');
     if (window.innerWidth <= 900) {
       resetMobileViewportScrollSoon();
       if (typeof onDrawerClosed === 'function') onDrawerClosed();
@@ -4730,6 +4733,17 @@ export function createLedgerUI(deps) {
     deactivate,
     refresh: async () => {
       if (state.initialized) await refresh();
+    },
+    handleDayRollover: async (prevToday, nextToday) => {
+      if (!state.initialized) return;
+      if (!state.anchorDate || state.anchorDate === prevToday) {
+        state.anchorDate = nextToday;
+      }
+      const qd = $('ldQuickDate');
+      if (qd && qd.value === prevToday && document.activeElement !== qd) {
+        qd.value = nextToday;
+      }
+      await refresh();
     },
     isActive: () => state.active,
     isInitialized: () => state.initialized,

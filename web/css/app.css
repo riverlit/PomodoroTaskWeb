@@ -10884,3 +10884,48 @@ button.ledger-date-display:focus-visible {
     max-width: 52%;
   }
 }
+
+/* ============================================================================
+ * iOS Detail Drawer Selection Boundary & Nested-Scroll Hit-Test Fix (v98)
+ * Prevents text-selection handles in .detail-notes-readonly from bleeding
+ * outside the notes box or drifting due to nested scrolling inside fixed sheet.
+ * ============================================================================ */
+.detail-drawer {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.detail-drawer input,
+.detail-drawer textarea,
+.detail-drawer .detail-notes-readonly,
+.detail-drawer .detail-notes-readonly * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+@media (max-width: 900px) {
+  body.drawer-sheet-open {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body.drawer-sheet-open .app-shell,
+  body.drawer-sheet-open .mobile-bottom-nav {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .detail-drawer .drawer-body {
+    overscroll-behavior: contain;
+  }
+
+  .detail-drawer .detail-notes-readonly {
+    max-height: none;
+    overflow-y: visible;
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
+    -webkit-tap-highlight-color: rgba(74, 137, 220, 0.14);
+  }
+}
