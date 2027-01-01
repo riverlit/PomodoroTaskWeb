@@ -8,6 +8,7 @@ import * as db from './storage-idb.js';
 
 const DEBOUNCE_MS = 3000;
 const FOREGROUND_MIN_INTERVAL_MS = 15000;
+const CURRENT_SYNC_SCHEMA_VERSION = 2; // v2: tasks.parentSyncId (Phase 7.1)
 
 export class SyncClient {
   constructor({ onStatusChange, onRemoteApplied, onToast }) {
@@ -234,6 +235,7 @@ export class SyncClient {
       await db.saveSafetySnapshot('daily');
       const syncStartLocal = db.formatDateTime();
       const isFirstSync = !this.meta.lastSyncAt;
+      const needsSchemaBackfill = !isFirstSync && (Number(this.meta.syncSchemaVersion) || 0) < CURRENT_SYNC_SCHEMA_VERSION;
 
       let totalPushed = 0;
       let totalAppliedObj = {
@@ -308,6 +310,31 @@ export class SyncClient {
           if (pushRes.serverTime) finalServerTime = pushRes.serverTime;
         }
       } else {
+        let effectiveLastSyncAt = this.meta.lastSyncAt;
+        if (needsSchemaBackfill) {
+          const backfillPullRes = await this._apiRequest('/api/sync', {
+            method: 'POST',
+            auth: true,
+            body: {
+              lastSyncAt: null,
+              changes: { categories: [], tasks: [], sessions: [], ledgerCategories: [], ledgerEntries: [] }
+            }
+          });
+          if (typeof backfillPullRes?.ledgerSyncAllowed === 'boolean') {
+            serverLedgerAllowed = backfillPullRes.ledgerSyncAllowed;
+          }
+          const bfPullApplied = await db.applyRemoteChanges(backfillPullRes.changes);
+          totalAppliedObj.categoriesApplied += bfPullApplied.categoriesApplied || 0;
+          totalAppliedObj.tasksApplied += bfPullApplied.tasksApplied || 0;
+          totalAppliedObj.sessionsApplied += bfPullApplied.sessionsApplied || 0;
+          totalAppliedObj.ledgerCategoriesApplied += bfPullApplied.ledgerCategoriesApplied || 0;
+          totalAppliedObj.ledgerEntriesApplied += bfPullApplied.ledgerEntriesApplied || 0;
+          if (backfillPullRes.serverTime) {
+            effectiveLastSyncAt = backfillPullRes.serverTime;
+            finalServerTime = backfillPullRes.serverTime;
+          }
+        }
+
         const localChanges = await db.collectLocalChangesSince(this.meta.lastLocalSyncAt);
         if (!prevLedgerAllowed) {
           localChanges.ledgerCategories = [];
@@ -317,7 +344,7 @@ export class SyncClient {
           method: 'POST',
           auth: true,
           body: {
-            lastSyncAt: this.meta.lastSyncAt,
+            lastSyncAt: effectiveLastSyncAt,
             changes: localChanges
           }
         });
@@ -326,8 +353,12 @@ export class SyncClient {
         }
         totalPushed += res.pushedCount || 0;
         const applied = await db.applyRemoteChanges(res.changes);
-        totalAppliedObj = applied;
-        finalServerTime = res.serverTime || new Date().toISOString();
+        totalAppliedObj.categoriesApplied += applied.categoriesApplied || 0;
+        totalAppliedObj.tasksApplied += applied.tasksApplied || 0;
+        totalAppliedObj.sessionsApplied += applied.sessionsApplied || 0;
+        totalAppliedObj.ledgerCategoriesApplied += applied.ledgerCategoriesApplied || 0;
+        totalAppliedObj.ledgerEntriesApplied += applied.ledgerEntriesApplied || 0;
+        finalServerTime = res.serverTime || finalServerTime || new Date().toISOString();
 
         // If user was newly whitelisted for ledger sync, push all existing local ledger records once
         if (!prevLedgerAllowed && serverLedgerAllowed) {
@@ -363,7 +394,8 @@ export class SyncClient {
         ...this.meta,
         lastSyncAt: finalServerTime || new Date().toISOString(),
         lastLocalSyncAt: syncStartLocal,
-        ledgerSyncAllowed: serverLedgerAllowed
+        ledgerSyncAllowed: serverLedgerAllowed,
+        syncSchemaVersion: CURRENT_SYNC_SCHEMA_VERSION
       };
       await db.saveSyncMeta(this.meta);
 

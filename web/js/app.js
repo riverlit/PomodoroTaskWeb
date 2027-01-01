@@ -83,6 +83,7 @@ let spSuppressClickUntil = 0;
 let overdueExpanded = true;
 let workedOtherExpanded = true;
 let detailOpenedAsOverdue = false;
+let detailActionBusy = false;
 let expandedFamilyParents = new Set(); // parentSyncId set expanded in week/month/year/all views
 let detailParentSyncId = null;
 let detailParentExpanded = false;
@@ -5143,7 +5144,6 @@ function wireEvents() {
   });
 
   // Detail Drawer actions
-  let detailActionBusy = false;
   ['detailTitle', 'detailRefCode', 'detailEst', 'detailWorkMin', 'detailRepeatInterval', 'detailNotes'].forEach((fid) => {
     document.getElementById(fid)?.addEventListener('blur', resetMobileViewportScrollSoon);
   });
