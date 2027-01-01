@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=109">
-  <link rel="icon" href="./icons/favicon.svg?v=109" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=109">
-  <link rel="stylesheet" href="./css/app.css?v=109">
+  <link rel="manifest" href="./manifest.webmanifest?v=110">
+  <link rel="icon" href="./icons/favicon.svg?v=110" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=110">
+  <link rel="stylesheet" href="./css/app.css?v=110">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -330,7 +330,7 @@
 
           <div class="field">
             <label>編號 / #標籤（選填）</label>
-            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 RM-123 #緊急 #前端">
+            <input type="text" id="detailRefCode" maxlength="64" placeholder="編號唯一．#tag不限">
             <div class="ref-tag-suggestions hidden" id="detailHashTagSuggestions" aria-label="常用標籤建議"></div>
           </div>
 
@@ -350,7 +350,7 @@
 
             <div class="field">
               <label id="detailWorkMinLabel">單顆專注時長（分鐘，留空跟隨預設）</label>
-              <input type="number" id="detailWorkMin" min="1" max="180" placeholder="預設 (25分)">
+              <input type="number" id="detailWorkMin" min="1" max="180" step="1" inputmode="numeric" placeholder="預設 (25分)">
             </div>
           </div>
 
@@ -388,7 +388,7 @@
                 </div>
               </div>
               <div class="detail-subtask-add-row" id="detailSubtaskAddRow">
-                <input type="text" id="detailSubtaskTitleInput" placeholder="新增子任務名稱（繼承分類與 #標籤）...">
+                <input type="text" id="detailSubtaskTitleInput" placeholder="新增子任務名稱...">
                 <button type="button" id="btnDetailSubtaskSchedule" class="schedule-trigger detail-subtask-sched-btn" title="子任務排定時間"></button>
                 <button type="button" id="btnAddSubtask" class="btn primary sm detail-subtask-add-btn" title="新增子任務" aria-label="新增子任務"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
               </div>
@@ -1466,6 +1466,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=109"></script>
+  <script type="module" src="./js/app.js?v=110"></script>
 </body>
 </html>

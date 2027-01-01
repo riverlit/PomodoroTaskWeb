@@ -134,10 +134,10 @@
 
 ## Phase 7（個人版，`feature/v2.3.0` 起）
 
-### Phase 7.1（已完成 Web `feature/v2.3.0` SW `v104`–`v108` 上線，同步桌面個人版 `main`）：兩層親子任務（`tasks.parent_sync_id`）
-* D1 遷移 `0004_task_parent.sql` 與 `/api/sync` 舊版未傳 `parentSyncId` 鍵防覆蓋保護；JSON 雙趟匯出入與 CSV「所屬母任務」欄相容；`scripts/verify.mjs` 補齊親子規則、卡控、排序、跨度與累計彙總回歸測試。
+### Phase 7.1（已完成 Web `feature/v2.3.0` SW `v104`–`v110` 上線，同步桌面個人版 `main`）：兩層親子任務（`tasks.parent_sync_id`）
+* D1 遷移 `0004_task_parent.sql` 與 `/api/sync` 舊版未傳 `parentSyncId` 鍵防覆蓋保護；雙端導入 `syncSchemaVersion = 2` 升級自動 Pull-only 全量補拉機制（保留 `lastLocalSyncAt` 防誤推）；JSON 雙趟匯出入與 CSV「所屬母任務」欄相容；`scripts/verify.mjs` 補齊親子規則、卡控、排序、跨度與累計彙總回歸測試。
 * 清單統一採 `.task-family-group` 親子合體大卡片（莫蘭迪鼠尾草綠 `#dbe9e0` 頂標題＋全圓角 `done/total` 同排右置＋純白不縮排子列，專注進行／暫停時該執行列亮 `3px` 番茄陶紅左邊條），每日固定展開＋整組／組內拖曳、週／月／年／全部預設收合點 `▸` 原地展開去重；全站 `.cat-badge` 去灰底、待安排提醒瘦身改淺黃底 `#fffbeb`＋深綠 `#2f6b4b` 連結。
-* 詳情抽屜互斥顯示「所屬母任務（預設收合）」／「子任務群組卡片（`#f5f8f6` 柔和底、無框標題摺疊、固定累計薄條、未完成置頂＋`時間↑/↓`、`▸ 已完成 (N)` 收合、2D 斷鏈移出、快速新增繼承與靠左 `+ 關聯現有任務`）」；母任務尚有未完成子任務時彈窗卡控「尚有未完成的子任務」，最後一筆子任務完成時以輕量 Toast 提醒。
+* 詳情抽屜互斥顯示「所屬母任務（預設收合）」／「子任務群組卡片（`#f5f8f6` 柔和底、無框標題摺疊、固定累計薄條、未完成置頂＋`時間↑/↓`、`▸ 已完成 (N)` 收合、2D 斷鏈移出、快速新增繼承與靠左 `+ 關聯現有任務`）」；母任務尚有未完成子任務時彈窗卡控「尚有未完成的子任務」，最後一筆子任務完成時以輕量 Toast 提醒；並精簡欄位提示（子任務新增框改「新增子任務名稱...」、編號／`#標籤` 改「編號唯一．#tag不限」、預計耗時／單顆時長嚴格限制純數字且預計耗時 placeholder 留空）。
 
 ### 後續規劃待辦（Phase 7.2+ 個人版候選與備忘）
 
@@ -153,4 +153,4 @@
 
 ## 下次開新對話時的建議起始指令
 
-> 「請先閱讀 `D:\seika\AI\Projects\PomodoroTaskWeb\doc\spec.md` 與 `dev-plan.md`，以及 `D:\seika\AI\Projects\PomodoroTaskClock\doc\spec.md`，目前個人版（Web `feature/v2.3.0` SW `v108` 與桌面 `main`）已完成 Phase 7.1『兩層親子任務（`tasks.parent_sync_id`）』並推送上線。接下來請討論下一步規劃。」
+> 「請先閱讀 `D:\seika\AI\Projects\PomodoroTaskWeb\doc\spec.md` 與 `dev-plan.md`，以及 `D:\seika\AI\Projects\PomodoroTaskClock\doc\spec.md`，目前個人版（Web `feature/v2.3.0` SW `v110` 與桌面 `main`）已完成 Phase 7.1『兩層親子任務（`tasks.parent_sync_id`）』並推送上線。接下來請討論下一步規劃。」

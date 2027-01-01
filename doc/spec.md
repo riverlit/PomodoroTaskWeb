@@ -1,6 +1,6 @@
 # PomodoroTaskWeb — 技術與功能規格書（v2.3 實作版）
 
-本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.3.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–7.1**（截至 2027-01-01，SW `ptw-app-shell-v108`）實際落地之系統架構、**兩層親子任務（`tasks.parent_sync_id`）與統一親子合體大卡片**（Phase 7.1）、獨立記帳本與記帳統計報表（Phase 6.1–6.2）、自訂分析 `NOR` 排除模式（含 `CMB` 群組內 `NOR`）、每日「跨日實作」分組與詳情建立日期／實作天數／逾期 `→|` 快捷改期（Phase 6.3）、全站 2D 平面 SVG 圖示規範與 `© 2027-YYYY` 半形年份起算規則、多幣別匯率代理、共用純自訂日期區間選擇器（`date-range-picker.js`）、一體式極簡報表 KPI 與快速遮罩眼睛鈕、跨換日線自動刷新、工時統計模式全站對齊、內建計算機鍵盤、可摺疊單選分類膠囊、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
+本文件為 **PomodoroTaskWeb**（[PomodoroTaskClock](file:///D:/seika/AI/Projects/PomodoroTaskClock/doc/spec.md) `v2.3.0` 之網頁／手機 PWA 延伸專案）的需求與技術規格書，已同步記錄 **Phase 0–7.1**（截至 2027-01-01，SW `ptw-app-shell-v110`）實際落地之系統架構、**兩層親子任務（`tasks.parent_sync_id`）與統一親子合體大卡片**（Phase 7.1）、獨立記帳本與記帳統計報表（Phase 6.1–6.2）、自訂分析 `NOR` 排除模式（含 `CMB` 群組內 `NOR`）、每日「跨日實作」分組與詳情建立日期／實作天數／逾期 `→|` 快捷改期（Phase 6.3）、全站 2D 平面 SVG 圖示規範與 `© 2027-YYYY` 半形年份起算規則、多幣別匯率代理、共用純自訂日期區間選擇器（`date-range-picker.js`）、一體式極簡報表 KPI 與快速遮罩眼睛鈕、跨換日線自動刷新、工時統計模式全站對齊、內建計算機鍵盤、可摺疊單選分類膠囊、統計圖表與自訂交叉分析、兩層分類階層、API 協議、行動端 UX 與資安設計。
 
 ---
 
@@ -374,6 +374,7 @@ PomodoroTaskWeb/
   * Request：`{ lastSyncAt, changes: { categories: [...], tasks: [...], sessions: [...], ledgerCategories?: [...], ledgerEntries?: [...] } }`
   * Server 端：依 JWT 解析 `user_id` 與白名單權限 → 驗證欄位與單次 Payload 上限（≤ 512 KB）→ 以 `updatedAt` 較新者勝出（Last-Write-Wins）寫入 D1（非白名單使用者之 `ledgerCategories`/`ledgerEntries` 完全跳過不讀寫 D1）→ 回傳 `serverTime`、`ledgerSyncAllowed` 與遠端增量異動。
 * 觸發時機：App 開啟／切回前景時拉取；本地有異動後延遲 **3 秒 debounce** 批次推送；禁止高頻輪詢。
+* **同步 Schema 版本自動補拉（`syncSchemaVersion = 2`）**：當已登入之舊版客戶端升級至新增同步欄位（如 Phase 7.1 `tasks.parentSyncId`）版本時，首次同步偵測到本機 `syncSchemaVersion < 2`，會自動執行一次 **Pull-only 全量補拉**（保留 `lastLocalSyncAt` 不重推本機未異動舊資料），依 LWW (`>=`) 補齊雲端新欄位後寫入 `syncSchemaVersion = 2`，後續維持輕量增量同步。
 
 ### 5.4 資安防護清單
 1. **一人一憑證**：嚴禁共用單一密鑰；採獨立帳號密碼（PBKDF2/Argon2 雜湊）或 Google/GitHub OAuth＋白名單，核發短期 JWT。

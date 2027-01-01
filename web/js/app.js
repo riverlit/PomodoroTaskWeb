@@ -2779,7 +2779,7 @@ function syncDetailWorkMinFieldUI() {
   const isMobile = window.innerWidth <= 900;
   if (isZero) {
     labelEl.textContent = isMobile ? '預計耗時（分）' : '預計耗時（分鐘，選填）';
-    inputEl.placeholder = isMobile ? '例如 60' : '未設定（例如 60）';
+    inputEl.placeholder = '';
     inputEl.max = '1440';
   } else {
     labelEl.textContent = isMobile ? '單顆時長（分）' : '單顆專注時長（分鐘，留空跟隨預設）';
@@ -5152,6 +5152,17 @@ function wireEvents() {
   document.getElementById('detailEst').addEventListener('input', () => {
     syncDetailEstWheelFromInput();
     syncDetailWorkMinFieldUI();
+  });
+  const detailWorkMinEl = document.getElementById('detailWorkMin');
+  detailWorkMinEl?.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (['e', 'E', '+', '-', '.', ','].includes(e.key)) {
+      e.preventDefault();
+    }
+  });
+  detailWorkMinEl?.addEventListener('input', (e) => {
+    const cleaned = String(e.target.value || '').replace(/[^\d]/g, '');
+    if (e.target.value !== cleaned) e.target.value = cleaned;
   });
   wireDetailEstTouchPicker();
   document.getElementById('setLongBreakEnabled')?.addEventListener('change', syncLongBreakInputsDisabled);
