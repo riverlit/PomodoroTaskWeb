@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   repeat_generated INTEGER NOT NULL DEFAULT 0,
   work_minutes INTEGER NULL,
   ref_code TEXT NULL,
+  parent_sync_id TEXT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT NULL,

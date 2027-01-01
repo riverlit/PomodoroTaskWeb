@@ -30,7 +30,14 @@ const UI_ICONS = {
   clock: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
   note: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>',
   pin: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h1V3H7v2h1a1 1 0 0 1 1 1z"/></svg>',
-  moveToToday: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="12" x2="15" y2="12"/><polyline points="10.5 7.5 15 12 10.5 16.5"/><line x1="19" y1="6" x2="19" y2="18"/></svg>'
+  moveToToday: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="12" x2="15" y2="12"/><polyline points="10.5 7.5 15 12 10.5 16.5"/><line x1="19" y1="6" x2="19" y2="18"/></svg>',
+  chevronRight: '<svg class="ui-icon ui-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>',
+  chevronDown: '<svg class="ui-icon ui-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+  subtask: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v10a2 2 0 0 0 2 2h10"/><polyline points="14 12 18 16 14 20"/></svg>',
+  copy: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  sortAsc: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>',
+  sortDesc: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="6 13 12 19 18 13"/></svg>',
+  unlink: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.84 12.25l1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M5.16 11.75l-1.72 1.71a5 5 0 0 0 7.07 7.07l1.72-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>'
 };
 
 // ---------- App UI State ----------
@@ -76,6 +83,25 @@ let spSuppressClickUntil = 0;
 let overdueExpanded = true;
 let workedOtherExpanded = true;
 let detailOpenedAsOverdue = false;
+let expandedFamilyParents = new Set(); // parentSyncId set expanded in week/month/year/all views
+let detailParentSyncId = null;
+let detailParentExpanded = false;
+let detailParentCandidates = [];
+let detailCurrentChildren = [];
+let detailCurrentFamilySummary = null;
+let detailSubtaskSchedule = { type: 'day', date: anchorDate };
+let detailSubtasksExpanded = false;
+let detailSubtasksDoneExpanded = false;
+let detailLinkSubtaskOpen = false;
+let detailLinkSubtaskCandidates = [];
+const SUBTASK_SORT_DIR_KEY = 'ptw_subtask_sort_dir';
+let detailSubtaskSortDir = (() => {
+  try {
+    return localStorage.getItem(SUBTASK_SORT_DIR_KEY) === 'desc' ? 'desc' : 'asc';
+  } catch (_) {
+    return 'asc';
+  }
+})();
 let toastTimer = null;
 const DISMISSED_QUALITY_KEY = 'ptw_dismissed_quality_sid';
 let dismissedQualitySessionId = (() => {
@@ -1506,6 +1532,16 @@ function formatCompactScheduleDest(stype, sdate) {
   return formatScheduleLabel(stype, sdate);
 }
 
+function getFamilyChildrenForParent(parentSyncId) {
+  if (!parentSyncId || !queryResult || !queryResult.familyChildrenByParentSyncId) return [];
+  return queryResult.familyChildrenByParentSyncId[parentSyncId] || [];
+}
+
+function getFamilyParentBySyncId(parentSyncId) {
+  if (!parentSyncId || !queryResult || !queryResult.familyParentsBySyncId) return null;
+  return queryResult.familyParentsBySyncId[parentSyncId] || null;
+}
+
 function renderTaskRowHtml(t, showDate, opts = {}) {
   const isWorkedOther = Boolean(opts && opts.isWorkedOther);
   const dayWork = isWorkedOther ? (t._dayWorkInfo || null) : null;
@@ -1561,10 +1597,36 @@ function renderTaskRowHtml(t, showDate, opts = {}) {
   const pomoText = (t.completedPomodoros > 0 || (hasEst && t.estimatedPomodoros > 0))
     ? `${UI_ICONS.tomato}<span>${t.completedPomodoros}${estText}</span>`
     : '';
-  const canDrag = !t.isCompleted && stype === 'day' && Boolean(t.scheduledDate);
   const schedLabel = formatScheduleLabel(stype, t.scheduledDate);
   const repeatLabel = formatRepeatLabel(t.repeatRule, t.repeatInterval);
   const isPastDay = Boolean(stype === 'day' && t.scheduledDate && t.scheduledDate < todayStr());
+
+  const isFamilyHead = Boolean(opts && opts.isFamilyHead);
+  const isFamilyChild = Boolean(opts && opts.isFamilyChild);
+  const isContextParent = Boolean(opts && opts.isContextParent);
+  const familyCollapsible = Boolean(opts && opts.collapsible);
+  const familyExpanded = Boolean(opts && opts.expanded);
+  const allKids = (!t.parentSyncId && t.syncId) ? getFamilyChildrenForParent(t.syncId) : [];
+  const totalKids = allKids.length;
+  const doneKids = totalKids > 0 ? allKids.filter((k) => k.isCompleted).length : 0;
+  const childSpan = totalKids > 0 ? db.computeChildDateSpan(allKids) : null;
+
+  const hideRedundantCat = Boolean(
+    isFamilyChild && opts.parentCategoryId != null && t.categoryId === opts.parentCategoryId
+  );
+
+  // Overdue standalone child shows subtle parent breadcrumb when not inside a family card
+  const standaloneParentBreadcrumb = (!isFamilyChild && !isFamilyHead && t.parentSyncId)
+    ? getFamilyParentBySyncId(t.parentSyncId)
+    : null;
+
+  const defaultCanDrag = !t.isCompleted && stype === 'day' && Boolean(t.scheduledDate);
+  const canDrag = opts.canDrag !== undefined ? Boolean(opts.canDrag) : defaultCanDrag;
+  const dragSchedDate = opts.dragSchedDate !== undefined
+    ? (opts.dragSchedDate || '')
+    : (stype === 'day' ? (t.scheduledDate || '') : '');
+  const dragScope = opts.dragScope || (canDrag ? 'top' : '');
+  const dragIds = opts.dragIds || (canDrag ? String(t.id) : '');
 
   let rightActionBtnHtml = '';
   if (isActivePomo) {
@@ -1577,30 +1639,273 @@ function renderTaskRowHtml(t, showDate, opts = {}) {
     rightActionBtnHtml = `<button type="button" class="play-task-btn" data-play-id="${t.id}" ${isPlayDisabled ? 'disabled' : ''} title="${playBtnTitle}">${playBtnIcon}</button>`;
   }
 
+  const chevronBtnHtml = (isFamilyHead && familyCollapsible && totalKids > 0)
+    ? `<button type="button" class="family-toggle-btn" data-family-toggle="${escapeHtml(t.syncId)}" aria-expanded="${familyExpanded ? 'true' : 'false'}" title="${familyExpanded ? '收合子任務' : '展開子任務'}">${familyExpanded ? UI_ICONS.chevronDown : UI_ICONS.chevronRight}</button>`
+    : '';
+
+  const extraClass = [
+    opts.extraClass || '',
+    isFamilyHead ? 'task-family-head' : '',
+    isFamilyChild ? 'task-family-child' : '',
+    isContextParent ? 'is-context-parent' : ''
+  ].filter(Boolean).join(' ');
+
+  const parentSchedPill = (isContextParent && stype !== 'none' && t.scheduledDate)
+    ? `<span class="family-parent-sched-badge" title="母任務排定時間">${escapeHtml(formatCompactScheduleDest(stype, t.scheduledDate))}</span>`
+    : '';
+  const familyProgressPill = totalKids > 0
+    ? `<span class="family-progress-badge ${doneKids === totalKids ? 'is-all-done' : ''}" title="子任務進度 ${doneKids}/${totalKids}">${doneKids}/${totalKids}</span>`
+    : '';
+  const hideChildSpan = Boolean(opts && opts.hideChildSpan);
+  const familySpanPill = (!hideChildSpan && totalKids > 0 && childSpan && childSpan.label)
+    ? `<span class="family-span-badge" title="子任務排期跨度">${escapeHtml(childSpan.label)}</span>`
+    : '';
+
+  const catBadgeHtml = (cat && !hideRedundantCat)
+    ? `<span class="cat-badge"><span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>${escapeHtml(cat.name)}</span>`
+    : '';
+
+  let taskMainInnerHtml;
+  if (isContextParent) {
+    // 3.b: Compact single-line context-parent header (title + category + schedule + right-aligned progress)
+    taskMainInnerHtml = `
+      <div class="task-title-row is-context-row">
+        <div class="task-title-inline-group">
+          <div class="task-title">${escapeHtml(t.title)}</div>
+          ${catBadgeHtml}
+          ${parentSchedPill}
+        </div>
+        ${familyProgressPill}
+      </div>
+    `;
+  } else {
+    const metaParts = [
+      standaloneParentBreadcrumb ? `<span class="task-parent-crumb" title="所屬母任務">${UI_ICONS.subtask} ${escapeHtml(standaloneParentBreadcrumb.title)}</span>` : '',
+      familySpanPill,
+      showDate ? `<span class="task-meta-item">${UI_ICONS.calendar} ${escapeHtml(schedLabel)}</span>` : '',
+      catBadgeHtml,
+      t.refCode ? `<span class="ref-code-badge" title="編號 / 單號">${escapeHtml(t.refCode.startsWith('#') ? t.refCode : ('#' + t.refCode))}</span>` : '',
+      t.workMinutes ? (isZeroEst
+        ? `<span class="other-min-badge" title="非專注預計耗時">${UI_ICONS.clock} ${formatDurationZh(t.workMinutes)}</span>`
+        : `<span class="work-min-badge" title="自訂單顆專注時長">${UI_ICONS.stopwatch} ${t.workMinutes}分</span>`) : '',
+      repeatLabel ? `<span class="repeat-badge">${UI_ICONS.repeat} ${escapeHtml(repeatLabel)}</span>` : '',
+      t.notes ? `<span class="task-meta-item">${UI_ICONS.note} 有備註</span>` : ''
+    ].filter(Boolean);
+    taskMainInnerHtml = `
+      <div class="task-title-row">
+        <div class="task-title">${escapeHtml(t.title)}</div>
+        ${familyProgressPill}
+      </div>
+      ${metaParts.length > 0 ? `<div class="task-meta">${metaParts.join('')}</div>` : ''}
+    `;
+  }
+
   return `
-    <div class="task-item ${t.isCompleted ? 'completed' : ''} ${isSelected ? 'selected' : ''} ${isActivePomo ? 'active-pomo' : ''}"
+    <div class="task-item ${t.isCompleted ? 'completed' : ''} ${isSelected ? 'selected' : ''} ${isActivePomo ? 'active-pomo' : ''} ${extraClass}"
          data-task-id="${t.id}"
-         data-sched-date="${escapeHtml(stype === 'day' ? (t.scheduledDate || '') : '')}"
-         data-draggable="${canDrag ? 'true' : 'false'}">
+         data-sched-date="${escapeHtml(dragSchedDate)}"
+         data-draggable="${canDrag ? 'true' : 'false'}"
+         data-drag-scope="${escapeHtml(dragScope)}"
+         data-drag-ids="${escapeHtml(dragIds)}">
+      ${chevronBtnHtml}
       <input type="checkbox" class="task-cb" ${t.isCompleted ? 'checked' : ''} data-toggle-id="${t.id}">
       <div class="task-main">
-        <div class="task-title">${escapeHtml(t.title)}</div>
-        <div class="task-meta">
-          ${showDate ? `<span class="task-meta-item">${UI_ICONS.calendar} ${escapeHtml(schedLabel)}</span>` : ''}
-          ${cat ? `<span class="cat-badge"><span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>${escapeHtml(cat.name)}</span>` : ''}
-          ${t.refCode ? `<span class="ref-code-badge" title="編號 / 單號">${escapeHtml(t.refCode.startsWith('#') ? t.refCode : ('#' + t.refCode))}</span>` : ''}
-          ${t.workMinutes ? (isZeroEst
-            ? `<span class="other-min-badge" title="非專注預計耗時">${UI_ICONS.clock} ${formatDurationZh(t.workMinutes)}</span>`
-            : `<span class="work-min-badge" title="自訂單顆專注時長">${UI_ICONS.stopwatch} ${t.workMinutes}分</span>`) : ''}
-          ${repeatLabel ? `<span class="repeat-badge">${UI_ICONS.repeat} ${escapeHtml(repeatLabel)}</span>` : ''}
-          ${t.notes ? `<span class="task-meta-item">${UI_ICONS.note} 有備註</span>` : ''}
-        </div>
+        ${taskMainInnerHtml}
       </div>
       ${pomoText ? `<span class="pomo-count">${pomoText}</span>` : ''}
-      <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）">📋</button>
+      <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）" aria-label="複製任務">${UI_ICONS.copy}</button>
       ${rightActionBtnHtml}
     </div>
   `;
+}
+
+function renderFamilyCardHtml(parentTask, childTasks, opts = {}) {
+  const collapsible = Boolean(opts.collapsible);
+  const expanded = collapsible ? expandedFamilyParents.has(parentTask.syncId) : true;
+  const isContextParent = Boolean(opts.isContextParent);
+  const showDateOnParent = Boolean(opts.showDateOnParent);
+  const showDateOnChild = Boolean(opts.showDateOnChild);
+  const hideChildSpan = Boolean(opts.hideChildSpan);
+  const dailyDate = opts.dailyDate || '';
+
+  let headCanDrag = false;
+  let headDragIds = '';
+  let headDragSchedDate = '';
+  if (!collapsible && dailyDate) {
+    const memberIds = [];
+    if (!isContextParent && !parentTask.isCompleted && parentTask.scheduleType === 'day' && parentTask.scheduledDate === dailyDate) {
+      memberIds.push(parentTask.id);
+    }
+    for (const c of childTasks) {
+      if (!c.isCompleted && c.scheduleType === 'day' && c.scheduledDate === dailyDate) {
+        memberIds.push(c.id);
+      }
+    }
+    if (memberIds.length > 0) {
+      headCanDrag = true;
+      headDragIds = memberIds.join(',');
+      headDragSchedDate = dailyDate;
+    }
+  }
+
+  const headHtml = renderTaskRowHtml(parentTask, showDateOnParent, {
+    isFamilyHead: true,
+    isContextParent,
+    collapsible,
+    expanded,
+    hideChildSpan,
+    canDrag: headCanDrag,
+    dragScope: headCanDrag ? 'top' : '',
+    dragIds: headDragIds,
+    dragSchedDate: headDragSchedDate
+  });
+
+  let childrenHtml = '';
+  if (expanded && childTasks.length > 0) {
+    const childScope = (!collapsible && dailyDate && parentTask.syncId)
+      ? `child:${parentTask.syncId}`
+      : '';
+    childrenHtml = `<div class="task-family-children">${childTasks.map((c) => {
+      const childCanDrag = Boolean(
+        !collapsible && dailyDate && !c.isCompleted && c.scheduleType === 'day' && c.scheduledDate === dailyDate
+      );
+      return renderTaskRowHtml(c, showDateOnChild, {
+        isFamilyChild: true,
+        parentCategoryId: parentTask.categoryId ?? null,
+        canDrag: childCanDrag,
+        dragScope: childCanDrag ? childScope : '',
+        dragIds: childCanDrag ? String(c.id) : '',
+        dragSchedDate: childCanDrag ? dailyDate : ''
+      });
+    }).join('')}</div>`;
+  }
+
+  const collapsedCls = (collapsible && !expanded) ? ' is-collapsed' : '';
+  const contextCls = isContextParent ? ' is-context-family' : '';
+  return `<div class="task-family-group${collapsedCls}${contextCls}" data-family-parent="${escapeHtml(parentTask.syncId || '')}">${headHtml}${childrenHtml}</div>`;
+}
+
+function renderDailyFamilyListHtml(tasks, dailyDate) {
+  const inListParentSyncIds = new Set(
+    tasks.filter((t) => !t.parentSyncId && t.syncId).map((t) => t.syncId)
+  );
+  const childrenByParentInList = new Map();
+  for (const t of tasks) {
+    if (t.parentSyncId) {
+      if (!childrenByParentInList.has(t.parentSyncId)) childrenByParentInList.set(t.parentSyncId, []);
+      childrenByParentInList.get(t.parentSyncId).push(t);
+    }
+  }
+  const renderedContextParents = new Set();
+  let html = '';
+
+  for (const t of tasks) {
+    if (!t.parentSyncId) {
+      const todayKids = t.syncId ? (childrenByParentInList.get(t.syncId) || []) : [];
+      if (todayKids.length > 0) {
+        html += renderFamilyCardHtml(t, todayKids, {
+          collapsible: false,
+          isContextParent: false,
+          showDateOnParent: false,
+          showDateOnChild: false,
+          hideChildSpan: true,
+          dailyDate
+        });
+      } else {
+        html += renderTaskRowHtml(t, false, {
+          hideChildSpan: true,
+          dragScope: (!t.isCompleted && t.scheduleType === 'day' && t.scheduledDate) ? 'top' : '',
+          dragIds: String(t.id)
+        });
+      }
+    } else if (inListParentSyncIds.has(t.parentSyncId)) {
+      // Already rendered glued beneath its parent in today's list
+      continue;
+    } else {
+      if (renderedContextParents.has(t.parentSyncId)) continue;
+      const parent = getFamilyParentBySyncId(t.parentSyncId);
+      if (parent) {
+        renderedContextParents.add(t.parentSyncId);
+        const todayKids = childrenByParentInList.get(t.parentSyncId) || [t];
+        html += renderFamilyCardHtml(parent, todayKids, {
+          collapsible: false,
+          isContextParent: true,
+          showDateOnParent: false,
+          showDateOnChild: false,
+          hideChildSpan: true,
+          dailyDate
+        });
+      } else {
+        html += renderTaskRowHtml(t, false, {
+          hideChildSpan: true,
+          dragScope: (!t.isCompleted && t.scheduleType === 'day' && t.scheduledDate) ? 'top' : '',
+          dragIds: String(t.id)
+        });
+      }
+    }
+  }
+  return html;
+}
+
+function buildCollapsibleDisplayItems(list, allRangeTasks) {
+  const inRangeParentSyncIds = new Set(
+    (allRangeTasks || list).filter((t) => !t.parentSyncId && t.syncId).map((t) => t.syncId)
+  );
+  const childrenInRangeByParent = new Map();
+  for (const t of (allRangeTasks || list)) {
+    if (t.parentSyncId) {
+      if (!childrenInRangeByParent.has(t.parentSyncId)) childrenInRangeByParent.set(t.parentSyncId, []);
+      childrenInRangeByParent.get(t.parentSyncId).push(t);
+    }
+  }
+  return { inRangeParentSyncIds, childrenInRangeByParent };
+}
+
+function renderCollapsibleTaskItemsHtml(list, ctx, opts = {}) {
+  const { inRangeParentSyncIds, childrenInRangeByParent, renderedContextParents } = ctx;
+  const showDateOnSolo = Boolean(opts.showDateOnSolo);
+  const showDateOnParent = Boolean(opts.showDateOnParent);
+  const showDateOnChild = opts.showDateOnChild !== undefined ? Boolean(opts.showDateOnChild) : true;
+  let html = '';
+  let count = 0;
+
+  for (const t of list) {
+    if (!t.parentSyncId) {
+      const allVisibleKids = t.syncId ? getFamilyChildrenForParent(t.syncId) : [];
+      if (allVisibleKids.length > 0) {
+        html += renderFamilyCardHtml(t, allVisibleKids, {
+          collapsible: true,
+          isContextParent: false,
+          showDateOnParent,
+          showDateOnChild
+        });
+      } else {
+        html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+      }
+      count += 1;
+    } else if (inRangeParentSyncIds.has(t.parentSyncId)) {
+      // Absorbed into its in-range parent's collapsible family card
+      continue;
+    } else {
+      if (renderedContextParents.has(t.parentSyncId)) continue;
+      const parent = getFamilyParentBySyncId(t.parentSyncId);
+      if (parent) {
+        renderedContextParents.add(t.parentSyncId);
+        const rangeKids = childrenInRangeByParent.get(t.parentSyncId) || [t];
+        html += renderFamilyCardHtml(parent, rangeKids, {
+          collapsible: true,
+          isContextParent: true,
+          showDateOnParent: false,
+          showDateOnChild
+        });
+        count += 1;
+      } else {
+        html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+        count += 1;
+      }
+    }
+  }
+  return { html, count };
 }
 
 function renderTaskList() {
@@ -1705,16 +2010,19 @@ function renderTaskList() {
   if (tasks.length === 0 && workedOther.length === 0 && overdue.length === 0) {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div></div>`;
   } else if (isCustomDate) {
-    for (const t of tasks) {
-      html += renderTaskRowHtml(t, true);
-    }
+    const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
+    html += renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true }).html;
   } else if (currentRange === 'weekly') {
+    const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
     const weekUnassignedActive = tasks.filter((t) => t.scheduleType === 'week' && !t.isCompleted);
     const weekUnassignedDone = tasks.filter((t) => t.scheduleType === 'week' && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
     if (weekUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本週待安排（尚未指定日期）</span><span>${weekUnassignedActive.length} 項</span></div>`;
-      for (const t of weekUnassignedActive) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(weekUnassignedActive, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本週待安排（尚未指定日期）</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     const groups = new Map();
     for (const t of dayTasks) {
@@ -1723,21 +2031,31 @@ function renderTaskList() {
       groups.get(key).push(t);
     }
     for (const [dateKey, list] of groups.entries()) {
-      const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
-      html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
-      for (const t of list) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(list, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
+        html += `<div class="group-header"><span>${label}</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     if (weekUnassignedDone.length > 0) {
-      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${weekUnassignedDone.length} 項</span></div>`;
-      for (const t of weekUnassignedDone) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(weekUnassignedDone, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
   } else if (currentRange === 'monthly') {
+    const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
     const monthUnassignedActive = tasks.filter((t) => (t.scheduleType === 'month' || t.scheduleType === 'week') && !t.isCompleted);
     const monthUnassignedDone = tasks.filter((t) => (t.scheduleType === 'month' || t.scheduleType === 'week') && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
     if (monthUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本月待安排（尚未指定日期）</span><span>${monthUnassignedActive.length} 項</span></div>`;
-      for (const t of monthUnassignedActive) html += renderTaskRowHtml(t, t.scheduleType === 'week');
+      const sec = renderCollapsibleTaskItemsHtml(monthUnassignedActive, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本月待安排（尚未指定日期）</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     const groups = new Map();
     for (const t of dayTasks) {
@@ -1746,34 +2064,51 @@ function renderTaskList() {
       groups.get(key).push(t);
     }
     for (const [dateKey, list] of groups.entries()) {
-      const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
-      html += `<div class="group-header"><span>${label}</span><span>${list.length} 項</span></div>`;
-      for (const t of list) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(list, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        const label = dateKey === '未排定日期' ? dateKey : `${dateKey} (${weekdayZh(dateKey)})`;
+        html += `<div class="group-header"><span>${label}</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     if (monthUnassignedDone.length > 0) {
-      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${monthUnassignedDone.length} 項</span></div>`;
-      for (const t of monthUnassignedDone) html += renderTaskRowHtml(t, t.scheduleType === 'week');
+      const sec = renderCollapsibleTaskItemsHtml(monthUnassignedDone, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
   } else if (currentRange === 'yearly') {
+    const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
     const yearUnassignedActive = tasks.filter((t) => t.scheduleType === 'year' && !t.isCompleted);
     const yearUnassignedDone = tasks.filter((t) => t.scheduleType === 'year' && t.isCompleted);
     const otherYearTasks = tasks.filter((t) => t.scheduleType !== 'year');
     if (yearUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本年待安排</span><span>${yearUnassignedActive.length} 項</span></div>`;
-      for (const t of yearUnassignedActive) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(yearUnassignedActive, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本年待安排</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     if (otherYearTasks.length > 0) {
-      html += `<div class="group-header"><span>年度已排期任務</span><span>${otherYearTasks.length} 項</span></div>`;
-      for (const t of otherYearTasks) html += renderTaskRowHtml(t, true);
+      const sec = renderCollapsibleTaskItemsHtml(otherYearTasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span>年度已排期任務</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
     if (yearUnassignedDone.length > 0) {
-      html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${yearUnassignedDone.length} 項</span></div>`;
-      for (const t of yearUnassignedDone) html += renderTaskRowHtml(t, false);
+      const sec = renderCollapsibleTaskItemsHtml(yearUnassignedDone, ctx, { showDateOnSolo: false, showDateOnParent: false, showDateOnChild: true });
+      if (sec.count > 0) {
+        html += `<div class="group-header"><span>已完成（未指定日期）</span><span>${sec.count} 項</span></div>`;
+        html += sec.html;
+      }
     }
+  } else if (currentRange === 'daily') {
+    html += renderDailyFamilyListHtml(tasks, queryResult.rangeStart || anchorDate);
   } else {
-    for (const t of tasks) {
-      html += renderTaskRowHtml(t, currentRange !== 'daily');
-    }
+    const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
+    html += renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true }).html;
   }
 
   if (workedOther.length > 0) {
@@ -1864,6 +2199,20 @@ function renderTaskList() {
     });
   });
 
+  container.querySelectorAll('.family-toggle-btn[data-family-toggle]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const psid = btn.dataset.familyToggle;
+      if (!psid) return;
+      if (expandedFamilyParents.has(psid)) {
+        expandedFamilyParents.delete(psid);
+      } else {
+        expandedFamilyParents.add(psid);
+      }
+      renderTaskList();
+    });
+  });
+
   container.querySelectorAll('.task-cb[data-toggle-id]').forEach((cb) => {
     cb.addEventListener('click', (e) => e.stopPropagation());
     cb.addEventListener('change', async () => {
@@ -1896,12 +2245,20 @@ function renderTaskList() {
             renderDetailCompletedAt(updated);
           }
         }
-        if (toggled && toggled._spawnedTask) {
+        if (toggled && toggled._allSubtasksCompletedParentTitle) {
+          showToast(`「${toggled._allSubtasksCompletedParentTitle}」子任務已全數完成`, { duration: 3500 });
+        } else if (toggled && toggled._spawnedTask) {
           const nextSched = formatScheduleLabel(toggled._spawnedTask.scheduleType, toggled._spawnedTask.scheduledDate);
           showToast(`已完成 ✓ 並自動建立下次任務（${nextSched}）`, { duration: 3500 });
         }
       } catch (err) {
-        showToast(String(err.message || err));
+        cb.checked = Boolean(task && task.isCompleted);
+        const msg = String(err.message || err);
+        if (msg === '尚有未完成的子任務') {
+          await openNoticeModal(msg);
+        } else {
+          showToast(msg);
+        }
       }
     });
   });
@@ -1967,10 +2324,14 @@ function renderTaskList() {
       const startDragSession = (startEvt, pointerId) => {
         const srcId = Number(row.dataset.taskId);
         const srcDate = row.dataset.schedDate || null;
+        const srcScope = row.dataset.dragScope || 'top';
+        const srcVisualEl = (srcScope === 'top' && row.classList.contains('task-family-head'))
+          ? (row.closest('.task-family-group') || row)
+          : row;
         if (!srcId || !srcDate) return;
 
         isTaskDragging = true;
-        row.classList.add('dragging');
+        srcVisualEl.classList.add('dragging');
         document.body.classList.add('is-dragging-task');
         try {
           window.getSelection?.()?.removeAllRanges?.();
@@ -1983,25 +2344,30 @@ function renderTaskList() {
         let currentInsertBefore = true;
 
         const clearIndicators = () => {
-          container.querySelectorAll('.task-item').forEach((el) => {
+          container.querySelectorAll('.task-item, .task-family-group').forEach((el) => {
             el.classList.remove('drag-over-top', 'drag-over-bottom');
           });
         };
 
+        const getScopeRows = () => [...container.querySelectorAll('.task-item[data-draggable="true"]')]
+          .filter((el) => (el.dataset.schedDate || null) === srcDate && (el.dataset.dragScope || 'top') === srcScope);
+
         const updateDropTarget = (clientY) => {
           clearIndicators();
           currentTargetRow = null;
-          const sameDayRows = [...container.querySelectorAll('.task-item[data-draggable="true"]')]
-            .filter((el) => (el.dataset.schedDate || null) === srcDate);
+          const sameScopeRows = getScopeRows();
 
-          for (const candidate of sameDayRows) {
-            const rect = candidate.getBoundingClientRect();
+          for (const candidate of sameScopeRows) {
+            const visualCand = (srcScope === 'top' && candidate.classList.contains('task-family-head'))
+              ? (candidate.closest('.task-family-group') || candidate)
+              : candidate;
+            const rect = visualCand.getBoundingClientRect();
             if (clientY >= rect.top - 6 && clientY <= rect.bottom + 6) {
               const candId = Number(candidate.dataset.taskId);
               if (candId === srcId) break;
               currentTargetRow = candidate;
               currentInsertBefore = (clientY - rect.top) < rect.height / 2;
-              candidate.classList.add(currentInsertBefore ? 'drag-over-top' : 'drag-over-bottom');
+              visualCand.classList.add(currentInsertBefore ? 'drag-over-top' : 'drag-over-bottom');
               break;
             }
           }
@@ -2027,7 +2393,7 @@ function renderTaskList() {
           window.removeEventListener('touchmove', onTouchMovePrevent, { passive: false });
 
           isTaskDragging = false;
-          row.classList.remove('dragging');
+          srcVisualEl.classList.remove('dragging');
           clearIndicators();
           document.body.classList.remove('is-dragging-task');
           row.dataset.suppressClickUntil = String(Date.now() + 380);
@@ -2036,21 +2402,28 @@ function renderTaskList() {
           const targetId = Number(currentTargetRow.dataset.taskId);
           if (!targetId || targetId === srcId) return;
 
-          const sameDayIds = [...container.querySelectorAll('.task-item[data-draggable="true"]')]
-            .filter((el) => (el.dataset.schedDate || null) === srcDate)
-            .map((el) => Number(el.dataset.taskId));
+          const scopeRows = getScopeRows();
+          const unitEntries = scopeRows.map((el) => ({
+            keyId: Number(el.dataset.taskId),
+            ids: String(el.dataset.dragIds || el.dataset.taskId)
+              .split(',')
+              .map((n) => Number(n))
+              .filter((n) => Number.isFinite(n) && n > 0)
+          }));
 
-          const fromIdx = sameDayIds.indexOf(srcId);
+          const fromIdx = unitEntries.findIndex((u) => u.keyId === srcId);
           if (fromIdx === -1) return;
-          sameDayIds.splice(fromIdx, 1);
+          const [movedUnit] = unitEntries.splice(fromIdx, 1);
 
-          let toIdx = sameDayIds.indexOf(targetId);
+          let toIdx = unitEntries.findIndex((u) => u.keyId === targetId);
           if (toIdx === -1) return;
           if (!currentInsertBefore) toIdx += 1;
-          sameDayIds.splice(toIdx, 0, srcId);
+          unitEntries.splice(toIdx, 0, movedUnit);
+
+          const orderedIds = unitEntries.flatMap((u) => u.ids);
 
           try {
-            await db.reorderTasks(sameDayIds);
+            await db.reorderTasks(orderedIds);
             await refreshTasks();
           } catch (err) {
             showToast(String(err.message || err));
@@ -2114,10 +2487,22 @@ function renderTaskList() {
 // ---------- Detail Drawer / Bottom Sheet ----------
 function findLoadedTask(id) {
   if (!queryResult) return null;
-  return (queryResult.tasks || []).find((t) => t.id === id)
+  const direct = (queryResult.tasks || []).find((t) => t.id === id)
     || (queryResult.workedOtherTasks || []).find((t) => t.id === id)
-    || (queryResult.overdueTasks || []).find((t) => t.id === id)
-    || null;
+    || (queryResult.overdueTasks || []).find((t) => t.id === id);
+  if (direct) return direct;
+  if (queryResult.familyParentsBySyncId) {
+    for (const p of Object.values(queryResult.familyParentsBySyncId)) {
+      if (p && p.id === id) return p;
+    }
+  }
+  if (queryResult.familyChildrenByParentSyncId) {
+    for (const list of Object.values(queryResult.familyChildrenByParentSyncId)) {
+      const found = (list || []).find((c) => c && c.id === id);
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 function formatCopyrightYear(year = new Date().getFullYear()) {
@@ -2610,6 +2995,385 @@ function closeClearCompletedModal() {
   document.getElementById('confirmClearCompletedModal')?.classList.add('hidden');
 }
 
+function syncDetailRepeatAvailability() {
+  const sel = document.getElementById('detailRepeatRule');
+  if (!sel) return;
+  const isChild = Boolean(detailParentSyncId);
+  if (isChild) {
+    sel.value = 'none';
+    sel.disabled = true;
+    sel.title = '子任務不適用重複週期';
+  } else {
+    sel.disabled = false;
+    sel.title = '';
+  }
+  syncRepeatIntervalVisibility();
+}
+
+function syncDetailParentCollapseUI() {
+  const sec = document.getElementById('detailParentSection');
+  const body = document.getElementById('detailParentBody');
+  const btn = document.getElementById('btnToggleDetailParent');
+  const summaryEl = document.getElementById('detailParentSummary');
+  const jumpBtn = document.getElementById('btnJumpToParentTask');
+  const hasChildren = detailCurrentChildren.length > 0;
+  if (sec) {
+    sec.classList.toggle('hidden', hasChildren);
+    sec.classList.toggle('is-open', !hasChildren && detailParentExpanded);
+  }
+  if (body) body.classList.toggle('hidden', hasChildren || !detailParentExpanded);
+  if (btn) btn.setAttribute('aria-expanded', (!hasChildren && detailParentExpanded) ? 'true' : 'false');
+
+  const selectedParent = detailParentSyncId
+    ? (detailParentCandidates.find((p) => p.syncId === detailParentSyncId) || getFamilyParentBySyncId(detailParentSyncId) || null)
+    : null;
+  if (summaryEl) {
+    if (selectedParent) {
+      summaryEl.innerHTML = `<span class="ld-cat-summary-text">${escapeHtml(selectedParent.title)}</span>`;
+      summaryEl.classList.add('has-value');
+    } else {
+      summaryEl.textContent = '無（獨立任務）';
+      summaryEl.classList.remove('has-value');
+    }
+  }
+  if (jumpBtn) {
+    jumpBtn.classList.toggle('hidden', !(selectedParent && selectedParent.id != null));
+    jumpBtn.dataset.parentTaskId = selectedParent ? String(selectedParent.id) : '';
+  }
+}
+
+function renderDetailParentList() {
+  const listEl = document.getElementById('detailParentList');
+  if (!listEl) return;
+  const kw = (document.getElementById('detailParentSearch')?.value || '').trim().toLowerCase();
+  const filtered = detailParentCandidates.filter((p) => {
+    if (!kw) return true;
+    return String(p.title || '').toLowerCase().includes(kw)
+      || String(p.refCode || '').toLowerCase().includes(kw);
+  });
+
+  const rows = [];
+  rows.push(`
+    <button type="button" class="detail-parent-option ${!detailParentSyncId ? 'active' : ''}" data-parent-sync-id="">
+      <span class="detail-parent-option-title">無（獨立任務）</span>
+    </button>
+  `);
+  for (const p of filtered.slice(0, 60)) {
+    const isSel = detailParentSyncId === p.syncId;
+    const stype = p.scheduleType || (p.scheduledDate ? 'day' : 'none');
+    const schedText = formatCompactScheduleDest(stype, p.scheduledDate);
+    rows.push(`
+      <button type="button" class="detail-parent-option ${isSel ? 'active' : ''} ${p.isCompleted ? 'is-completed' : ''}" data-parent-sync-id="${escapeHtml(p.syncId)}">
+        <span class="detail-parent-option-title">${escapeHtml(p.title)}</span>
+        <span class="detail-parent-option-meta">${p.isCompleted ? '已完成 · ' : ''}${escapeHtml(schedText)}</span>
+      </button>
+    `);
+  }
+  if (kw && filtered.length === 0) {
+    rows.push(`<div class="detail-parent-empty">找不到符合「${escapeHtml(kw)}」的母任務</div>`);
+  }
+  listEl.innerHTML = rows.join('');
+
+  listEl.querySelectorAll('.detail-parent-option').forEach((optBtn) => {
+    optBtn.addEventListener('click', () => {
+      const nextSyncId = optBtn.dataset.parentSyncId || null;
+      detailParentSyncId = nextSyncId;
+      detailParentExpanded = false;
+      syncDetailParentCollapseUI();
+      syncDetailRepeatAvailability();
+      renderDetailSubtasksUI();
+    });
+  });
+  syncDetailParentCollapseUI();
+}
+
+function renderDetailSubtaskRowHtml(c) {
+  const stype = c.scheduleType || (c.scheduledDate ? 'day' : 'none');
+  const schedText = formatCompactScheduleDest(stype, c.scheduledDate);
+  const hasEst = c.estimatedPomodoros != null && c.estimatedPomodoros > 0;
+  const pomoPart = (c.completedPomodoros > 0 || hasEst)
+    ? `<span class="detail-subtask-pomo">${UI_ICONS.tomato}${c.completedPomodoros}${hasEst ? '/' + c.estimatedPomodoros : ''}</span>`
+    : '';
+  return `
+    <div class="detail-subtask-row ${c.isCompleted ? 'completed' : ''}" data-subtask-id="${c.id}">
+      <input type="checkbox" class="detail-subtask-cb" ${c.isCompleted ? 'checked' : ''} data-subtask-toggle-id="${c.id}">
+      <button type="button" class="detail-subtask-title-btn" data-subtask-open-id="${c.id}" title="開啟子任務詳情">${escapeHtml(c.title)}</button>
+      <span class="detail-subtask-sched">${escapeHtml(schedText)}</span>
+      ${pomoPart}
+      <button type="button" class="detail-subtask-unlink-btn" data-subtask-unlink-id="${c.id}" title="移出母任務（轉為獨立任務）" aria-label="移出母任務">${UI_ICONS.unlink}</button>
+    </div>
+  `;
+}
+
+function wireDetailSubtaskListEvents(containerEl, kidsRef) {
+  if (!containerEl) return;
+  containerEl.querySelectorAll('.detail-subtask-cb[data-subtask-toggle-id]').forEach((cb) => {
+    cb.addEventListener('change', async () => {
+      const cid = Number(cb.dataset.subtaskToggleId);
+      const child = kidsRef.find((k) => k.id === cid);
+      if (!cb.checked && child && child.isCompleted) {
+        cb.checked = true;
+        openClearCompletedModal(async () => {
+          try {
+            await db.toggleTaskCompleted(cid);
+            await refreshTasks();
+            if (selectedTaskId !== null) {
+              const cur = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
+              await loadDetailFamily(selectedTaskId, cur?.syncId || null);
+            }
+            showToast('已清除完成紀錄', { duration: 2000 });
+          } catch (err) {
+            showToast(String(err.message || err));
+          }
+        });
+        return;
+      }
+      try {
+        const toggled = await db.toggleTaskCompleted(cid);
+        await refreshTasks();
+        if (selectedTaskId !== null) {
+          const cur = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
+          await loadDetailFamily(selectedTaskId, cur?.syncId || null);
+        }
+        if (toggled && toggled._allSubtasksCompletedParentTitle) {
+          showToast(`「${toggled._allSubtasksCompletedParentTitle}」子任務已全數完成`, { duration: 3500 });
+        }
+      } catch (err) {
+        cb.checked = Boolean(child && child.isCompleted);
+        showToast(String(err.message || err));
+      }
+    });
+  });
+
+  containerEl.querySelectorAll('.detail-subtask-title-btn[data-subtask-open-id]').forEach((openBtn) => {
+    openBtn.addEventListener('click', async () => {
+      const cid = Number(openBtn.dataset.subtaskOpenId);
+      if (!cid) return;
+      const ok = await requestCloseDetailDrawer();
+      if (!ok) return;
+      openDetailDrawer(cid);
+    });
+  });
+
+  containerEl.querySelectorAll('.detail-subtask-unlink-btn[data-subtask-unlink-id]').forEach((unlinkBtn) => {
+    unlinkBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (detailActionBusy) return;
+      const cid = Number(unlinkBtn.dataset.subtaskUnlinkId);
+      const child = kidsRef.find((k) => k.id === cid);
+      if (!cid) return;
+      detailActionBusy = true;
+      try {
+        await db.setTaskParent(cid, null);
+        const cur = selectedTaskId !== null
+          ? (findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId)))
+          : null;
+        await Promise.all([
+          selectedTaskId !== null ? loadDetailFamily(selectedTaskId, cur?.syncId || null) : Promise.resolve(),
+          refreshTasks()
+        ]);
+        showToast(`已將「${child ? child.title : '子任務'}」轉為獨立任務`, { duration: 2200 });
+      } catch (err) {
+        showToast(String(err.message || err));
+      } finally {
+        detailActionBusy = false;
+      }
+    });
+  });
+}
+
+function renderDetailLinkSubtaskList() {
+  const box = document.getElementById('detailLinkSubtaskBox');
+  const listEl = document.getElementById('detailLinkSubtaskList');
+  const trigBtn = document.getElementById('btnToggleLinkSubtask');
+  if (box) box.classList.toggle('hidden', !detailLinkSubtaskOpen);
+  if (trigBtn) {
+    trigBtn.textContent = detailLinkSubtaskOpen ? '收起關聯現有任務' : '+ 關聯現有任務';
+  }
+  if (!detailLinkSubtaskOpen || !listEl) return;
+
+  const kw = (document.getElementById('detailLinkSubtaskSearch')?.value || '').trim().toLowerCase();
+  const filtered = detailLinkSubtaskCandidates.filter((t) => {
+    if (!kw) return true;
+    return String(t.title || '').toLowerCase().includes(kw)
+      || String(t.refCode || '').toLowerCase().includes(kw);
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="detail-parent-empty">${kw ? `找不到符合「${escapeHtml(kw)}」的獨立任務` : '目前沒有可關聯的獨立任務'}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.slice(0, 60).map((t) => {
+    const stype = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
+    const schedText = formatCompactScheduleDest(stype, t.scheduledDate);
+    return `
+      <button type="button" class="detail-parent-option ${t.isCompleted ? 'is-completed' : ''}" data-link-subtask-id="${t.id}">
+        <span class="detail-parent-option-title">${escapeHtml(t.title)}</span>
+        <span class="detail-parent-option-meta">${t.isCompleted ? '已完成 · ' : ''}${escapeHtml(schedText)}</span>
+      </button>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('.detail-parent-option[data-link-subtask-id]').forEach((optBtn) => {
+    optBtn.addEventListener('click', async () => {
+      if (selectedTaskId === null || detailActionBusy) return;
+      const candId = Number(optBtn.dataset.linkSubtaskId);
+      const parentTask = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
+      if (!candId || !parentTask || !parentTask.syncId) return;
+      const cand = detailLinkSubtaskCandidates.find((x) => x.id === candId);
+      detailActionBusy = true;
+      try {
+        await db.setTaskParent(candId, parentTask.syncId);
+        await Promise.all([
+          loadDetailFamily(selectedTaskId, parentTask.syncId),
+          refreshTasks()
+        ]);
+        showToast(`已關聯「${cand ? cand.title : '任務'}」為子任務`, { duration: 2200 });
+      } catch (err) {
+        showToast(String(err.message || err));
+      } finally {
+        detailActionBusy = false;
+      }
+    });
+  });
+}
+
+function renderDetailSubtasksUI() {
+  const field = document.getElementById('detailSubtasksField');
+  const body = document.getElementById('detailSubtasksBody');
+  const toggleBtn = document.getElementById('btnToggleDetailSubtasks');
+  const chevronEl = document.getElementById('detailSubtasksChevron');
+  const countEl = document.getElementById('detailSubtasksCount');
+  const sortBtn = document.getElementById('btnToggleSubtaskSort');
+  const summaryBarEl = document.getElementById('detailSubtasksSummaryBar');
+  const scrollWrap = document.getElementById('detailSubtasksScroll');
+  const listEl = document.getElementById('detailSubtasksList');
+  const doneWrap = document.getElementById('detailSubtasksDoneWrap');
+  const doneToggleBtn = document.getElementById('btnToggleDetailSubtasksDone');
+  const doneListEl = document.getElementById('detailSubtasksDoneList');
+  if (!field || !listEl) return;
+
+  const showSubtasks = drawerMode === 'edit' && selectedTaskId !== null && !detailParentSyncId;
+  field.classList.toggle('hidden', !showSubtasks);
+  if (!showSubtasks) return;
+
+  field.classList.toggle('is-open', detailSubtasksExpanded);
+  if (body) body.classList.toggle('hidden', !detailSubtasksExpanded);
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', detailSubtasksExpanded ? 'true' : 'false');
+  if (chevronEl) {
+    chevronEl.innerHTML = detailSubtasksExpanded ? UI_ICONS.chevronDown : UI_ICONS.chevronRight;
+  }
+
+  const rawKids = detailCurrentChildren || [];
+  const sortedKids = db.sortDetailSubtasks(rawKids, detailSubtaskSortDir);
+  const activeKids = sortedKids.filter((k) => !k.isCompleted);
+  const doneKids = sortedKids.filter((k) => k.isCompleted);
+  const sum = detailCurrentFamilySummary;
+
+  if (countEl) {
+    if (rawKids.length > 0 && sum) {
+      countEl.textContent = `(${sum.completed}/${sum.total})`;
+      countEl.classList.remove('hidden');
+    } else {
+      countEl.textContent = '';
+      countEl.classList.add('hidden');
+    }
+  }
+
+  if (summaryBarEl) {
+    const metricParts = [];
+    if (rawKids.length > 0 && sum) {
+      if (sum.totalPomodoros > 0) metricParts.push(`<span class="detail-subtask-sum-pomo">${UI_ICONS.tomato} ${sum.totalPomodoros}</span>`);
+      if (sum.totalWorkMinutes > 0) metricParts.push(escapeHtml(formatDurationShortZh(sum.totalWorkMinutes)));
+      if (sum.activeDaysCount > 0) metricParts.push(escapeHtml(`實作 ${sum.activeDaysCount}天`));
+      if (sum.dateSpan && sum.dateSpan.label) metricParts.push(escapeHtml(sum.dateSpan.label));
+    }
+    if (metricParts.length > 0) {
+      summaryBarEl.innerHTML = `<span class="detail-subtask-sum-prefix">累計</span>${metricParts.join('<span class="detail-subtask-sum-sep">｜</span>')}`;
+      summaryBarEl.classList.remove('hidden');
+    } else {
+      summaryBarEl.innerHTML = '';
+      summaryBarEl.classList.add('hidden');
+    }
+  }
+
+  if (sortBtn) {
+    const showSort = detailSubtasksExpanded && rawKids.length > 1;
+    sortBtn.classList.toggle('hidden', !showSort);
+    if (showSort) {
+      const isDesc = detailSubtaskSortDir === 'desc';
+      sortBtn.innerHTML = `${isDesc ? UI_ICONS.sortDesc : UI_ICONS.sortAsc}<span>時間</span>`;
+      sortBtn.title = isDesc
+        ? '目前：未完成置頂・時間由新到舊（點擊改由舊到新）'
+        : '目前：未完成置頂・時間由舊到新（點擊改由新到舊）';
+    }
+  }
+
+  if (scrollWrap) {
+    scrollWrap.classList.toggle('hidden', rawKids.length === 0);
+  }
+
+  if (activeKids.length > 0) {
+    listEl.classList.remove('hidden');
+    listEl.innerHTML = activeKids.map(renderDetailSubtaskRowHtml).join('');
+    wireDetailSubtaskListEvents(listEl, activeKids);
+  } else {
+    listEl.innerHTML = '';
+    listEl.classList.add('hidden');
+  }
+
+  if (doneWrap && doneToggleBtn && doneListEl) {
+    if (doneKids.length > 0) {
+      doneWrap.classList.remove('hidden');
+      doneToggleBtn.setAttribute('aria-expanded', detailSubtasksDoneExpanded ? 'true' : 'false');
+      doneToggleBtn.innerHTML = `${detailSubtasksDoneExpanded ? UI_ICONS.chevronDown : UI_ICONS.chevronRight}<span>已完成 (${doneKids.length})</span>`;
+      doneListEl.classList.toggle('hidden', !detailSubtasksDoneExpanded);
+      if (detailSubtasksDoneExpanded) {
+        doneListEl.innerHTML = doneKids.map(renderDetailSubtaskRowHtml).join('');
+        wireDetailSubtaskListEvents(doneListEl, doneKids);
+      } else {
+        doneListEl.innerHTML = '';
+      }
+    } else {
+      doneWrap.classList.add('hidden');
+      doneListEl.innerHTML = '';
+    }
+  }
+
+  renderDetailLinkSubtaskList();
+}
+
+async function loadDetailFamily(taskIdOrNull, taskSyncId = null, opts = {}) {
+  const candidates = await db.listTopLevelParentCandidates(taskSyncId || null);
+  detailParentCandidates = candidates;
+  if (taskIdOrNull != null) {
+    const fam = await db.getTaskFamilyDetail(taskIdOrNull, pomoSettings?.dayStartHour ?? 0);
+    detailCurrentChildren = fam.children || [];
+    detailCurrentFamilySummary = fam.summary || null;
+    if (opts.initCollapse) {
+      detailSubtasksExpanded = detailCurrentChildren.length > 0;
+      detailSubtasksDoneExpanded = false;
+      detailLinkSubtaskOpen = false;
+    }
+    if (detailLinkSubtaskOpen && taskSyncId) {
+      detailLinkSubtaskCandidates = await db.listLinkableSubtaskCandidates(taskSyncId);
+    } else {
+      detailLinkSubtaskCandidates = [];
+    }
+  } else {
+    detailCurrentChildren = [];
+    detailCurrentFamilySummary = null;
+    detailSubtasksExpanded = false;
+    detailSubtasksDoneExpanded = false;
+    detailLinkSubtaskOpen = false;
+    detailLinkSubtaskCandidates = [];
+  }
+  renderDetailParentList();
+  syncDetailRepeatAvailability();
+  renderDetailSubtasksUI();
+}
+
 function captureTaskDetailSnapshot() {
   const rule = document.getElementById('detailRepeatRule').value || 'none';
   return JSON.stringify({
@@ -2618,6 +3382,7 @@ function captureTaskDetailSnapshot() {
     scheduleType: detailSchedule.type,
     scheduledDate: detailSchedule.date || null,
     categoryId: detailCatId ?? null,
+    parentSyncId: detailParentSyncId || null,
     refCode: document.getElementById('detailRefCode').value.trim(),
     repeatRule: rule,
     repeatInterval: rule === 'custom_days' ? String(document.getElementById('detailRepeatInterval').value || '') : '',
@@ -2652,9 +3417,13 @@ async function requestCloseDetailDrawer() {
   return true;
 }
 
-function openNewTaskDrawer() {
+async function openNewTaskDrawer() {
   selectedTaskId = null;
   detailOpenedAsOverdue = false;
+  detailParentSyncId = null;
+  detailParentExpanded = false;
+  detailCurrentChildren = [];
+  detailCurrentFamilySummary = null;
   applyDrawerModeUI('create', null);
 
   document.getElementById('detailTitle').value = '';
@@ -2669,10 +3438,12 @@ function openNewTaskDrawer() {
   detailCatId = singlePosCat.length === 1 ? singlePosCat[0] : null;
   detailCatExpanded = true;
   renderCategoryUI();
+  const parentSearchEl = document.getElementById('detailParentSearch');
+  if (parentSearchEl) parentSearchEl.value = '';
   document.getElementById('detailRefCode').value = '';
   document.getElementById('detailRepeatRule').value = 'none';
   document.getElementById('detailRepeatInterval').value = '2';
-  syncRepeatIntervalVisibility();
+  syncDetailRepeatAvailability();
   document.getElementById('detailEst').value = defaultEstInputStr();
   syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = '';
@@ -2680,19 +3451,25 @@ function openNewTaskDrawer() {
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = '';
   setDetailNotesReadonly(false);
+  renderDetailSubtasksUI();
   detailInitialSnapshot = captureTaskDetailSnapshot();
 
   showDrawerOverlay();
   renderTaskList();
   renderDetailHashTagSuggestions();
+  await loadDetailFamily(null, null);
   setTimeout(() => document.getElementById('detailTitle')?.focus(), 60);
 }
 
-function openCopyDraftDrawer(sourceTask, opts = {}) {
+async function openCopyDraftDrawer(sourceTask, opts = {}) {
   if (!sourceTask) return;
   const keepAll = Boolean(opts.keepAll);
   selectedTaskId = null;
   detailOpenedAsOverdue = false;
+  detailParentSyncId = sourceTask.parentSyncId || null;
+  detailParentExpanded = false;
+  detailCurrentChildren = [];
+  detailCurrentFamilySummary = null;
   applyDrawerModeUI('copy', null);
 
   document.getElementById('detailTitle').value = sourceTask.title;
@@ -2711,12 +3488,14 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
   detailCatId = sourceTask.categoryId || null;
   detailCatExpanded = false;
   renderCategoryUI();
+  const parentSearchEl = document.getElementById('detailParentSearch');
+  if (parentSearchEl) parentSearchEl.value = '';
   document.getElementById('detailRefCode').value = sourceTask.refCode || '';
-  document.getElementById('detailRepeatRule').value = keepAll ? (sourceTask.repeatRule || 'none') : 'none';
+  document.getElementById('detailRepeatRule').value = (keepAll && !detailParentSyncId) ? (sourceTask.repeatRule || 'none') : 'none';
   document.getElementById('detailRepeatInterval').value = keepAll
     ? String(Math.max(1, Number(sourceTask.repeatInterval) || 2))
     : '2';
-  syncRepeatIntervalVisibility();
+  syncDetailRepeatAvailability();
   document.getElementById('detailEst').value = (sourceTask.estimatedPomodoros != null) ? String(sourceTask.estimatedPomodoros) : '';
   syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = sourceTask.workMinutes ? String(sourceTask.workMinutes) : '';
@@ -2724,18 +3503,25 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
   document.getElementById('manualLogForm').classList.add('hidden');
   document.getElementById('detailNotes').value = keepAll ? (sourceTask.notes || '') : '';
   setDetailNotesReadonly(false);
+  renderDetailSubtasksUI();
   detailInitialSnapshot = captureTaskDetailSnapshot();
 
   showDrawerOverlay();
   renderTaskList();
   renderDetailHashTagSuggestions();
+  await loadDetailFamily(null, null);
   document.getElementById('detailTitle').focus();
 }
 
 async function openDetailDrawer(taskId) {
-  const task = findLoadedTask(taskId);
+  const task = findLoadedTask(taskId) || (await db.getTask(taskId));
   if (!task) return;
   selectedTaskId = taskId;
+  detailParentSyncId = task.parentSyncId || null;
+  detailParentExpanded = false;
+  detailCurrentChildren = [];
+  detailCurrentFamilySummary = null;
+  detailSubtaskSchedule = { type: 'day', date: todayStr() };
   applyDrawerModeUI('edit', task);
 
   document.getElementById('detailTitle').value = task.title;
@@ -2747,14 +3533,19 @@ async function openDetailDrawer(taskId) {
   detailOpenedAsOverdue = Boolean(!task.isCompleted && stype === 'day' && task.scheduledDate && task.scheduledDate < todayStr());
   detailSchedule = { type: stype, date: task.scheduledDate || null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  renderScheduleButton(document.getElementById('btnDetailSubtaskSchedule'), detailSubtaskSchedule);
   syncQuickPostponeButtonUI();
   detailCatId = task.categoryId || null;
   detailCatExpanded = false;
   renderCategoryUI();
+  const parentSearchEl = document.getElementById('detailParentSearch');
+  if (parentSearchEl) parentSearchEl.value = '';
+  const subInput = document.getElementById('detailSubtaskTitleInput');
+  if (subInput) subInput.value = '';
   document.getElementById('detailRefCode').value = task.refCode || '';
-  document.getElementById('detailRepeatRule').value = task.repeatRule || 'none';
+  document.getElementById('detailRepeatRule').value = detailParentSyncId ? 'none' : (task.repeatRule || 'none');
   document.getElementById('detailRepeatInterval').value = String(Math.max(1, Number(task.repeatInterval) || 2));
-  syncRepeatIntervalVisibility();
+  syncDetailRepeatAvailability();
   document.getElementById('detailEst').value = (task.estimatedPomodoros != null) ? String(task.estimatedPomodoros) : '';
   syncDetailEstWheelFromInput();
   document.getElementById('detailWorkMin').value = task.workMinutes ? String(task.workMinutes) : '';
@@ -2769,7 +3560,10 @@ async function openDetailDrawer(taskId) {
   showDrawerOverlay();
   renderTaskList();
   renderDetailHashTagSuggestions();
-  await loadDetailSessions(taskId);
+  await Promise.all([
+    loadDetailSessions(taskId),
+    loadDetailFamily(taskId, task.syncId || null, { initCollapse: true })
+  ]);
 }
 
 function closeDetailDrawer() {
@@ -2782,6 +3576,14 @@ function closeDetailDrawer() {
   blurActiveInside(drawer);
   selectedTaskId = null;
   detailOpenedAsOverdue = false;
+  detailParentSyncId = null;
+  detailParentExpanded = false;
+  detailCurrentChildren = [];
+  detailCurrentFamilySummary = null;
+  detailSubtasksExpanded = false;
+  detailSubtasksDoneExpanded = false;
+  detailLinkSubtaskOpen = false;
+  detailLinkSubtaskCandidates = [];
   drawerMode = 'edit';
   detailInitialSnapshot = null;
   drawer.style.transform = '';
@@ -2996,7 +3798,7 @@ function finishCatManageConfirm(result) {
   if (typeof res === 'function') res(Boolean(result));
 }
 
-function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '確認', okClass = 'primary', theme = 'tasks' } = {}) {
+function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '確認', okClass = 'primary', theme = 'tasks', hideBack = false } = {}) {
   const modal = document.getElementById('confirmCatManageModal');
   const msgEl = document.getElementById('confirmCatManageMessage');
   const backBtn = document.getElementById('btnConfirmCatManageBack');
@@ -3021,11 +3823,22 @@ function openCatManageConfirm({ message, backLabel = '回管理頁', okLabel = '
   if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
   msgEl.textContent = message || '';
   backBtn.textContent = backLabel;
+  backBtn.classList.toggle('hidden', Boolean(hideBack));
   okBtn.textContent = okLabel;
   okBtn.className = `btn ${okClass}`;
   modal.classList.remove('hidden');
   return new Promise((resolve) => {
     catConfirmResolve = resolve;
+  });
+}
+
+function openNoticeModal(message, okLabel = '我知道了') {
+  return openCatManageConfirm({
+    message,
+    okLabel,
+    okClass: 'primary',
+    theme: 'tasks',
+    hideBack: true
   });
 }
 
@@ -4421,23 +5234,142 @@ function wireEvents() {
       title,
       notes: document.getElementById('detailNotes').value,
       categoryId: detailCatId,
+      parentSyncId: detailParentSyncId || null,
       scheduleType: detailSchedule.type,
       scheduledDate: detailSchedule.date,
       estimatedPomodoros: (estVal !== null && !Number.isNaN(estVal) && estVal >= 0) ? estVal : null,
-      repeatRule,
-      repeatInterval,
+      repeatRule: detailParentSyncId ? 'none' : repeatRule,
+      repeatInterval: detailParentSyncId ? 1 : repeatInterval,
       workMinutes,
       refCode: refCodeRaw || null
     };
   };
 
+  document.getElementById('btnToggleDetailParent')?.addEventListener('click', () => {
+    detailParentExpanded = !detailParentExpanded;
+    syncDetailParentCollapseUI();
+    if (detailParentExpanded) {
+      renderDetailParentList();
+    }
+  });
+  document.getElementById('detailParentSearch')?.addEventListener('input', () => {
+    renderDetailParentList();
+  });
+  document.getElementById('btnJumpToParentTask')?.addEventListener('click', async () => {
+    const pid = Number(document.getElementById('btnJumpToParentTask')?.dataset.parentTaskId);
+    if (!pid) return;
+    const ok = await requestCloseDetailDrawer();
+    if (!ok) return;
+    openDetailDrawer(pid);
+  });
+  document.getElementById('btnToggleDetailSubtasks')?.addEventListener('click', () => {
+    detailSubtasksExpanded = !detailSubtasksExpanded;
+    if (!detailSubtasksExpanded) {
+      detailLinkSubtaskOpen = false;
+    }
+    renderDetailSubtasksUI();
+  });
+  document.getElementById('btnToggleSubtaskSort')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    detailSubtaskSortDir = detailSubtaskSortDir === 'desc' ? 'asc' : 'desc';
+    try {
+      localStorage.setItem(SUBTASK_SORT_DIR_KEY, detailSubtaskSortDir);
+    } catch (_) {}
+    renderDetailSubtasksUI();
+  });
+  document.getElementById('btnToggleDetailSubtasksDone')?.addEventListener('click', () => {
+    detailSubtasksDoneExpanded = !detailSubtasksDoneExpanded;
+    renderDetailSubtasksUI();
+  });
+  document.getElementById('btnToggleLinkSubtask')?.addEventListener('click', async () => {
+    detailLinkSubtaskOpen = !detailLinkSubtaskOpen;
+    if (detailLinkSubtaskOpen && selectedTaskId !== null) {
+      const searchEl = document.getElementById('detailLinkSubtaskSearch');
+      if (searchEl) searchEl.value = '';
+      const parentTask = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
+      if (parentTask && parentTask.syncId) {
+        detailLinkSubtaskCandidates = await db.listLinkableSubtaskCandidates(parentTask.syncId);
+      } else {
+        detailLinkSubtaskCandidates = [];
+      }
+    }
+    renderDetailLinkSubtaskList();
+    if (detailLinkSubtaskOpen) {
+      document.getElementById('detailLinkSubtaskSearch')?.focus();
+    }
+  });
+  document.getElementById('detailLinkSubtaskSearch')?.addEventListener('input', () => {
+    renderDetailLinkSubtaskList();
+  });
+
+  document.getElementById('btnDetailSubtaskSchedule')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openSchedulePopover(e.currentTarget, detailSubtaskSchedule, (picked) => {
+      detailSubtaskSchedule = { type: picked.type, date: picked.date };
+      renderScheduleButton(document.getElementById('btnDetailSubtaskSchedule'), detailSubtaskSchedule);
+    });
+  });
+
+  const submitAddSubtask = async () => {
+    if (selectedTaskId === null || drawerMode !== 'edit' || detailActionBusy) return;
+    const parentTask = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
+    if (!parentTask || !parentTask.syncId || parentTask.parentSyncId) return;
+    const inputEl = document.getElementById('detailSubtaskTitleInput');
+    const subTitle = (inputEl?.value || '').trim();
+    if (!subTitle) {
+      showToast('請輸入子任務名稱');
+      inputEl?.focus();
+      return;
+    }
+    const inheritedRef = (document.getElementById('detailRefCode')?.value || '').trim() || null;
+    const defEstRaw = defaultEstInputStr();
+    const defEst = defEstRaw !== '' ? Number(defEstRaw) : null;
+    detailActionBusy = true;
+    try {
+      const created = await db.createTask({
+        title: subTitle,
+        notes: '',
+        categoryId: detailCatId ?? parentTask.categoryId ?? null,
+        parentSyncId: parentTask.syncId,
+        scheduleType: detailSubtaskSchedule.type,
+        scheduledDate: detailSubtaskSchedule.date,
+        estimatedPomodoros: (defEst !== null && !Number.isNaN(defEst) && defEst >= 0) ? defEst : null,
+        repeatRule: 'none',
+        repeatInterval: 1,
+        workMinutes: null,
+        refCode: inheritedRef
+      });
+      if (inputEl) inputEl.value = '';
+      await Promise.all([
+        loadDetailFamily(selectedTaskId, parentTask.syncId),
+        refreshTasks()
+      ]);
+      showToast(`已新增子任務「${created.title}」`, { duration: 2200 });
+    } catch (err) {
+      showToast(String(err.message || err));
+    } finally {
+      detailActionBusy = false;
+    }
+  };
+  document.getElementById('btnAddSubtask')?.addEventListener('click', submitAddSubtask);
+  document.getElementById('detailSubtaskTitleInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitAddSubtask();
+    }
+  });
+
   document.getElementById('btnSaveAsNewTask').addEventListener('click', () => {
     if (detailActionBusy) return;
     selectedTaskId = null;
+    detailCurrentChildren = [];
+    detailCurrentFamilySummary = null;
     applyDrawerModeUI('copy', null, { title: '另存新任務', saveLabel: '新增任務', saveAs: true });
     document.getElementById('detailCompleted').checked = false;
     renderDetailCompletedAt(null);
     document.getElementById('manualLogForm').classList.add('hidden');
+    renderDetailSubtasksUI();
+    syncDetailParentCollapseUI();
     detailInitialSnapshot = captureTaskDetailSnapshot();
     showToast('已切換為另存草稿，可修改後儲存');
   });
@@ -4469,12 +5401,13 @@ function wireEvents() {
     }
 
     if (selectedTaskId === null) return;
-    const origTask = findLoadedTask(selectedTaskId);
+    const origTask = findLoadedTask(selectedTaskId) || (await db.getTask(selectedTaskId));
     const prevSnapshot = origTask ? {
       id: origTask.id,
       title: origTask.title,
       notes: origTask.notes || '',
       categoryId: origTask.categoryId || null,
+      parentSyncId: origTask.parentSyncId || null,
       scheduleType: origTask.scheduleType || (origTask.scheduledDate ? 'day' : 'none'),
       scheduledDate: origTask.scheduledDate || null,
       estimatedPomodoros: origTask.estimatedPomodoros ?? null,
@@ -4496,30 +5429,39 @@ function wireEvents() {
       closeDetailDrawer();
       await refreshTasks();
 
-      const spawnedMsg = (updated && updated._spawnedTask)
-        ? `，並自動建立下次任務（${formatScheduleLabel(updated._spawnedTask.scheduleType, updated._spawnedTask.scheduledDate)}）`
-        : '';
-      if (prevSnapshot) {
-        showToast(`已儲存任務變更${spawnedMsg}`, {
-          duration: 5000,
-          actions: [
-            {
-              label: '復原另存',
-              onClick: async () => {
-                const restored = await db.updateTask(prevSnapshot);
-                await timer.syncActiveTaskAfterEdit(restored);
-                await refreshTasks();
-                openCopyDraftDrawer(formInput, { keepAll: true });
-                showToast('已復原原任務，請確認複製內容後按儲存', { duration: 3000 });
-              }
-            }
-          ]
-        });
+      if (updated && updated._allSubtasksCompletedParentTitle) {
+        showToast(`「${updated._allSubtasksCompletedParentTitle}」子任務已全數完成`, { duration: 3500 });
       } else {
-        showToast(`已儲存任務變更${spawnedMsg}`, { duration: spawnedMsg ? 3500 : 5000 });
+        const spawnedMsg = (updated && updated._spawnedTask)
+          ? `，並自動建立下次任務（${formatScheduleLabel(updated._spawnedTask.scheduleType, updated._spawnedTask.scheduledDate)}）`
+          : '';
+        if (prevSnapshot) {
+          showToast(`已儲存任務變更${spawnedMsg}`, {
+            duration: 5000,
+            actions: [
+              {
+                label: '復原另存',
+                onClick: async () => {
+                  const restored = await db.updateTask(prevSnapshot);
+                  await timer.syncActiveTaskAfterEdit(restored);
+                  await refreshTasks();
+                  openCopyDraftDrawer(formInput, { keepAll: true });
+                  showToast('已復原原任務，請確認複製內容後按儲存', { duration: 3000 });
+                }
+              }
+            ]
+          });
+        } else {
+          showToast(`已儲存任務變更${spawnedMsg}`, { duration: spawnedMsg ? 3500 : 5000 });
+        }
       }
     } catch (err) {
-      showToast(String(err.message || err));
+      const msg = String(err.message || err);
+      if (msg === '尚有未完成的子任務') {
+        await openNoticeModal(msg);
+      } else {
+        showToast(msg);
+      }
     } finally {
       detailActionBusy = false;
     }
@@ -4600,9 +5542,14 @@ function wireEvents() {
     if (typeof action === 'function') await action();
   });
 
-  document.getElementById('detailCompleted')?.addEventListener('change', (e) => {
+  document.getElementById('detailCompleted')?.addEventListener('change', async (e) => {
     const cb = e.target;
     if (drawerMode !== 'edit' || selectedTaskId === null) return;
+    if (cb.checked && detailCurrentChildren.some((c) => !c.isCompleted)) {
+      cb.checked = false;
+      await openNoticeModal('尚有未完成的子任務');
+      return;
+    }
     const task = findLoadedTask(selectedTaskId);
     if (!cb.checked && task && task.isCompleted) {
       cb.checked = true;
@@ -4640,12 +5587,16 @@ function wireEvents() {
   delBtn.addEventListener('click', async () => {
     if (selectedTaskId === null || detailActionBusy) return;
     const delId = selectedTaskId;
-    const task = findLoadedTask(delId);
+    const task = findLoadedTask(delId) || (await db.getTask(delId));
+    const subCount = detailCurrentChildren.length;
     blurActiveInside(document.getElementById('detailDrawer'));
-    const ok = await openCatManageConfirm({
-      message: task
+    const confirmMsg = subCount > 0
+      ? `確定要刪除母任務「${task ? task.title : ''}」嗎？旗下的 ${subCount} 筆子任務將自動轉為獨立任務（保留歷史紀錄）。`
+      : (task
         ? `確定要刪除任務「${task.title}」嗎？刪除後將無法復原。`
-        : '確定要刪除此任務嗎？刪除後將無法復原。',
+        : '確定要刪除此任務嗎？刪除後將無法復原。');
+    const ok = await openCatManageConfirm({
+      message: confirmMsg,
       backLabel: '取消',
       okLabel: '確認刪除',
       okClass: 'danger',
@@ -4654,11 +5605,15 @@ function wireEvents() {
     if (!ok || selectedTaskId !== delId || detailActionBusy) return;
     detailActionBusy = true;
     try {
-      await db.deleteTask(delId);
+      const delRes = await db.deleteTask(delId);
       await timer.handleTaskDeleted(delId);
       closeDetailDrawer();
       await refreshTasks();
-      showToast('已刪除任務');
+      if (delRes && delRes.promotedChildrenCount > 0) {
+        showToast(`已刪除母任務，${delRes.promotedChildrenCount} 筆子任務已轉為獨立任務`);
+      } else {
+        showToast('已刪除任務');
+      }
     } catch (err) {
       showToast(String(err.message || err));
     } finally {

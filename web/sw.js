@@ -1,9 +1,9 @@
-const CACHE_NAME = 'ptw-app-shell-v103';
+const CACHE_NAME = 'ptw-app-shell-v108';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=103',
-  './css/app.css?v=103',
+  './manifest.webmanifest?v=108',
+  './css/app.css?v=108',
   './js/storage-idb.js',
   './js/color-picker.js',
   './js/date-range-picker.js',
@@ -17,11 +17,11 @@ const APP_SHELL_ASSETS = [
   './js/mobile-bridge.js',
   './js/timer-engine.js',
   './js/sync-client.js',
-  './js/app.js?v=103',
-  './icons/favicon.svg?v=103',
-  './icons/icon-192.png?v=103',
-  './icons/icon-512.png?v=103',
-  './icons/apple-touch-icon.png?v=103'
+  './js/app.js?v=108',
+  './icons/favicon.svg?v=108',
+  './icons/icon-192.png?v=108',
+  './icons/icon-512.png?v=108',
+  './icons/apple-touch-icon.png?v=108'
 ];
 
 self.addEventListener('install', (event) => {

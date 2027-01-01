@@ -849,19 +849,255 @@ export async function saveCategoriesBatch(draftList) {
 
 // ---------- Tasks ----------
 
+export function checkParentCompletionGuard(task, allActiveTasks) {
+  if (!task || !task.syncId) {
+    return { blocked: false, incompleteCount: 0, message: '' };
+  }
+  const incompleteCount = (allActiveTasks || []).filter(
+    (t) => t && !t.deletedAt && t.parentSyncId === task.syncId && !t.isCompleted
+  ).length;
+  return {
+    blocked: incompleteCount > 0,
+    incompleteCount,
+    message: incompleteCount > 0 ? '尚有未完成的子任務' : ''
+  };
+}
+
+export function checkParentAssignmentValid(taskSyncId, targetParentSyncId, allActiveTasks) {
+  const cleanParent = targetParentSyncId ? String(targetParentSyncId).trim() : null;
+  if (!cleanParent) return { valid: true, parentSyncId: null, message: '' };
+  if (taskSyncId && cleanParent === taskSyncId) {
+    return { valid: false, parentSyncId: null, message: '任務不可指定自己為母任務' };
+  }
+  const active = (allActiveTasks || []).filter((t) => t && !t.deletedAt);
+  const parent = active.find((t) => t.syncId === cleanParent);
+  if (!parent) {
+    return { valid: false, parentSyncId: null, message: '找不到指定的母任務' };
+  }
+  if (parent.parentSyncId) {
+    return { valid: false, parentSyncId: null, message: '僅支援兩層親子任務，子任務不可再作為母任務' };
+  }
+  if (taskSyncId && active.some((t) => t.parentSyncId === taskSyncId)) {
+    return { valid: false, parentSyncId: null, message: '此任務已有子任務，不可再設為其他任務的子任務' };
+  }
+  return { valid: true, parentSyncId: cleanParent, message: '' };
+}
+
+export function computeChildDateSpan(children) {
+  const dates = (children || [])
+    .filter((c) => c && !c.deletedAt && c.scheduleType === 'day' && c.scheduledDate)
+    .map((c) => String(c.scheduledDate).slice(0, 10))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort();
+  if (!dates.length) return { minDate: null, maxDate: null, label: '' };
+  const minDate = dates[0];
+  const maxDate = dates[dates.length - 1];
+  const fmt = (ymd, showYear) => {
+    const parts = ymd.split('-');
+    return showYear ? `${parts[0].slice(2)}/${parts[1]}/${parts[2]}` : `${parts[1]}/${parts[2]}`;
+  };
+  const sameYear = minDate.slice(0, 4) === maxDate.slice(0, 4);
+  const label = minDate === maxDate
+    ? fmt(minDate, false)
+    : `${fmt(minDate, !sameYear)}–${fmt(maxDate, !sameYear)}`;
+  return { minDate, maxDate, label };
+}
+
+export function computeSubtasksSummary(children, sessions, dayStartHour = 0) {
+  const activeChildren = (children || []).filter((c) => c && !c.deletedAt);
+  const total = activeChildren.length;
+  const completed = activeChildren.filter((c) => c.isCompleted).length;
+  const childIdSet = new Set(activeChildren.map((c) => c.id).filter((id) => id != null));
+  const childSyncSet = new Set(activeChildren.map((c) => c.syncId).filter(Boolean));
+  let totalPomodoros = 0;
+  let totalWorkSecs = 0;
+  let totalManualSecs = 0;
+  const activeDaySet = new Set();
+
+  for (const s of (sessions || [])) {
+    if (!s || s.deletedAt) continue;
+    const match = (s.taskId != null && childIdSet.has(s.taskId))
+      || (s.taskSyncId && childSyncSet.has(s.taskSyncId));
+    if (!match) continue;
+    if (s.phase === 'work') {
+      totalPomodoros += 1;
+      totalWorkSecs += Math.max(0, Number(s.durationSeconds) || 0);
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, dayStartHour);
+      if (ld) activeDaySet.add(ld);
+    } else if (s.phase === 'work_partial') {
+      totalWorkSecs += Math.max(0, Number(s.durationSeconds) || 0);
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, dayStartHour);
+      if (ld) activeDaySet.add(ld);
+    } else if (s.phase === 'manual') {
+      totalManualSecs += Math.max(0, Number(s.durationSeconds) || 0);
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, dayStartHour);
+      if (ld) activeDaySet.add(ld);
+    }
+  }
+
+  return {
+    total,
+    completed,
+    totalPomodoros,
+    totalFocusMinutes: Math.floor(totalWorkSecs / 60),
+    totalManualMinutes: Math.floor((totalManualSecs + 30) / 60),
+    totalWorkMinutes: Math.floor((totalWorkSecs + totalManualSecs + 30) / 60),
+    activeDaysCount: activeDaySet.size,
+    dateSpan: computeChildDateSpan(activeChildren)
+  };
+}
+
+export function sortDetailSubtasks(children, direction = 'asc') {
+  const dir = direction === 'desc' ? -1 : 1;
+  return [...(children || [])].sort((a, b) => {
+    if (Boolean(a.isCompleted) !== Boolean(b.isCompleted)) return a.isCompleted ? 1 : -1;
+    const da = a.scheduledDate ? String(a.scheduledDate) : '';
+    const db = b.scheduledDate ? String(b.scheduledDate) : '';
+    if (da && db) {
+      const cmp = da.localeCompare(db) * dir;
+      if (cmp !== 0) return cmp;
+    } else if (da && !db) {
+      return -1;
+    } else if (!da && db) {
+      return 1;
+    }
+    if ((a.sortOrder || 0) !== (b.sortOrder || 0)) return ((a.sortOrder || 0) - (b.sortOrder || 0)) * dir;
+    return ((a.id || 0) - (b.id || 0)) * dir;
+  });
+}
+
+function sortTasksCanonical(list) {
+  return list.sort((a, b) => {
+    if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+    if (a.scheduledDate && b.scheduledDate) {
+      const cmp = a.scheduledDate.localeCompare(b.scheduledDate);
+      if (cmp !== 0) return cmp;
+    } else if (a.scheduledDate && !b.scheduledDate) {
+      return -1;
+    } else if (!a.scheduledDate && b.scheduledDate) {
+      return 1;
+    }
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.id - b.id;
+  });
+}
+
+async function checkAllSiblingsCompletedParentTitle(parentSyncId) {
+  if (!parentSyncId) return null;
+  const allTasks = await getAllFromStore('tasks');
+  const active = allTasks.filter((t) => !t.deletedAt);
+  const parent = active.find((t) => t.syncId === parentSyncId);
+  if (!parent || parent.isCompleted) return null;
+  const children = active.filter((t) => t.parentSyncId === parentSyncId);
+  if (children.length > 0 && children.every((c) => c.isCompleted)) {
+    return parent.title;
+  }
+  return null;
+}
+
 export async function getTask(id) {
   if (id === null || id === undefined) return null;
   const t = await getById('tasks', id);
   return t && !t.deletedAt ? t : null;
 }
 
+export async function listTopLevelParentCandidates(excludeSyncId = null) {
+  const allTasks = await getAllFromStore('tasks');
+  return allTasks
+    .filter((t) => !t.deletedAt && !t.parentSyncId && t.syncId !== excludeSyncId)
+    .sort((a, b) => {
+      if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+      const ua = String(a.updatedAt || a.createdAt || '');
+      const ub = String(b.updatedAt || b.createdAt || '');
+      if (ua !== ub) return ub.localeCompare(ua);
+      return b.id - a.id;
+    });
+}
+
+export async function listLinkableSubtaskCandidates(parentSyncId) {
+  if (!parentSyncId) return [];
+  const allTasks = await getAllFromStore('tasks');
+  const active = allTasks.filter((t) => !t.deletedAt);
+  const parentsWithChildren = new Set(
+    active.filter((t) => t.parentSyncId).map((t) => t.parentSyncId)
+  );
+  return active
+    .filter((t) =>
+      t.syncId !== parentSyncId &&
+      !t.parentSyncId &&
+      !(t.syncId && parentsWithChildren.has(t.syncId))
+    )
+    .sort((a, b) => {
+      if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+      const ua = String(a.updatedAt || a.createdAt || '');
+      const ub = String(b.updatedAt || b.createdAt || '');
+      if (ua !== ub) return ub.localeCompare(ua);
+      return b.id - a.id;
+    });
+}
+
+export async function setTaskParent(taskId, targetParentSyncId) {
+  const existing = await getTask(taskId);
+  if (!existing) throw new Error('找不到指定的任務');
+  const allTasks = await getAllFromStore('tasks');
+  const activeTasks = allTasks.filter((t) => !t.deletedAt);
+  const parentCheck = checkParentAssignmentValid(existing.syncId, targetParentSyncId ?? null, activeTasks);
+  if (!parentCheck.valid) throw new Error(parentCheck.message);
+  const nextParentSyncId = parentCheck.parentSyncId;
+
+  const now = formatDateTime();
+  const updated = {
+    ...existing,
+    parentSyncId: nextParentSyncId,
+    repeatRule: nextParentSyncId ? 'none' : existing.repeatRule,
+    repeatInterval: nextParentSyncId ? 1 : existing.repeatInterval,
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  tx.objectStore('tasks').put(updated);
+  await txDone(tx);
+  notifyLocalMutation('task');
+  return updated;
+}
+
+export async function getTaskFamilyDetail(taskId, dayStartHour = 0) {
+  const [allTasks, allSessions] = await Promise.all([
+    getAllFromStore('tasks'),
+    getAllFromStore('sessions')
+  ]);
+  const active = allTasks.filter((t) => !t.deletedAt);
+  const task = active.find((t) => t.id === taskId) || null;
+  if (!task) {
+    return { parent: null, children: [], summary: computeSubtasksSummary([], [], dayStartHour) };
+  }
+  const parent = task.parentSyncId
+    ? (active.find((t) => t.syncId === task.parentSyncId) || null)
+    : null;
+  const children = sortTasksCanonical(
+    active.filter((t) => t.parentSyncId && t.parentSyncId === task.syncId)
+  );
+  const summary = computeSubtasksSummary(children, allSessions, dayStartHour);
+  return { parent, children, summary };
+}
+
 export async function createTask(input) {
   const title = String(input.title || '').trim();
   if (!title) throw new Error('任務名稱不可空白');
 
+  const allTasks = await getAllFromStore('tasks');
+  const activeTasks = allTasks.filter((t) => !t.deletedAt);
+  const parentCheck = checkParentAssignmentValid(null, input.parentSyncId ?? null, activeTasks);
+  if (!parentCheck.valid) throw new Error(parentCheck.message);
+  const parentSyncId = parentCheck.parentSyncId;
+
   const now = formatDateTime();
   const { scheduleType, scheduledDate } = normalizeSchedule(input.scheduleType, input.scheduledDate);
-  const { repeatRule, repeatInterval } = normalizeRepeat(input.repeatRule, input.repeatInterval);
+  const normRepeat = parentSyncId
+    ? { repeatRule: 'none', repeatInterval: 1 }
+    : normalizeRepeat(input.repeatRule, input.repeatInterval);
+  const { repeatRule, repeatInterval } = normRepeat;
   const est = (input.estimatedPomodoros !== null && input.estimatedPomodoros !== undefined && Number(input.estimatedPomodoros) >= 0)
     ? Math.round(Number(input.estimatedPomodoros))
     : null;
@@ -879,7 +1115,6 @@ export async function createTask(input) {
     if (cat && !cat.deletedAt) categorySyncId = cat.syncId || null;
   }
 
-  const allTasks = await getAllFromStore('tasks');
   const nextOrder = allTasks.reduce((acc, t) => Math.max(acc, t.sortOrder || 0), 0) + 1;
 
   const rec = {
@@ -888,6 +1123,7 @@ export async function createTask(input) {
     notes,
     categoryId,
     categorySyncId,
+    parentSyncId,
     scheduleType,
     scheduledDate,
     estimatedPomodoros: est,
@@ -960,12 +1196,31 @@ export async function updateTask(input) {
   const existing = await getTask(input.id);
   if (!existing) throw new Error('找不到指定的任務');
 
+  const allTasks = await getAllFromStore('tasks');
+  const activeTasks = allTasks.filter((t) => !t.deletedAt);
+
+  const requestedParentSyncId = input.parentSyncId !== undefined
+    ? (input.parentSyncId || null)
+    : (existing.parentSyncId || null);
+  const parentCheck = checkParentAssignmentValid(existing.syncId, requestedParentSyncId, activeTasks);
+  if (!parentCheck.valid) throw new Error(parentCheck.message);
+  const parentSyncId = parentCheck.parentSyncId;
+
+  const isCompleted = Boolean(input.isCompleted);
+  if (isCompleted) {
+    const guard = checkParentCompletionGuard(existing, activeTasks);
+    if (guard.blocked) throw new Error(guard.message);
+  }
+
   const now = formatDateTime();
   const { scheduleType, scheduledDate } = normalizeSchedule(input.scheduleType, input.scheduledDate);
-  const { repeatRule, repeatInterval } = normalizeRepeat(
-    input.repeatRule ?? existing.repeatRule,
-    input.repeatInterval ?? existing.repeatInterval
-  );
+  const normRepeat = parentSyncId
+    ? { repeatRule: 'none', repeatInterval: 1 }
+    : normalizeRepeat(
+      input.repeatRule ?? existing.repeatRule,
+      input.repeatInterval ?? existing.repeatInterval
+    );
+  const { repeatRule, repeatInterval } = normRepeat;
   const est = (input.estimatedPomodoros !== null && input.estimatedPomodoros !== undefined && Number(input.estimatedPomodoros) >= 0)
     ? Math.round(Number(input.estimatedPomodoros))
     : null;
@@ -974,7 +1229,6 @@ export async function updateTask(input) {
     ? clamp(Math.round(Number(input.workMinutes)), 1, maxWm)
     : null;
   const refCode = normalizeRefCode(input.refCode);
-  const isCompleted = Boolean(input.isCompleted);
   const completedAt = isCompleted ? (existing.completedAt || now) : null;
 
   const categoryId = input.categoryId ? Number(input.categoryId) : null;
@@ -990,6 +1244,7 @@ export async function updateTask(input) {
     notes: typeof input.notes === 'string' ? input.notes : existing.notes,
     categoryId,
     categorySyncId,
+    parentSyncId,
     scheduleType,
     scheduledDate,
     estimatedPomodoros: est,
@@ -1008,12 +1263,17 @@ export async function updateTask(input) {
   await txDone(tx);
 
   let spawned = null;
+  let allDoneParentTitle = null;
   if (!existing.isCompleted && isCompleted) {
     spawned = await spawnNextRoutineIfNeeded(input.id);
+    if (parentSyncId) {
+      allDoneParentTitle = await checkAllSiblingsCompletedParentTitle(parentSyncId);
+    }
   }
   notifyLocalMutation('task');
   const res = await getTask(input.id);
   if (res && spawned) res._spawnedTask = spawned;
+  if (res && allDoneParentTitle) res._allSubtasksCompletedParentTitle = allDoneParentTitle;
   return res;
 }
 
@@ -1043,6 +1303,11 @@ export async function toggleTaskCompleted(id) {
   if (!existing) throw new Error('找不到指定的任務');
 
   const newDone = !existing.isCompleted;
+  if (newDone) {
+    const allTasks = await getAllFromStore('tasks');
+    const guard = checkParentCompletionGuard(existing, allTasks.filter((t) => !t.deletedAt));
+    if (guard.blocked) throw new Error(guard.message);
+  }
   const now = formatDateTime();
   const updated = {
     ...existing,
@@ -1057,18 +1322,29 @@ export async function toggleTaskCompleted(id) {
   await txDone(tx);
 
   let spawned = null;
+  let allDoneParentTitle = null;
   if (newDone) {
     spawned = await spawnNextRoutineIfNeeded(id);
+    if (existing.parentSyncId) {
+      allDoneParentTitle = await checkAllSiblingsCompletedParentTitle(existing.parentSyncId);
+    }
   }
   notifyLocalMutation('task');
   const res = await getTask(id);
   if (res && spawned) res._spawnedTask = spawned;
+  if (res && allDoneParentTitle) res._allSubtasksCompletedParentTitle = allDoneParentTitle;
   return res;
 }
 
 export async function markTaskCompleted(id, completedAt) {
   const existing = await getTask(id);
   if (!existing) return null;
+
+  const allTasks = await getAllFromStore('tasks');
+  const guard = checkParentCompletionGuard(existing, allTasks.filter((t) => !t.deletedAt));
+  if (guard.blocked) {
+    return { ...existing, _blockedByIncompleteChildren: true };
+  }
 
   const ts = completedAt || formatDateTime();
   const updated = {
@@ -1084,9 +1360,13 @@ export async function markTaskCompleted(id, completedAt) {
   await txDone(tx);
 
   const spawned = await spawnNextRoutineIfNeeded(id);
+  const allDoneParentTitle = existing.parentSyncId
+    ? await checkAllSiblingsCompletedParentTitle(existing.parentSyncId)
+    : null;
   notifyLocalMutation('task');
   const res = await getTask(id);
   if (res && spawned) res._spawnedTask = spawned;
+  if (res && allDoneParentTitle) res._allSubtasksCompletedParentTitle = allDoneParentTitle;
   return res;
 }
 
@@ -1096,13 +1376,26 @@ export async function deleteTask(id) {
   const tx = db.transaction('tasks', 'readwrite');
   const store = tx.objectStore('tasks');
   const existing = await reqToPromise(store.get(id));
+  let promotedChildrenCount = 0;
   if (existing && !existing.deletedAt) {
     existing.deletedAt = now;
     existing.updatedAt = now;
     store.put(existing);
+    if (existing.syncId) {
+      const allTasks = await reqToPromise(store.getAll());
+      for (const child of allTasks) {
+        if (!child.deletedAt && child.parentSyncId === existing.syncId) {
+          child.parentSyncId = null;
+          child.updatedAt = now;
+          store.put(child);
+          promotedChildrenCount += 1;
+        }
+      }
+    }
   }
   await txDone(tx);
   notifyLocalMutation('task');
+  return { promotedChildrenCount };
 }
 
 export async function findNextIncompleteTask(excludeId, scheduledDate, dayStartHour = 0) {
@@ -1611,18 +1904,33 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate) || (b.id - a.id));
   }
 
-  // Unassigned weekly/monthly counts in daily view
+  // Unassigned weekly/monthly counts in daily view (dedup child tasks whose parent is also pending in same bucket)
   let weekUnassignedCount = 0;
   let monthUnassignedCount = 0;
   if (!isCustomDateRange && q.range === 'daily') {
+    const pendingWeekParentSyncs = new Set();
+    const pendingMonthParentSyncs = new Set();
+    for (const t of baseTasks) {
+      if (t.isCompleted || t.parentSyncId || !t.syncId) continue;
+      if (t.scheduleType === 'week' && t.scheduledDate === weekStart) {
+        pendingWeekParentSyncs.add(t.syncId);
+      } else if (
+        (t.scheduleType === 'month' && t.scheduledDate === monthKey) ||
+        (t.scheduleType === 'week' && t.scheduledDate && t.scheduledDate >= monthWeekMin && t.scheduledDate <= monthEnd && t.scheduledDate !== weekStart)
+      ) {
+        pendingMonthParentSyncs.add(t.syncId);
+      }
+    }
     for (const t of baseTasks) {
       if (t.isCompleted) continue;
       if (t.scheduleType === 'week' && t.scheduledDate === weekStart) {
+        if (t.parentSyncId && pendingWeekParentSyncs.has(t.parentSyncId)) continue;
         weekUnassignedCount += 1;
       } else if (
         (t.scheduleType === 'month' && t.scheduledDate === monthKey) ||
         (t.scheduleType === 'week' && t.scheduledDate && t.scheduledDate >= monthWeekMin && t.scheduledDate <= monthEnd && t.scheduledDate !== weekStart)
       ) {
+        if (t.parentSyncId && pendingMonthParentSyncs.has(t.parentSyncId)) continue;
         monthUnassignedCount += 1;
       }
     }
@@ -1735,6 +2043,41 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
       }));
   }
 
+  // Build family lookup metadata (zero impact on KPI / session totals)
+  const activeVisibleTasks = allTasksRaw.filter(
+    (t) => !t.deletedAt && !(t.categoryId != null && hiddenCatIds.has(t.categoryId))
+  );
+  const activeVisibleBySyncId = new Map();
+  const childrenByParentSyncId = new Map();
+  for (const t of activeVisibleTasks) {
+    if (t.syncId) activeVisibleBySyncId.set(t.syncId, t);
+    if (t.parentSyncId) {
+      if (!childrenByParentSyncId.has(t.parentSyncId)) {
+        childrenByParentSyncId.set(t.parentSyncId, []);
+      }
+      childrenByParentSyncId.get(t.parentSyncId).push(t);
+    }
+  }
+  const familyParentsBySyncId = {};
+  const familyChildrenByParentSyncId = {};
+  const relevantParentSyncIds = new Set();
+  for (const list of [tasks, overdueTasks, workedOtherTasks]) {
+    for (const t of list) {
+      if (t.parentSyncId) relevantParentSyncIds.add(t.parentSyncId);
+      if (t.syncId && childrenByParentSyncId.has(t.syncId)) relevantParentSyncIds.add(t.syncId);
+    }
+  }
+  for (const psid of relevantParentSyncIds) {
+    const parent = activeVisibleBySyncId.get(psid);
+    if (parent) {
+      familyParentsBySyncId[psid] = parent;
+    }
+    const kids = childrenByParentSyncId.get(psid);
+    if (kids && kids.length > 0) {
+      familyChildrenByParentSyncId[psid] = sortTasksCanonical([...kids]);
+    }
+  }
+
   return {
     isCustomDateRange,
     rangeStart,
@@ -1742,6 +2085,8 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
     tasks,
     workedOtherTasks,
     overdueTasks,
+    familyParentsBySyncId,
+    familyChildrenByParentSyncId,
     monthSummaries,
     rangeCounts,
     totalPomodorosInRange,
@@ -1779,28 +2124,32 @@ export async function buildExportBundle() {
     parentId: c.parentSyncId ? (catIdBySyncId.get(c.parentSyncId) ?? null) : null
   }));
 
-  const tasks = allTasks
+  const activeTasksForExport = allTasks
     .filter((t) => !t.deletedAt)
-    .sort((a, b) => a.id - b.id)
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      notes: t.notes || '',
-      categoryId: t.categoryId ?? null,
-      scheduleType: t.scheduleType || (t.scheduledDate ? 'day' : 'none'),
-      scheduledDate: t.scheduledDate ?? null,
-      estimatedPomodoros: t.estimatedPomodoros ?? null,
-      completedPomodoros: t.completedPomodoros || 0,
-      isCompleted: Boolean(t.isCompleted),
-      completedAt: t.completedAt ?? null,
-      sortOrder: t.sortOrder || 0,
-      repeatRule: t.repeatRule || 'none',
-      repeatInterval: t.repeatInterval || 1,
-      workMinutes: t.workMinutes ?? null,
-      refCode: t.refCode ?? null,
-      createdAt: t.createdAt,
-      updatedAt: t.updatedAt
-    }));
+    .sort((a, b) => a.id - b.id);
+  const taskIdBySyncId = new Map(activeTasksForExport.map((t) => [t.syncId, t.id]));
+  const tasks = activeTasksForExport.map((t) => ({
+    id: t.id,
+    syncId: t.syncId,
+    title: t.title,
+    notes: t.notes || '',
+    categoryId: t.categoryId ?? null,
+    parentSyncId: t.parentSyncId || null,
+    parentId: t.parentSyncId ? (taskIdBySyncId.get(t.parentSyncId) ?? null) : null,
+    scheduleType: t.scheduleType || (t.scheduledDate ? 'day' : 'none'),
+    scheduledDate: t.scheduledDate ?? null,
+    estimatedPomodoros: t.estimatedPomodoros ?? null,
+    completedPomodoros: t.completedPomodoros || 0,
+    isCompleted: Boolean(t.isCompleted),
+    completedAt: t.completedAt ?? null,
+    sortOrder: t.sortOrder || 0,
+    repeatRule: t.repeatRule || 'none',
+    repeatInterval: t.repeatInterval || 1,
+    workMinutes: t.workMinutes ?? null,
+    refCode: t.refCode ?? null,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt
+  }));
 
   const sessions = allSessions
     .filter((s) => !s.deletedAt)
@@ -1898,10 +2247,16 @@ export async function buildCsvExport() {
     }
   }
 
+  const parentTitleBySyncId = new Map(bundle.tasks.map((t) => [t.syncId, t.title]));
+  const parentTitleById = new Map(bundle.tasks.map((t) => [t.id, t.title]));
+
   let out = '\uFEFF';
-  out += 'ID,任務名稱,分類,編號/單號,排定日期,狀態,已完成番茄數,預估番茄數,專注總時長(分鐘),休息總時長(分鐘),補記耗時(分鐘),建立時間,完成時間,備註\r\n';
+  out += 'ID,任務名稱,所屬母任務,分類,編號/單號,排定日期,狀態,已完成番茄數,預估番茄數,專注總時長(分鐘),休息總時長(分鐘),補記耗時(分鐘),建立時間,完成時間,備註\r\n';
 
   for (const t of bundle.tasks) {
+    const parentTitle = (t.parentSyncId && parentTitleBySyncId.get(t.parentSyncId))
+      || (t.parentId != null && parentTitleById.get(t.parentId))
+      || '';
     const catName = (t.categoryId != null && catMap.get(t.categoryId)) || '未分類';
     const refCode = t.refCode || '';
     const status = t.isCompleted ? '已完成' : '進行中';
@@ -1921,6 +2276,7 @@ export async function buildCsvExport() {
     const row = [
       String(t.id),
       csvEscape(t.title),
+      csvEscape(parentTitle),
       csvEscape(catName),
       csvEscape(refCode),
       csvEscape(sched),
@@ -2044,13 +2400,15 @@ export async function importBundle(bundle, mode = 'merge', opts = {}) {
     }
   }
 
-  // 2. Tasks
+  // 2. Tasks (two-pass so parentSyncId / parentId maps cleanly)
+  const importedTaskEntries = [];
   for (const t of inTasks) {
     const mappedCat = t.categoryId != null ? catIdMap.get(t.categoryId) : null;
     const sig = `${t.title || ''}\u0000${t.scheduledDate || ''}\u0000${t.createdAt || ''}`;
     const found = mode === 'merge' ? taskSigMap.get(sig) : null;
     if (found) {
       taskIdMap.set(t.id, { id: found.id, syncId: found.syncId });
+      importedTaskEntries.push({ raw: t, stored: found, isNew: false });
     } else {
       const { scheduleType, scheduledDate } = normalizeSchedule(t.scheduleType, t.scheduledDate);
       const { repeatRule, repeatInterval } = normalizeRepeat(t.repeatRule, t.repeatInterval);
@@ -2068,6 +2426,7 @@ export async function importBundle(bundle, mode = 'merge', opts = {}) {
         notes: typeof t.notes === 'string' ? t.notes : '',
         categoryId: mappedCat ? mappedCat.id : null,
         categorySyncId: mappedCat ? mappedCat.syncId : null,
+        parentSyncId: null,
         scheduleType,
         scheduledDate,
         estimatedPomodoros: est,
@@ -2088,7 +2447,34 @@ export async function importBundle(bundle, mode = 'merge', opts = {}) {
       const full = { ...rec, id: newId };
       taskSigMap.set(sig, full);
       taskIdMap.set(t.id, { id: newId, syncId: rec.syncId });
+      importedTaskEntries.push({ raw: t, stored: full, isNew: true });
       tasksAdded += 1;
+    }
+  }
+
+  // Pass 2 for tasks: link parentSyncId safely (strict 2 levels)
+  const importedTaskSyncMap = new Map();
+  for (const e of importedTaskEntries) {
+    if (e.raw.syncId) importedTaskSyncMap.set(e.raw.syncId, e.stored.syncId);
+  }
+  const allKnownTasksBySync = new Map([...taskSigMap.values()].map((x) => [x.syncId, x]));
+  for (const e of importedTaskEntries) {
+    if (!e.isNew && e.stored.parentSyncId) continue;
+    let resolvedParentSyncId = null;
+    if (e.raw.parentId != null && taskIdMap.has(e.raw.parentId)) {
+      resolvedParentSyncId = taskIdMap.get(e.raw.parentId).syncId;
+    } else if (e.raw.parentSyncId) {
+      const mapped = importedTaskSyncMap.get(e.raw.parentSyncId) || e.raw.parentSyncId;
+      if (allKnownTasksBySync.has(mapped)) resolvedParentSyncId = mapped;
+    }
+    if (resolvedParentSyncId && resolvedParentSyncId !== e.stored.syncId) {
+      const targetParent = allKnownTasksBySync.get(resolvedParentSyncId);
+      if (targetParent && !targetParent.parentSyncId) {
+        e.stored.parentSyncId = resolvedParentSyncId;
+        e.stored.repeatRule = 'none';
+        e.stored.repeatInterval = 1;
+        taskStore.put(e.stored);
+      }
     }
   }
 
@@ -2301,6 +2687,7 @@ export async function collectLocalChangesSince(lastLocalSyncAt) {
       repeatGenerated: Boolean(t.repeatGenerated),
       workMinutes: t.workMinutes ?? null,
       refCode: t.refCode || null,
+      parentSyncId: t.parentSyncId || null,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
       deletedAt: t.deletedAt || null
@@ -2532,6 +2919,9 @@ export async function applyRemoteChanges(remote) {
           repeatGenerated: Boolean(rt.repeatGenerated),
           workMinutes: rt.workMinutes ?? null,
           refCode: rt.refCode || null,
+          parentSyncId: Object.prototype.hasOwnProperty.call(rt, 'parentSyncId')
+            ? (rt.parentSyncId && rt.parentSyncId !== rt.syncId ? rt.parentSyncId : null)
+            : (existing.parentSyncId || null),
           createdAt: rt.createdAt || existing.createdAt,
           updatedAt: rt.updatedAt,
           deletedAt: rt.deletedAt || null
@@ -2559,6 +2949,7 @@ export async function applyRemoteChanges(remote) {
         repeatGenerated: Boolean(rt.repeatGenerated),
         workMinutes: rt.workMinutes ?? null,
         refCode: rt.refCode || null,
+        parentSyncId: rt.parentSyncId && rt.parentSyncId !== rt.syncId ? rt.parentSyncId : null,
         createdAt: rt.createdAt || rt.updatedAt,
         updatedAt: rt.updatedAt,
         deletedAt: rt.deletedAt || null

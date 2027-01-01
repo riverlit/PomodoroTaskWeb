@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=103">
-  <link rel="icon" href="./icons/favicon.svg?v=103" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=103">
-  <link rel="stylesheet" href="./css/app.css?v=103">
+  <link rel="manifest" href="./manifest.webmanifest?v=108">
+  <link rel="icon" href="./icons/favicon.svg?v=108" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=108">
+  <link rel="stylesheet" href="./css/app.css?v=108">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -311,6 +311,23 @@
             </div>
           </div>
 
+          <div class="field filter-collapsible ledger-drawer-cat-collapsible" id="detailParentSection">
+            <button type="button" class="filter-collapse-head" id="btnToggleDetailParent" aria-expanded="false">
+              <span class="filter-section-label">所屬母任務</span>
+              <span class="filter-collapse-summary">
+                <span class="filter-collapse-chevron" aria-hidden="true">›</span>
+                <span class="filter-collapse-val" id="detailParentSummary">無（獨立任務）</span>
+              </span>
+            </button>
+            <div class="filter-collapse-body hidden" id="detailParentBody">
+              <div class="detail-parent-tools">
+                <input type="text" id="detailParentSearch" class="detail-parent-search" placeholder="搜尋母任務...">
+                <button type="button" id="btnJumpToParentTask" class="detail-parent-jump-btn hidden" title="開啟母任務詳情">開啟母任務 ›</button>
+              </div>
+              <div class="detail-parent-list" id="detailParentList"></div>
+            </div>
+          </div>
+
           <div class="field">
             <label>編號 / #標籤（選填）</label>
             <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 RM-123 #緊急 #前端">
@@ -351,6 +368,39 @@
           </div>
 
           <button type="button" class="btn work-btn" id="btnDetailStartPomo"><svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.52-.85l10.25 6.75a1 1 0 0 1 0 1.7L9.02 19.6a1 1 0 0 1-1.52-.85V5.25z"/></svg> 綁定並開始專注</button>
+
+          <div class="field hidden" id="detailSubtasksField">
+            <div class="subtasks-header-row">
+              <button type="button" class="subtasks-toggle-head" id="btnToggleDetailSubtasks" aria-expanded="false">
+                <span class="subtasks-toggle-chevron" id="detailSubtasksChevron" aria-hidden="true"></span>
+                <span>子任務</span>
+                <span class="detail-subtasks-count hidden" id="detailSubtasksCount"></span>
+              </button>
+              <button type="button" class="subtasks-sort-btn hidden" id="btnToggleSubtaskSort" title="切換子任務時間排序（未完成固定置頂）"></button>
+            </div>
+            <div class="session-summary detail-subtasks-summary-bar hidden" id="detailSubtasksSummaryBar"></div>
+            <div class="detail-subtasks-body hidden" id="detailSubtasksBody">
+              <div class="detail-subtasks-scroll hidden" id="detailSubtasksScroll">
+                <div class="detail-subtasks-list hidden" id="detailSubtasksList"></div>
+                <div class="detail-subtasks-done-wrap hidden" id="detailSubtasksDoneWrap">
+                  <button type="button" class="detail-subtasks-done-toggle" id="btnToggleDetailSubtasksDone" aria-expanded="false"></button>
+                  <div class="detail-subtasks-list detail-subtasks-done-list hidden" id="detailSubtasksDoneList"></div>
+                </div>
+              </div>
+              <div class="detail-subtask-add-row" id="detailSubtaskAddRow">
+                <input type="text" id="detailSubtaskTitleInput" placeholder="新增子任務名稱（繼承分類與 #標籤）...">
+                <button type="button" id="btnDetailSubtaskSchedule" class="schedule-trigger detail-subtask-sched-btn" title="子任務排定時間"></button>
+                <button type="button" id="btnAddSubtask" class="btn primary sm detail-subtask-add-btn" title="新增子任務" aria-label="新增子任務"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+              </div>
+              <div class="detail-subtask-link-bar">
+                <button type="button" class="filter-manage-link detail-subtask-link-trigger" id="btnToggleLinkSubtask">+ 關聯現有任務</button>
+              </div>
+              <div class="detail-link-subtask-box hidden" id="detailLinkSubtaskBox">
+                <input type="text" id="detailLinkSubtaskSearch" class="detail-parent-search" placeholder="搜尋獨立任務並點選關聯...">
+                <div class="detail-parent-list detail-link-subtask-list" id="detailLinkSubtaskList"></div>
+              </div>
+            </div>
+          </div>
 
           <div class="field" id="detailSessionsField">
             <div class="sessions-header-row">
@@ -1416,6 +1466,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=103"></script>
+  <script type="module" src="./js/app.js?v=108"></script>
 </body>
 </html>

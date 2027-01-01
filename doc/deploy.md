@@ -17,6 +17,10 @@
 >   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0002_ledger.sql"
 >   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0003_ledger_whitelist.sql"
 >   ```
+> * **Phase 7.1（兩層親子任務 `tasks.parent_sync_id`）**：
+>   ```powershell
+>   npx.cmd wrangler d1 execute pomodoro-task-web-db --remote --file="./migrations/0004_task_parent.sql"
+>   ```
 > *(全新資料庫直接套用最新版 `schema.sql` 即可，無須重複執行上述遷移。)*
 
 改完程式碼並測試確認後，在 `D:\seika\AI\Projects\PomodoroTaskWeb` 執行：

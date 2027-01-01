@@ -92,7 +92,7 @@ export async function onRequestPost(context) {
           `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
                   estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
                   sort_order, repeat_rule, repeat_interval, repeat_generated,
-                  work_minutes, ref_code, created_at, updated_at, deleted_at
+                  work_minutes, ref_code, parent_sync_id, created_at, updated_at, deleted_at
            FROM tasks
            WHERE user_id = ? AND server_updated_at > ?`
         ).bind(userId, lastSyncAt),
@@ -113,7 +113,7 @@ export async function onRequestPost(context) {
           `SELECT sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
                   estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
                   sort_order, repeat_rule, repeat_interval, repeat_generated,
-                  work_minutes, ref_code, created_at, updated_at, deleted_at
+                  work_minutes, ref_code, parent_sync_id, created_at, updated_at, deleted_at
            FROM tasks
            WHERE user_id = ?`
         ).bind(userId),
@@ -219,14 +219,18 @@ export async function onRequestPost(context) {
     const updatedAt = cleanStr(t.updatedAt, 32).trim();
     if (!syncId || !updatedAt) continue;
 
+    const hasParentField = Object.prototype.hasOwnProperty.call(t, 'parentSyncId') ? 1 : 0;
+    const parentSyncId = hasParentField ? cleanNullableStr(t.parentSyncId, 64) : null;
+    const safeParentSyncId = parentSyncId && parentSyncId !== syncId ? parentSyncId : null;
+
     stmts.push(
       env.DB.prepare(
         `INSERT INTO tasks (
            user_id, sync_id, title, notes, category_sync_id, schedule_type, scheduled_date,
            estimated_pomodoros, completed_pomodoros, is_completed, completed_at,
            sort_order, repeat_rule, repeat_interval, repeat_generated,
-           work_minutes, ref_code, created_at, updated_at, deleted_at, server_updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           work_minutes, ref_code, parent_sync_id, created_at, updated_at, deleted_at, server_updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, sync_id) DO UPDATE SET
            title = excluded.title,
            notes = excluded.notes,
@@ -243,6 +247,7 @@ export async function onRequestPost(context) {
            repeat_generated = excluded.repeat_generated,
            work_minutes = excluded.work_minutes,
            ref_code = excluded.ref_code,
+           parent_sync_id = CASE WHEN ? THEN excluded.parent_sync_id ELSE tasks.parent_sync_id END,
            created_at = excluded.created_at,
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at,
@@ -266,10 +271,12 @@ export async function onRequestPost(context) {
         t.repeatGenerated ? 1 : 0,
         cleanNullableInt(t.workMinutes),
         cleanNullableStr(t.refCode, 64),
+        safeParentSyncId,
         cleanStr(t.createdAt, 32, updatedAt),
         updatedAt,
         cleanNullableStr(t.deletedAt, 32),
-        serverTime
+        serverTime,
+        hasParentField
       )
     );
   }
@@ -459,6 +466,7 @@ export async function onRequestPost(context) {
     repeatGenerated: Boolean(r.repeat_generated),
     workMinutes: r.work_minutes ?? null,
     refCode: r.ref_code || null,
+    parentSyncId: r.parent_sync_id || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     deletedAt: r.deleted_at || null

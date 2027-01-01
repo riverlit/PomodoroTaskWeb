@@ -479,6 +479,71 @@ try {
   const drpWin = drp.getPeriodWindow({ range: 'monthly', anchorDate: '2025-08-01', todayStr: '2026-12-31' });
   assert.equal(drpWin.label, '2025 年 8 月');
   pass('Shared date-range-picker utilities (presets, anchor shift, window) passed');
+
+  // 3D. Phase 7.1 Two-level parent-child task pure business rules
+  const storageMod = await import(pathToFileURL(path.join(WEB_DIR, 'js', 'storage-idb.js')).href);
+  const famTasks = [
+    { id: 1, syncId: 'p1', title: '年度企劃', parentSyncId: null, isCompleted: false, deletedAt: null },
+    { id: 2, syncId: 'c1', title: '步驟一', parentSyncId: 'p1', scheduleType: 'day', scheduledDate: '2027-01-15', isCompleted: true, deletedAt: null },
+    { id: 3, syncId: 'c2', title: '步驟二', parentSyncId: 'p1', scheduleType: 'day', scheduledDate: '2027-03-03', isCompleted: false, deletedAt: null },
+    { id: 4, syncId: 'c3', title: '已刪子項', parentSyncId: 'p1', scheduleType: 'day', scheduledDate: '2027-04-01', isCompleted: false, deletedAt: '2027-01-01 00:00:00' },
+    { id: 5, syncId: 'solo', title: '獨立任務', parentSyncId: null, isCompleted: false, deletedAt: null }
+  ];
+  const guardBlocked = storageMod.checkParentCompletionGuard(famTasks[0], famTasks);
+  assert.equal(guardBlocked.blocked, true, 'parent with incomplete child c2 must be blocked');
+  assert.equal(guardBlocked.message, '尚有未完成的子任務');
+  assert.equal(guardBlocked.incompleteCount, 1, 'deleted incomplete child c3 must be ignored');
+
+  const famTasksAllDone = famTasks.map((t) => (t.syncId === 'c2' ? { ...t, isCompleted: true } : t));
+  const guardOk = storageMod.checkParentCompletionGuard(famTasksAllDone[0], famTasksAllDone);
+  assert.equal(guardOk.blocked, false, 'parent with all active children completed must be allowed');
+
+  assert.equal(storageMod.checkParentAssignmentValid('p1', 'p1', famTasks).valid, false, 'self-parent rejected');
+  assert.equal(storageMod.checkParentAssignmentValid('solo', 'c1', famTasks).valid, false, '3rd level rejected');
+  assert.equal(storageMod.checkParentAssignmentValid('p1', 'solo', famTasks).valid, false, 'parent with children cannot become child');
+  assert.equal(storageMod.checkParentAssignmentValid('solo', 'p1', famTasks).valid, true, 'standalone -> top-level parent allowed');
+  assert.equal(storageMod.checkParentAssignmentValid('c1', null, famTasks).valid, true, 'unlinking child allowed');
+
+  const spanSameYear = storageMod.computeChildDateSpan([famTasks[1], famTasks[2], famTasks[3]]);
+  assert.equal(spanSameYear.label, '01/15–03/03', 'same-year child span formats MM/DD–MM/DD and ignores deleted');
+  const spanCrossYear = storageMod.computeChildDateSpan([
+    { scheduleType: 'day', scheduledDate: '2026-12-20', deletedAt: null },
+    { scheduleType: 'day', scheduledDate: '2027-01-05', deletedAt: null }
+  ]);
+  assert.equal(spanCrossYear.label, '26/12/20–27/01/05', 'cross-year child span includes 2-digit year');
+
+  const subSum = storageMod.computeSubtasksSummary(
+    [famTasks[1], famTasks[2]],
+    [
+      { taskId: 2, phase: 'work', durationSeconds: 1500, endedAt: '2027-01-15 10:00:00' },
+      { taskId: 3, phase: 'manual', durationSeconds: 1800, endedAt: '2027-01-16 14:00:00' }
+    ],
+    0
+  );
+  assert.equal(subSum.total, 2);
+  assert.equal(subSum.completed, 1);
+  assert.equal(subSum.totalPomodoros, 1);
+  assert.equal(subSum.totalWorkMinutes, 55);
+  assert.equal(subSum.activeDaysCount, 2);
+
+  const sortTestKids = [
+    { id: 10, isCompleted: true, scheduledDate: '2027-01-10', sortOrder: 1 },
+    { id: 11, isCompleted: false, scheduledDate: null, sortOrder: 2 },
+    { id: 12, isCompleted: false, scheduledDate: '2027-02-01', sortOrder: 3 },
+    { id: 13, isCompleted: false, scheduledDate: '2027-01-15', sortOrder: 4 },
+    { id: 14, isCompleted: true, scheduledDate: '2027-01-20', sortOrder: 5 }
+  ];
+  assert.deepEqual(
+    storageMod.sortDetailSubtasks(sortTestKids, 'asc').map((x) => x.id),
+    [13, 12, 11, 10, 14],
+    'asc keeps incomplete on top (oldest->newest, null last), then completed (oldest->newest)'
+  );
+  assert.deepEqual(
+    storageMod.sortDetailSubtasks(sortTestKids, 'desc').map((x) => x.id),
+    [12, 13, 11, 14, 10],
+    'desc keeps incomplete on top (newest->oldest, null last), then completed (newest->oldest)'
+  );
+  pass('Phase 7.1 two-level parent-child validation, completion guard, sort, date span & summary passed');
 } catch (err) {
   fail(`Regression test failed: ${err.stack || err.message}`);
 }

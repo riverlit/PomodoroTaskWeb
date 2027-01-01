@@ -429,6 +429,7 @@ export class TimerEngine {
     let newCompletedPomodoros = this.state.activeTaskCompletedPomodoros;
     let taskAutoCompleted = false;
     let spawnedNextTask = null;
+    let allSubtasksCompletedParentTitle = null;
     let switchedToTaskTitle = null;
     let canContinueSameTask = false;
 
@@ -460,14 +461,21 @@ export class TimerEngine {
 
         if (reachedTarget) {
           const completedTask = await db.markTaskCompleted(updatedTask.id, endedAt);
-          spawnedNextTask = completedTask?._spawnedTask || null;
-          taskAutoCompleted = true;
-          // Keep the completed task bound through its paired break so the break
-          // visually & persistently belongs to this task; switch to next task when
-          // returning to Work phase (break finishes or is skipped).
-          this.state.pendingSwitchFromTaskId = updatedTask.id;
-          this.state.pendingSwitchScheduledDate = updatedTask.scheduledDate || null;
-          this._syncActiveTaskMeta(updatedTask);
+          if (completedTask?._blockedByIncompleteChildren) {
+            this.state.pendingSwitchFromTaskId = null;
+            this.state.pendingSwitchScheduledDate = null;
+            this._syncActiveTaskMeta(updatedTask);
+          } else {
+            spawnedNextTask = completedTask?._spawnedTask || null;
+            allSubtasksCompletedParentTitle = completedTask?._allSubtasksCompletedParentTitle || null;
+            taskAutoCompleted = true;
+            // Keep the completed task bound through its paired break so the break
+            // visually & persistently belongs to this task; switch to next task when
+            // returning to Work phase (break finishes or is skipped).
+            this.state.pendingSwitchFromTaskId = updatedTask.id;
+            this.state.pendingSwitchScheduledDate = updatedTask.scheduledDate || null;
+            this._syncActiveTaskMeta(updatedTask);
+          }
         } else {
           this.state.pendingSwitchFromTaskId = null;
           this.state.pendingSwitchScheduledDate = null;
@@ -572,9 +580,12 @@ export class TimerEngine {
           const nextTaskHint = spawnedNextTask?.scheduledDate
             ? `（已自動建立下次任務 ${spawnedNextTask.scheduledDate}）`
             : (spawnedNextTask ? '（已自動建立下次任務）' : '');
+          const parentDoneHint = allSubtasksCompletedParentTitle
+            ? `（「${allSubtasksCompletedParentTitle}」子任務已全數完成）`
+            : '';
           body = switchedToTaskTitle
-            ? `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}下一輪將切換至「${switchedToTaskTitle}」，先${nextLabel}吧！`
-            : `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}先${nextLabel}吧！`;
+            ? `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}${parentDoneHint}下一輪將切換至「${switchedToTaskTitle}」，先${nextLabel}吧！`
+            : `「${finishedTaskTitle}」已完成目標並自動打勾！${nextTaskHint}${parentDoneHint}先${nextLabel}吧！`;
         } else {
           body = `「${finishedTaskTitle}」已完成第 ${newCompletedPomodoros} 顆番茄，${nextLabel}吧！`;
         }
