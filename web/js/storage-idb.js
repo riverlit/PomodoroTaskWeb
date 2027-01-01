@@ -110,6 +110,22 @@ export function logicalTodayStr(dayStartHour = 0) {
   return formatYmd(d);
 }
 
+export function logicalDateOfTimestamp(ts, dayStartHour = 0) {
+  if (!ts || typeof ts !== 'string') return null;
+  const m = ts.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const da = Number(m[3]);
+  const hh = m[4] != null ? Number(m[4]) : 12;
+  const mm = m[5] != null ? Number(m[5]) : 0;
+  const ss = m[6] != null ? Number(m[6]) : 0;
+  const h = clamp(Math.round(Number(dayStartHour) || 0), 0, 6);
+  const d = new Date(y, mo, da, hh, mm, ss);
+  if (h > 0) d.setHours(d.getHours() - h);
+  return formatYmd(d);
+}
+
 function addDays(date, days) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 }
@@ -1001,6 +1017,27 @@ export async function updateTask(input) {
   return res;
 }
 
+export async function rescheduleTask(id, scheduleType, scheduledDate) {
+  const existing = await getTask(id);
+  if (!existing) throw new Error('找不到指定的任務');
+
+  const now = formatDateTime();
+  const norm = normalizeSchedule(scheduleType, scheduledDate);
+  const updated = {
+    ...existing,
+    scheduleType: norm.scheduleType,
+    scheduledDate: norm.scheduledDate,
+    updatedAt: now
+  };
+
+  const db = await openDb();
+  const tx = db.transaction('tasks', 'readwrite');
+  tx.objectStore('tasks').put(updated);
+  await txDone(tx);
+  notifyLocalMutation('task');
+  return updated;
+}
+
 export async function toggleTaskCompleted(id) {
   const existing = await getTask(id);
   if (!existing) throw new Error('找不到指定的任務');
@@ -1240,7 +1277,7 @@ export async function deleteManualSession(sessionId) {
   notifyLocalMutation('session');
 }
 
-export async function listSessionsForTask(taskId) {
+export async function listSessionsForTask(taskId, dayStartHour = 0) {
   const all = await getAllFromStore('sessions');
   const taskSessions = all.filter((s) => !s.deletedAt && s.taskId === taskId);
 
@@ -1252,9 +1289,12 @@ export async function listSessionsForTask(taskId) {
   let workSecs = 0;
   let breakSecs = 0;
   let manualSecs = 0;
+  const activeDaysSet = new Set();
   for (const s of taskSessions) {
     if (s.phase === 'work' || s.phase === 'work_partial') {
       workSecs += s.durationSeconds || 0;
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, dayStartHour);
+      if (ld) activeDaysSet.add(ld);
     } else if (
       s.phase === 'shortBreak' ||
       s.phase === 'longBreak' ||
@@ -1264,6 +1304,8 @@ export async function listSessionsForTask(taskId) {
       breakSecs += s.durationSeconds || 0;
     } else if (s.phase === 'manual') {
       manualSecs += s.durationSeconds || 0;
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, dayStartHour);
+      if (ld) activeDaysSet.add(ld);
     }
   }
 
@@ -1271,7 +1313,8 @@ export async function listSessionsForTask(taskId) {
     sessions: visibleSessions,
     focusMinutes: Math.floor((workSecs + 30) / 60),
     breakMinutes: Math.floor((breakSecs + 30) / 60),
-    manualMinutes: Math.floor((manualSecs + 30) / 60)
+    manualMinutes: Math.floor((manualSecs + 30) / 60),
+    activeDaysCount: activeDaysSet.size
   };
 }
 
@@ -1640,11 +1683,64 @@ export async function queryTasks(q, defaultWorkMinutes = 25, dayStartHour = 0) {
     }
   }
 
+  let workedOtherTasks = [];
+  if (!isCustomDateRange && q.range === 'daily') {
+    const tasksIdSet = new Set(tasks.map((t) => t.id));
+    const baseTaskById = new Map();
+    const baseTaskBySyncId = new Map();
+    for (const t of baseTasks) {
+      if (t.id != null) baseTaskById.set(t.id, t);
+      if (t.syncId) baseTaskBySyncId.set(t.syncId, t);
+    }
+
+    const earliestDayByTaskId = new Map();
+    const dayWorkByTaskId = new Map();
+    for (const s of allSessionsRaw) {
+      if (s.deletedAt) continue;
+      if (s.phase !== 'work' && s.phase !== 'work_partial' && s.phase !== 'manual') continue;
+      const t = (s.taskId != null && baseTaskById.get(s.taskId))
+        || (s.taskSyncId && baseTaskBySyncId.get(s.taskSyncId))
+        || null;
+      if (!t) continue;
+      const ld = logicalDateOfTimestamp(s.endedAt || s.startedAt, rolloverH);
+      if (ld) {
+        const prevMin = earliestDayByTaskId.get(t.id);
+        if (!prevMin || ld < prevMin) earliestDayByTaskId.set(t.id, ld);
+      }
+      if (startTs && (!s.endedAt || s.endedAt < startTs)) continue;
+      if (endTs && (!s.endedAt || s.endedAt >= endTs)) continue;
+      if (tasksIdSet.has(t.id)) continue;
+      if (q.status === 'active' && t.isCompleted) continue;
+      if (q.status === 'completed' && !t.isCompleted) continue;
+
+      let acc = dayWorkByTaskId.get(t.id);
+      if (!acc) {
+        acc = { task: t, dayPomodoros: 0, daySecs: 0, lastEndedAt: '' };
+        dayWorkByTaskId.set(t.id, acc);
+      }
+      if (s.phase === 'work') acc.dayPomodoros += 1;
+      acc.daySecs += Math.max(0, Number(s.durationSeconds) || 0);
+      if (s.endedAt && s.endedAt > acc.lastEndedAt) acc.lastEndedAt = s.endedAt;
+    }
+
+    workedOtherTasks = [...dayWorkByTaskId.values()]
+      .sort((a, b) => (b.lastEndedAt.localeCompare(a.lastEndedAt)) || (b.task.id - a.task.id))
+      .map((acc) => ({
+        ...acc.task,
+        _dayWorkInfo: {
+          dayPomodoros: acc.dayPomodoros,
+          dayMinutes: Math.max(1, Math.round(acc.daySecs / 60)),
+          isFirstDay: earliestDayByTaskId.get(acc.task.id) === dailyD
+        }
+      }));
+  }
+
   return {
     isCustomDateRange,
     rangeStart,
     rangeEnd,
     tasks,
+    workedOtherTasks,
     overdueTasks,
     monthSummaries,
     rangeCounts,

@@ -833,13 +833,14 @@ export function createStatsUI(deps) {
       });
     }
 
-    // Sync tag OR / AND / CMB pills
+    // Sync tag OR / AND / NOR / CMB pills
     document.querySelectorAll('#customTagModePills [data-tag-mode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tagMode === customStatsState.tagMode);
     });
 
     // Render CMB group builder if tagMode === 'cmb'
     const isCmb = customStatsState.tagMode === 'cmb';
+    const isNorMode = customStatsState.tagMode === 'nor';
     const cmbWrap = document.getElementById('customCmbWrap');
     const cmbGroupsMount = document.getElementById('customCmbGroupsMount');
     if (cmbWrap) cmbWrap.classList.toggle('hidden', !isCmb);
@@ -849,24 +850,27 @@ export function createStatsUI(deps) {
       activeCmbGroup = ensureActiveCmbGroup();
       cmbGroupsMount.innerHTML = customStatsState.tagGroups.map((grp, idx) => {
         const isAct = grp.id === activeCmbGroup.id;
+        const grpLogic = grp.logic === 'and' ? 'and' : (grp.logic === 'nor' ? 'nor' : 'or');
+        const isGrpNor = grpLogic === 'nor';
         const canDelete = customStatsState.tagGroups.length > 1;
         const tagChips = grp.tags.length > 0
           ? grp.tags.map((tg) => `
-              <button type="button" class="cmb-group-tag-chip" data-cmb-rm-group="${escapeHtml(grp.id)}" data-cmb-rm-tag="${escapeHtml(tg)}" title="從此組移除 #${escapeHtml(tg)}">
-                <span>#${escapeHtml(tg)}</span>
+              <button type="button" class="cmb-group-tag-chip${isGrpNor ? ' is-nor-exclude' : ''}" data-cmb-rm-group="${escapeHtml(grp.id)}" data-cmb-rm-tag="${escapeHtml(tg)}" title="從此組移除 #${escapeHtml(tg)}">
+                <span>${isGrpNor ? '− ' : ''}#${escapeHtml(tg)}</span>
                 <span aria-hidden="true">×</span>
               </button>
             `).join('')
           : `<span class="cmb-group-empty">尚未加入標籤</span>`;
 
         return `
-          <div class="cmb-group-card${isAct ? ' active' : ''}" data-cmb-select-group="${escapeHtml(grp.id)}">
+          <div class="cmb-group-card${isAct ? ' active' : ''}${isGrpNor ? ' is-nor' : ''}" data-cmb-select-group="${escapeHtml(grp.id)}">
             <div class="cmb-group-head">
               <span class="cmb-group-badge">組${idx + 1}</span>
-              <input type="text" class="cmb-group-name-input" data-cmb-name-group="${escapeHtml(grp.id)}" maxlength="24" value="${escapeHtml(grp.name || '')}" placeholder="組名(選填)">
+              <input type="text" class="cmb-group-name-input" data-cmb-name-group="${escapeHtml(grp.id)}" maxlength="24" value="${escapeHtml(grp.name || '')}" placeholder="組名">
               <div class="cmb-logic-pills">
-                <button type="button" class="cmb-logic-btn${grp.logic !== 'and' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="or">OR</button>
-                <button type="button" class="cmb-logic-btn${grp.logic === 'and' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="and">AND</button>
+                <button type="button" class="cmb-logic-btn${grpLogic === 'or' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="or">OR</button>
+                <button type="button" class="cmb-logic-btn${grpLogic === 'and' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="and">AND</button>
+                <button type="button" class="cmb-logic-btn is-nor-btn${grpLogic === 'nor' ? ' active' : ''}" data-cmb-logic-group="${escapeHtml(grp.id)}" data-cmb-logic="nor" title="排除含任一所選標籤的任務">NOR</button>
               </div>
               ${canDelete ? `<button type="button" class="cmb-group-del-btn" data-cmb-del-group="${escapeHtml(grp.id)}" aria-label="刪除群組" title="刪除群組">×</button>` : ''}
             </div>
@@ -874,6 +878,14 @@ export function createStatsUI(deps) {
           </div>
         `;
       }).join('');
+    }
+
+    const isNorTarget = isNorMode || (isCmb && activeCmbGroup?.logic === 'nor');
+    const tagInputEl = document.getElementById('customTagInput');
+    if (tagInputEl) {
+      tagInputEl.placeholder = isNorTarget
+        ? '輸入要排除的 #標籤 後按 Enter（無標籤任務保留）'
+        : '輸入 #標籤 後按 Enter 加入（如 #專案A）';
     }
 
     // Render single-row horizontally scrollable `#tag` chips:
@@ -884,7 +896,6 @@ export function createStatsUI(deps) {
       for (const tg of activeTargetTags) {
         selectedMap.set(tg.toLowerCase(), tg);
       }
-      const tagInputEl = document.getElementById('customTagInput');
       const livePrefix = statsCharts.normalizeTagInput(tagInputEl?.value || '');
       if (livePrefix) {
         const pLower = livePrefix.toLowerCase();
@@ -897,8 +908,8 @@ export function createStatsUI(deps) {
           tagChipsMount.innerHTML = matches.map((display) => {
             const inActive = selectedMap.has(display.toLowerCase());
             return `
-              <button type="button" class="custom-tag-chip${inActive ? ' active' : ''}" data-custom-tag="${escapeHtml(display)}" title="${inActive ? '已加入，點擊移除' : `加入 #${escapeHtml(display)}`}">
-                <span>#${escapeHtml(display)}</span>
+              <button type="button" class="custom-tag-chip${inActive ? ' active' : ''}${inActive && isNorTarget ? ' is-nor-exclude' : ''}" data-custom-tag="${escapeHtml(display)}" title="${inActive ? '已加入，點擊移除' : (isNorTarget ? `排除 #${escapeHtml(display)}` : `加入 #${escapeHtml(display)}`)}">
+                <span>${inActive && isNorTarget ? '− ' : ''}#${escapeHtml(display)}</span>
                 ${inActive ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
               </button>
             `;
@@ -914,12 +925,12 @@ export function createStatsUI(deps) {
 
       const chipItems = [];
       if (!isCmb) {
-        // In OR/AND mode, pin selected tags first (removable)
+        // In OR/AND/NOR mode, pin selected tags first (removable)
         for (const [k, display] of selectedMap.entries()) {
           const inRange = topRangeMap.has(k);
           chipItems.push(`
-            <button type="button" class="custom-tag-chip active${inRange ? '' : ' zero-in-range'}" data-custom-tag="${escapeHtml(display)}" title="${inRange ? '點擊取消選取' : '此區間無紀錄，點擊取消選取'}">
-              <span>#${escapeHtml(display)}</span>
+            <button type="button" class="custom-tag-chip active${isNorMode ? ' is-nor-exclude' : ''}${inRange ? '' : ' zero-in-range'}" data-custom-tag="${escapeHtml(display)}" title="${inRange ? '點擊取消選取' : '此區間無紀錄，點擊取消選取'}">
+              <span>${isNorMode ? '− ' : ''}#${escapeHtml(display)}</span>
               <span class="custom-tag-x" aria-hidden="true">×</span>
             </button>
           `);
@@ -927,18 +938,18 @@ export function createStatsUI(deps) {
         for (const item of data.topRangeTags || []) {
           if (selectedMap.has(item.key)) continue;
           chipItems.push(`
-            <button type="button" class="custom-tag-chip" data-custom-tag="${escapeHtml(item.display)}" title="加入 #${escapeHtml(item.display)}">
+            <button type="button" class="custom-tag-chip" data-custom-tag="${escapeHtml(item.display)}" title="${isNorMode ? `排除 #${escapeHtml(item.display)}` : `加入 #${escapeHtml(item.display)}`}">
               <span>#${escapeHtml(item.display)}</span>
             </button>
           `);
         }
       } else {
-        // In CMB mode, show top 10 range tags; highlight ones already in active group
+        // In CMB mode, show top 12 range tags; highlight ones already in active group
         for (const item of data.topRangeTags || []) {
           const inActiveGrp = selectedMap.has(item.key);
           chipItems.push(`
-            <button type="button" class="custom-tag-chip${inActiveGrp ? ' active' : ''}" data-custom-tag="${escapeHtml(item.display)}" title="${inActiveGrp ? '從目前群組移除' : '加入目前群組'}">
-              <span>#${escapeHtml(item.display)}</span>
+            <button type="button" class="custom-tag-chip${inActiveGrp ? ' active' : ''}${inActiveGrp && isNorTarget ? ' is-nor-exclude' : ''}" data-custom-tag="${escapeHtml(item.display)}" title="${inActiveGrp ? '從目前群組移除' : '加入目前群組'}">
+              <span>${inActiveGrp && isNorTarget ? '− ' : ''}#${escapeHtml(item.display)}</span>
               ${inActiveGrp ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
             </button>
           `);
@@ -1030,6 +1041,8 @@ export function createStatsUI(deps) {
         tagSubEl.textContent = '標籤組合對比';
       } else if (data.tagCharts.isAndCooccurrence) {
         tagSubEl.textContent = '共現 #標籤';
+      } else if (data.tagCharts.isNorExclude) {
+        tagSubEl.textContent = '排除後 #標籤';
       } else if (customStatsState.tags.length > 0) {
         tagSubEl.textContent = '已選標籤對比';
       } else {
@@ -1558,11 +1571,12 @@ export function createStatsUI(deps) {
       onCustomFilterChanged();
     });
 
-    // `#Tag` OR / AND / CMB toggle
+    // `#Tag` OR / AND / NOR / CMB toggle
     document.getElementById('customTagModePills')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tag-mode]');
       if (!btn) return;
-      const nextMode = btn.dataset.tagMode === 'and' ? 'and' : (btn.dataset.tagMode === 'cmb' ? 'cmb' : 'or');
+      const rawMode = btn.dataset.tagMode;
+      const nextMode = (rawMode === 'and' || rawMode === 'nor' || rawMode === 'cmb') ? rawMode : 'or';
       if (customStatsState.tagMode === nextMode) return;
       customStatsState.tagMode = nextMode;
       if (nextMode === 'cmb') {
@@ -1613,7 +1627,8 @@ export function createStatsUI(deps) {
       if (logicBtn) {
         e.stopPropagation();
         const gid = logicBtn.dataset.cmbLogicGroup;
-        const nextLogic = logicBtn.dataset.cmbLogic === 'and' ? 'and' : 'or';
+        const rawLogic = logicBtn.dataset.cmbLogic;
+        const nextLogic = (rawLogic === 'and' || rawLogic === 'nor') ? rawLogic : 'or';
         customStatsState.tagGroups = customStatsState.tagGroups.map((g) =>
           g.id === gid ? { ...g, logic: nextLogic } : g
         );
@@ -1827,7 +1842,9 @@ export function createStatsUI(deps) {
         if (!preset) return;
         customStatsState.categoryKeys = [...preset.categoryKeys];
         customStatsState.tags = [...preset.tags];
-        customStatsState.tagMode = preset.tagMode === 'and' ? 'and' : (preset.tagMode === 'cmb' ? 'cmb' : 'or');
+        customStatsState.tagMode = (preset.tagMode === 'and' || preset.tagMode === 'nor' || preset.tagMode === 'cmb')
+          ? preset.tagMode
+          : 'or';
         customStatsState.tagGroups = statsCharts.normalizeTagGroups(preset.tagGroups || []);
         customStatsState.activeCmbGroupId = customStatsState.tagGroups[0]?.id || null;
         customStatsState.activePresetId = preset.id;

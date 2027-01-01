@@ -751,7 +751,7 @@ export function createLedgerUI(deps) {
                 </button>
               </div>
               <div class="field">
-                <label for="ldRepeatRule">重複週期</label>
+                <label for="ldRepeatRule">週期</label>
                 <select id="ldRepeatRule">
                   <option value="none">不重複</option>
                   <option value="daily">每天</option>
@@ -807,8 +807,8 @@ export function createLedgerUI(deps) {
 
             <!-- Row 5: RefCode / #Tags (matches Task .ref-tag-suggestions horizontal scroll) -->
             <div class="field">
-              <label for="ldRefCode">編號 / 標籤（選填）</label>
-              <input type="text" id="ldRefCode" maxlength="64" placeholder="例如 #信用卡 #日本旅遊 或發票/單號（#開頭計入標籤）">
+              <label for="ldRefCode">編號 / #標籤（選填）</label>
+              <input type="text" id="ldRefCode" maxlength="64" placeholder="例如 #信用卡 #日本旅遊 或發票/單號">
               <div class="ref-tag-suggestions hidden" id="ldTagSuggestRow" aria-label="常用標籤建議"></div>
             </div>
 
@@ -831,8 +831,8 @@ export function createLedgerUI(deps) {
 
           <div class="drawer-footer">
             <div class="field-row">
-              <button type="button" class="btn danger sm hidden" id="btnLdDelete">🗑 刪除</button>
-              <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄">📋 另存新紀錄</button>
+              <button type="button" class="btn danger sm hidden" id="btnLdDelete"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> 刪除</button>
+              <button type="button" class="btn sm hidden" id="btnLdCopy" title="保留原紀錄不動，將目前表單內容存成一筆新紀錄"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> 另存新紀錄</button>
               <button type="button" class="ledger-paid-pill-btn hidden" id="btnLdMarkPaid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>轉已實</span></button>
             </div>
             <button type="submit" class="btn primary" id="btnLdSave">儲存變更</button>
@@ -4446,7 +4446,7 @@ export function createLedgerUI(deps) {
 
     box.innerHTML = `
       <div class="ledger-reminders-head" id="btnToggleLedgerReminders">
-        <span>🔔 待繳／即將到期預約收支（${dueReminders.length} 筆）</span>
+        <span class="ledger-reminders-title"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>待繳／即將到期預約收支（${dueReminders.length} 筆）</span></span>
         <span class="caret">${state.remindersExpanded ? '▾' : '▸'}</span>
       </div>
       ${rowsHtml}

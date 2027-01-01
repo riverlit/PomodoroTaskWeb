@@ -1658,7 +1658,7 @@ export function normalizeTagGroups(rawGroups) {
       return {
         id: String(g.id || `grp_${idx + 1}`),
         name: typeof g.name === 'string' ? g.name.trim().slice(0, 24) : '',
-        logic: g.logic === 'and' ? 'and' : 'or',
+        logic: g.logic === 'and' ? 'and' : (g.logic === 'nor' ? 'nor' : 'or'),
         tags
       };
     });
@@ -1668,6 +1668,9 @@ export function getTagGroupDisplayName(group, fallbackIndex = 0) {
   if (group?.name && group.name.trim()) return group.name.trim();
   const tags = Array.isArray(group?.tags) ? group.tags : [];
   if (tags.length > 0) {
+    if (group.logic === 'nor') {
+      return `排除 ${tags.map((t) => `#${t}`).join('、')}`;
+    }
     const sep = group.logic === 'and' ? ' & ' : ' + ';
     return tags.map((t) => `#${t}`).join(sep);
   }
@@ -1675,7 +1678,7 @@ export function getTagGroupDisplayName(group, fallbackIndex = 0) {
 }
 
 function normalizeTagMode(raw) {
-  if (raw === 'and' || raw === 'cmb') return raw;
+  if (raw === 'and' || raw === 'nor' || raw === 'cmb') return raw;
   return 'or';
 }
 
@@ -2092,6 +2095,7 @@ export function computeCustomStatsData({
         total: { items: [], total: 0 },
         hasMultiTag: false,
         isAndCooccurrence: false,
+        isNorExclude: false,
         isCmbGroups: false
       },
       trend: {
@@ -2140,6 +2144,12 @@ export function computeCustomStatsData({
   }
 
   function matchesTagGroup(taskTagKeys, grp) {
+    if (grp.logic === 'nor') {
+      for (const req of grp.lowerTagSet) {
+        if (taskTagKeys.has(req)) return false;
+      }
+      return true;
+    }
     if (grp.logic === 'and') {
       for (const req of grp.lowerTagSet) {
         if (!taskTagKeys.has(req)) return false;
@@ -2163,9 +2173,7 @@ export function computeCustomStatsData({
     }
 
     if (hasTagFilter) {
-      if (!task || !task.refCode) return false;
-      const taskTags = extractHashTags(task.refCode);
-      if (!taskTags.length) return false;
+      const taskTags = (task && task.refCode) ? extractHashTags(task.refCode) : [];
       const taskTagKeys = new Set(taskTags.map((tg) => tg.toLowerCase()));
       if (mode === 'cmb') {
         let hitAnyGroup = false;
@@ -2176,11 +2184,17 @@ export function computeCustomStatsData({
           }
         }
         if (!hitAnyGroup) return false;
+      } else if (mode === 'nor') {
+        for (const req of selectedTagSet) {
+          if (taskTagKeys.has(req)) return false;
+        }
       } else if (mode === 'and') {
+        if (!taskTags.length) return false;
         for (const req of selectedTagSet) {
           if (!taskTagKeys.has(req)) return false;
         }
       } else {
+        if (!taskTags.length) return false;
         let hit = false;
         for (const req of selectedTagSet) {
           if (taskTagKeys.has(req)) {
@@ -2221,12 +2235,11 @@ export function computeCustomStatsData({
   let dedupTagCompleted = 0;
   let dedupTagTotal = 0;
   const isAndCooccurrence = mode === 'and' && selectedTagSet.size > 0;
+  const isNorExclude = mode === 'nor' && selectedTagSet.size > 0;
   const isCmbGroups = mode === 'cmb' && validGroups.length > 0;
 
   function getTagBreakdownKeys(task) {
-    if (!task || !task.refCode) return [];
-    const tags = extractHashTags(task.refCode);
-    if (!tags.length) return [];
+    const tags = (task && task.refCode) ? extractHashTags(task.refCode) : [];
     if (isCmbGroups) {
       const taskTagKeys = new Set(tags.map((tg) => tg.toLowerCase()));
       const matchedGrpIds = [];
@@ -2237,6 +2250,7 @@ export function computeCustomStatsData({
       }
       return matchedGrpIds;
     }
+    if (!tags.length) return [];
     if (selectedTagSet.size > 0 && mode === 'or') {
       return tags
         .filter((tg) => selectedTagSet.has(tg.toLowerCase()))
@@ -2361,6 +2375,7 @@ export function computeCustomStatsData({
     total: { ...buildCustomMetricList(tagRows, 'total', tagTopLimit, true), dedupTotal: dedupTagTotal },
     hasMultiTag,
     isAndCooccurrence,
+    isNorExclude,
     isCmbGroups
   };
 

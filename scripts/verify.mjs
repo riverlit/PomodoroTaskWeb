@@ -289,6 +289,46 @@ try {
   });
   assert.ok(multiTrendHtml.includes('<svg'));
 
+  // Task custom analysis NOR & CMB-NOR (must retain untagged tasks & exclude any task having excluded tag)
+  const tasksWithUntagged = [
+    ...tasks,
+    { id: 105, syncId: 't-5', title: '無標籤任務', categoryId: 1, scheduleType: 'day', scheduledDate: '2026-12-11', refCode: null, isCompleted: true, completedAt: '2026-12-11 10:00:00' }
+  ];
+  const sessionsWithUntagged = [
+    ...sessions,
+    { id: 207, taskId: 105, phase: 'work', durationSeconds: 1200, startedAt: '2026-12-11 09:40:00', endedAt: '2026-12-11 10:00:00' }
+  ];
+  const taskNorData = statsCharts.computeCustomStatsData({
+    categories: taskCats,
+    tasks: tasksWithUntagged,
+    sessions: sessionsWithUntagged,
+    range: 'monthly',
+    anchorDate: '2026-12-15',
+    selectedTags: ['緊急'],
+    tagMode: 'nor'
+  });
+  assert.equal(taskNorData.hasAnyFilter, true);
+  assert.equal(taskNorData.tagCharts.isNorExclude, true);
+  assert.equal(taskNorData.kpi.totalTasks, 2, 'NOR #緊急 keeps single-tag t-2 and untagged t-5 (excludes t-1, t-3, hidden t-4)');
+  assert.equal(taskNorData.kpi.totalFocusMinutes, 20, 'untagged task t-5 20m is retained in NOR mode');
+
+  const taskCmbNorData = statsCharts.computeCustomStatsData({
+    categories: taskCats,
+    tasks: tasksWithUntagged,
+    sessions: sessionsWithUntagged,
+    range: 'monthly',
+    anchorDate: '2026-12-15',
+    tagMode: 'cmb',
+    tagGroups: [
+      { id: 'g1', name: '', logic: 'nor', tags: ['緊急'] },
+      { id: 'g2', name: '前端組', logic: 'or', tags: ['前端'] }
+    ]
+  });
+  assert.equal(taskCmbNorData.hasAnyFilter, true);
+  assert.equal(taskCmbNorData.tagCharts.isCmbGroups, true);
+  assert.equal(taskCmbNorData.kpi.totalFocusMinutes, 50, 'g1(NOR #緊急: t-5 20m) + g2(#前端: t-3 30m) = 50m');
+  assert.ok(taskCmbNorData.tagCharts.focus.items.some((it) => it.name === '排除 #緊急' && it.value === 20), 'CMB NOR group retains untagged task in slice');
+
   // 3A-2. Smart tag suggestion list (Plan A + pinned selected tags)
   const tagAll = ['A', 'B', 'C', '信用卡', '現金', '轉帳', 'Cube', '大戶'];
   const tagFreq = ['信用卡', '現金', '轉帳', '大戶'];
@@ -385,7 +425,49 @@ try {
   assert.equal(ledgerCharts.formatKpiMoney(6949.6, 'NTD', { isMobile: true }), '$6,950', 'mobile KPI <10k rounds to integer');
   assert.equal(ledgerCharts.formatKpiMoney(12500, 'JPY', { isMobile: true }), '¥1.3萬', 'mobile KPI JPY uses ¥ symbol');
   assert.equal(ledgerCharts.formatKpiMoney(53492, 'NTD', { isMobile: false }), 'NT$53,492', 'desktop KPI keeps exact full amount');
-  pass('Ledger stats (multi-currency FX, multi-tag dedup, custom range, amount masking, KPI formatting) passed');
+
+  // Ledger custom analysis NOR & CMB-NOR (retains untagged entries)
+  const lEntriesWithUntagged = [
+    ...lEntries,
+    { id: 4, entryDate: '2026-12-08', entryType: 'expense', status: 'actual', amount: 150, currency: 'NTD', categoryId: 1, categorySyncId: 'lc-food', refCode: null }
+  ];
+  const lNor = ledgerCharts.computeLedgerCustomStatsData({
+    categories: lCats,
+    entries: lEntriesWithUntagged,
+    range: 'monthly',
+    anchorDate: '2026-12-15',
+    statusScope: 'actual',
+    typeFilter: 'expense',
+    currency: ledgerCharts.ALL_CONVERTED_CURRENCY,
+    defaultCurrency: 'NTD',
+    tags: ['202612日本'],
+    tagMode: 'nor',
+    fxSnapshot
+  });
+  assert.equal(lNor.hasAnyFilter, true);
+  assert.equal(lNor.tagChart.isNorExclude, true);
+  assert.equal(lNor.kpi.totalExpense, 250, 'NOR #202612日本 keeps 100 NTD (#信用卡 #大戶) + 150 NTD (untagged) = 250 NTD');
+
+  const lCmbNor = ledgerCharts.computeLedgerCustomStatsData({
+    categories: lCats,
+    entries: lEntriesWithUntagged,
+    range: 'monthly',
+    anchorDate: '2026-12-15',
+    statusScope: 'actual',
+    typeFilter: 'expense',
+    currency: ledgerCharts.ALL_CONVERTED_CURRENCY,
+    defaultCurrency: 'NTD',
+    tagMode: 'cmb',
+    tagGroups: [
+      { id: 'lg1', name: '', logic: 'nor', tags: ['信用卡'] },
+      { id: 'lg2', name: '日本行', logic: 'or', tags: ['202612日本'] }
+    ],
+    fxSnapshot
+  });
+  assert.equal(lCmbNor.kpi.totalExpense, 350, 'lg1(NOR #信用卡: 150 untagged) + lg2(#202612日本: 200 NTD) = 350 NTD');
+  assert.ok(lCmbNor.tagChart.items.some((it) => it.name === '排除 #信用卡' && it.value === 150));
+
+  pass('Ledger stats (multi-currency FX, multi-tag dedup, custom range, NOR/CMB-NOR, amount masking, KPI formatting) passed');
 
   // 3C. Shared date-range-picker pure date utilities
   const drp = await import(pathToFileURL(path.join(WEB_DIR, 'js', 'date-range-picker.js')).href);

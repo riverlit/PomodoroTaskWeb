@@ -1600,7 +1600,7 @@ export function renderLedgerDetailPanelHTML({
 // ================================================================
 
 function normalizeTagMode(raw) {
-  if (raw === 'and' || raw === 'cmb') return raw;
+  if (raw === 'and' || raw === 'nor' || raw === 'cmb') return raw;
   return 'or';
 }
 
@@ -1799,11 +1799,13 @@ function entryMatchesTagSelection(entry, tagMode, cleanTagsLower, activeGroups) 
     const eTags = new Set(extractHashTags(entry.refCode).map((t) => t.toLowerCase()));
     return activeGroups.some((g) => {
       const gt = g.tags.map((t) => t.toLowerCase());
+      if (g.logic === 'nor') return gt.every((t) => !eTags.has(t));
       return g.logic === 'and' ? gt.every((t) => eTags.has(t)) : gt.some((t) => eTags.has(t));
     });
   }
   if (!cleanTagsLower.length) return true;
   const eTags = new Set(extractHashTags(entry.refCode).map((t) => t.toLowerCase()));
+  if (tagMode === 'nor') return cleanTagsLower.every((t) => !eTags.has(t));
   return tagMode === 'and'
     ? cleanTagsLower.every((t) => eTags.has(t))
     : cleanTagsLower.some((t) => eTags.has(t));
@@ -1896,7 +1898,7 @@ export function computeLedgerCustomStatsData({
         avgAmount: 0
       },
       categoryChart: { items: [], total: 0 },
-      tagChart: { items: [], total: 0, hasMultiTag: false, isCmbGroups: false, isAndCooccurrence: false, subLabel: '' },
+      tagChart: { items: [], total: 0, hasMultiTag: false, isCmbGroups: false, isAndCooccurrence: false, isNorExclude: false, subLabel: '' },
       trend: {
         granularity: 'day',
         subtitle: '',
@@ -2010,9 +2012,11 @@ export function computeLedgerCustomStatsData({
       const det = toDetailEntry(e, catLookup);
       let hits = 0;
       for (const gi of gItems) {
-        const ok = gi.logic === 'and'
-          ? gi.tagsLower.every((t) => eTags.has(t))
-          : gi.tagsLower.some((t) => eTags.has(t));
+        const ok = gi.logic === 'nor'
+          ? gi.tagsLower.every((t) => !eTags.has(t))
+          : (gi.logic === 'and'
+            ? gi.tagsLower.every((t) => eTags.has(t))
+            : gi.tagsLower.some((t) => eTags.has(t)));
         if (ok) {
           hits += 1;
           gi.value = roundMoney2(gi.value + amt);
@@ -2161,7 +2165,14 @@ export function computeLedgerCustomStatsData({
     };
   } else {
     const tc = buildTagChartForEntries(matchedInWindow, catLookup);
-    tagChart = { ...tc, isCmbGroups: false, isAndCooccurrence: false, subLabel: 'Top 6＋其他' };
+    const isNorExcl = normMode === 'nor' && cleanTagsLower.length > 0;
+    tagChart = {
+      ...tc,
+      isCmbGroups: false,
+      isAndCooccurrence: false,
+      isNorExclude: isNorExcl,
+      subLabel: isNorExcl ? '排除後 #標籤' : 'Top 6＋其他'
+    };
   }
 
   // Trend (total & multi-line)
@@ -2209,7 +2220,9 @@ export function computeLedgerCustomStatsData({
       const eTags = new Set(extractHashTags(e.refCode).map((t) => t.toLowerCase()));
       activeGroups.forEach((g, gi) => {
         const gt = g.tags.map((t) => t.toLowerCase());
-        const ok = g.logic === 'and' ? gt.every((t) => eTags.has(t)) : gt.some((t) => eTags.has(t));
+        const ok = g.logic === 'nor'
+          ? gt.every((t) => !eTags.has(t))
+          : (g.logic === 'and' ? gt.every((t) => eTags.has(t)) : gt.some((t) => eTags.has(t)));
         if (!ok) return;
         if (!tagSeriesMap.has(g.id)) {
           tagSeriesMap.set(g.id, {

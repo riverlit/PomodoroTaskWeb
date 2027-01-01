@@ -10929,3 +10929,241 @@ button.ledger-date-display:focus-visible {
     -webkit-tap-highlight-color: rgba(74, 137, 220, 0.14);
   }
 }
+
+/* ============================================================================
+ * Phase 7.1 (v100): Custom Analysis NOR Mode, Daily Worked-Other Section,
+ * Task Created/Active-Days Meta & Quick Postpone Shortcuts
+ * ============================================================================ */
+.stats-pill-btn.is-nor-pill.active,
+.stats-modal-card.is-ledger-stats .stats-pill-btn.is-nor-pill.active {
+  background: #fdece9;
+  color: #c24b3a;
+  box-shadow: 0 1px 2px rgba(194, 75, 58, 0.14);
+}
+
+.cmb-logic-btn {
+  padding: 2px 5px;
+}
+
+.cmb-logic-btn.is-nor-btn.active {
+  background: #fdece9;
+  color: #c24b3a;
+}
+
+.cmb-group-card.is-nor {
+  border-color: #efcfc9;
+  background: #fdf6f4;
+}
+
+.cmb-group-card.is-nor.active {
+  border-color: #d0634f;
+  background: #fceee9;
+  box-shadow: 0 0 0 2px rgba(208, 99, 79, 0.14);
+}
+
+.custom-tag-chip.active.is-nor-exclude,
+.cmb-group-tag-chip.is-nor-exclude,
+.stats-modal-card.is-ledger-stats .custom-tag-chip.active.is-nor-exclude,
+.stats-modal-card.is-ledger-stats .cmb-group-tag-chip.is-nor-exclude {
+  background: #fdece9;
+  border-color: #e6a89c;
+  color: #b84232;
+}
+
+.detail-title-label-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 0;
+}
+
+.detail-title-label-row label {
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.detail-created-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8a94a6;
+  line-height: 1.35;
+}
+
+.detail-active-days {
+  font-weight: 400;
+  color: #8a94a6;
+  margin-left: 6px;
+}
+
+.detail-schedule-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1em;
+  margin-bottom: 0;
+}
+
+.detail-schedule-label-row label {
+  margin-bottom: 0;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.detail-quick-postpone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: #e6f3ec;
+  color: #3f7357;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.detail-quick-postpone-btn.hidden {
+  display: none;
+}
+
+.detail-quick-postpone-btn:hover {
+  background: #d6eadf;
+  color: #2f5e45;
+}
+
+.detail-quick-postpone-btn .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.group-header-title,
+.ledger-reminders-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.group-header-title .ui-icon,
+.ledger-reminders-title .ui-icon,
+.unassigned-reminder-banner .reminder-icon .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.unassigned-reminder-banner .reminder-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary-deep);
+}
+
+.group-header.worked-other {
+  color: #4f7560;
+  background: rgba(110, 158, 131, 0.09);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-top: 10px;
+}
+
+.task-item.worked-other-item {
+  background: #fafcfb;
+  border-left: 3px solid rgba(110, 158, 131, 0.55);
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.worked-first-day-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #e5f2ea;
+  color: #3d7558;
+  white-space: nowrap;
+}
+
+.worked-day-stat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #eef2f6;
+  color: #4c5a6b;
+  white-space: nowrap;
+}
+
+.worked-day-stat-badge .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.worked-dest-text {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.move-today-icon-btn {
+  border: 1px solid #c5dccf;
+  background: #eef6f1;
+  color: #4a8263;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.move-today-icon-btn:hover {
+  background: #dfeee5;
+  border-color: #9ec4ae;
+  color: #35674c;
+}
+
+.move-today-icon-btn .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 900px) {
+  .detail-created-meta {
+    font-size: 13px;
+  }
+
+  .detail-quick-postpone-btn {
+    font-size: 13.5px;
+    padding: 0;
+  }
+
+  .detail-quick-postpone-btn .ui-icon {
+    width: 13.5px;
+    height: 13.5px;
+  }
+
+  .move-today-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .move-today-icon-btn .ui-icon {
+    width: 18px;
+    height: 18px;
+  }
+}

@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=99">
-  <link rel="icon" href="./icons/favicon.svg?v=99" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=99">
-  <link rel="stylesheet" href="./css/app.css?v=99">
+  <link rel="manifest" href="./manifest.webmanifest?v=103">
+  <link rel="icon" href="./icons/favicon.svg?v=103" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=103">
+  <link rel="stylesheet" href="./css/app.css?v=103">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -105,7 +105,7 @@
       <div class="mobile-pomo-footer-stack">
         <div class="mobile-pomo-tagline">生活&amp;錢錢都來番本活力</div>
         <div class="app-signature mobile-pomo-signature" aria-label="作者署名">
-          <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
+          <span>© <span class="sig-year">2027</span> 來杯珍奶壓壓驚</span>
           <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
             <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
@@ -253,25 +253,31 @@
         </div>
         <div class="drawer-body">
           <div class="field">
-            <label>任務名稱</label>
+            <div class="detail-title-label-row">
+              <label for="detailTitle">任務名稱</label>
+              <span id="detailCreatedMeta" class="detail-created-meta hidden"></span>
+            </div>
             <input type="text" id="detailTitle" placeholder="輸入任務名稱...勿輸入敏感資訊">
           </div>
 
           <div class="field" id="detailCompletedField">
             <label class="inline-check-label">
-              <input type="checkbox" id="detailCompleted"> 已完成此任務
+              <input type="checkbox" id="detailCompleted"> 已完成
               <span id="detailCompletedAt" class="detail-completed-at hidden"></span>
             </label>
           </div>
 
           <div class="detail-field-pair">
             <div class="field">
-              <label>排定時間<span class="desktop-label-hint">（日／週／月／年／未排期）</span></label>
+              <div class="detail-schedule-label-row">
+                <label>排定時間<span class="desktop-label-hint">（日／週／月／年／未排期）</span></label>
+                <button type="button" id="btnQuickPostponeTask" class="detail-quick-postpone-btn hidden" title="切換排定時間為今天"></button>
+              </div>
               <button type="button" id="btnDetailSchedule" class="schedule-trigger full-width" title="點擊選擇排期"></button>
             </div>
 
             <div class="field">
-              <label>重複週期<span class="desktop-label-hint">（Routine）</span></label>
+              <label>週期</label>
               <select id="detailRepeatRule">
                 <option value="none">不重複</option>
                 <option value="daily">每天</option>
@@ -306,8 +312,8 @@
           </div>
 
           <div class="field">
-            <label>編號 / 標籤（選填）</label>
-            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 RM-123 #緊急 #前端（#開頭計入標籤統計）">
+            <label>編號 / #標籤（選填）</label>
+            <input type="text" id="detailRefCode" maxlength="64" placeholder="例如 RM-123 #緊急 #前端">
             <div class="ref-tag-suggestions hidden" id="detailHashTagSuggestions" aria-label="常用標籤建議"></div>
           </div>
 
@@ -348,7 +354,7 @@
 
           <div class="field" id="detailSessionsField">
             <div class="sessions-header-row">
-              <label>專注與耗時紀錄</label>
+              <label>專注與耗時紀錄<span id="detailActiveDays" class="detail-active-days hidden"></span></label>
               <button type="button" class="btn sm" id="btnToggleManualLog">+ 補記耗時</button>
             </div>
             <div class="manual-log-form hidden" id="manualLogForm">
@@ -366,8 +372,8 @@
         </div>
         <div class="drawer-footer">
           <div class="field-row">
-            <button type="button" class="btn danger sm" id="btnDeleteTask">🗑 刪除</button>
-            <button type="button" class="btn sm" id="btnSaveAsNewTask" title="保留原任務不動，將目前表單內容存成一筆新任務">📋 另存新任務</button>
+            <button type="button" class="btn danger sm" id="btnDeleteTask"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> 刪除</button>
+            <button type="button" class="btn sm" id="btnSaveAsNewTask" title="保留原任務不動，將目前表單內容存成一筆新任務"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> 另存新任務</button>
           </div>
           <button type="button" class="btn primary" id="btnSaveDetail">儲存變更</button>
         </div>
@@ -458,7 +464,7 @@
     <footer class="app-signature desktop-app-footer" aria-label="作者署名">
       <span class="desktop-footer-tagline">生活&amp;錢錢都來番本活力</span>
       <span class="desktop-footer-sep" aria-hidden="true">｜</span>
-      <span>© <span class="sig-year">2026</span> 來杯珍奶壓壓驚</span>
+      <span>© <span class="sig-year">2027</span> 來杯珍奶壓壓驚</span>
       <svg class="boba-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M13.6 2.5L12.1 9.5" stroke="#c97b5a" stroke-width="2.3" stroke-linecap="round"/>
         <path d="M6.8 9.2C6.8 6.8 9.1 5.2 12 5.2C14.9 5.2 17.2 6.8 17.2 9.2" fill="#fbf6ef" stroke="#a68363" stroke-width="1.4" stroke-linecap="round"/>
@@ -1249,6 +1255,7 @@
                     <div class="stats-metric-pills custom-tag-mode-pills" id="customTagModePills">
                       <button type="button" class="stats-pill-btn active" data-tag-mode="or">OR</button>
                       <button type="button" class="stats-pill-btn" data-tag-mode="and">AND</button>
+                      <button type="button" class="stats-pill-btn is-nor-pill" data-tag-mode="nor" title="排除含任一所選標籤的任務">NOR</button>
                       <button type="button" class="stats-pill-btn" data-tag-mode="cmb">組合</button>
                     </div>
                   </div>
@@ -1409,6 +1416,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=99"></script>
+  <script type="module" src="./js/app.js?v=103"></script>
 </body>
 </html>

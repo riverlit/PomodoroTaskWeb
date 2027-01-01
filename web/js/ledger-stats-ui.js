@@ -362,6 +362,7 @@ export function createLedgerStatsUI(deps) {
                   <div class="stats-metric-pills custom-tag-mode-pills" id="lstatsTagModePills">
                     <button type="button" class="stats-pill-btn active" data-lsc-tag-mode="or">OR</button>
                     <button type="button" class="stats-pill-btn" data-lsc-tag-mode="and">AND</button>
+                    <button type="button" class="stats-pill-btn is-nor-pill" data-lsc-tag-mode="nor" title="排除含任一所選標籤的紀錄">NOR</button>
                     <button type="button" class="stats-pill-btn" data-lsc-tag-mode="cmb">組合</button>
                   </div>
                 </div>
@@ -1253,6 +1254,7 @@ export function createLedgerStatsUI(deps) {
 
     // CMB Group Builder (matches Task Custom Analysis classes)
     const isCmb = customState.tagMode === 'cmb';
+    const isNorMode = customState.tagMode === 'nor';
     $('lstatsCmbWrap')?.classList.toggle('hidden', !isCmb);
     let activeGrp = null;
     if (isCmb) {
@@ -1261,23 +1263,26 @@ export function createLedgerStatsUI(deps) {
       if (cmbMount) {
         cmbMount.innerHTML = customState.tagGroups.map((g, idx) => {
           const isActive = g.id === activeGrp.id;
+          const grpLogic = g.logic === 'and' ? 'and' : (g.logic === 'nor' ? 'nor' : 'or');
+          const isGrpNor = grpLogic === 'nor';
           const canDelete = customState.tagGroups.length > 1;
           const tagsHtml = g.tags.length > 0
             ? g.tags.map((tg) => `
-                <button type="button" class="cmb-group-tag-chip" data-lcmb-rm-group="${escapeHtml(g.id)}" data-lcmb-rm-tag="${escapeHtml(tg)}" title="從此組移除 #${escapeHtml(tg)}">
-                  <span>#${escapeHtml(tg)}</span>
+                <button type="button" class="cmb-group-tag-chip${isGrpNor ? ' is-nor-exclude' : ''}" data-lcmb-rm-group="${escapeHtml(g.id)}" data-lcmb-rm-tag="${escapeHtml(tg)}" title="從此組移除 #${escapeHtml(tg)}">
+                  <span>${isGrpNor ? '− ' : ''}#${escapeHtml(tg)}</span>
                   <span aria-hidden="true">×</span>
                 </button>
               `).join('')
             : `<span class="cmb-group-empty">尚未加入標籤</span>`;
           return `
-            <div class="cmb-group-card${isActive ? ' active' : ''}" data-lcmb-select-group="${escapeHtml(g.id)}">
+            <div class="cmb-group-card${isActive ? ' active' : ''}${isGrpNor ? ' is-nor' : ''}" data-lcmb-select-group="${escapeHtml(g.id)}">
               <div class="cmb-group-head">
                 <span class="cmb-group-badge">組${idx + 1}</span>
-                <input type="text" class="cmb-group-name-input" data-lcmb-name="${escapeHtml(g.id)}" value="${escapeHtml(g.name || '')}" placeholder="組名(選填)" maxlength="24">
+                <input type="text" class="cmb-group-name-input" data-lcmb-name="${escapeHtml(g.id)}" value="${escapeHtml(g.name || '')}" placeholder="組名" maxlength="24">
                 <div class="cmb-logic-pills">
-                  <button type="button" class="cmb-logic-btn${g.logic !== 'and' ? ' active' : ''}" data-lcmb-logic-group="${escapeHtml(g.id)}" data-lcmb-logic="or">OR</button>
-                  <button type="button" class="cmb-logic-btn${g.logic === 'and' ? ' active' : ''}" data-lcmb-logic-group="${escapeHtml(g.id)}" data-lcmb-logic="and">AND</button>
+                  <button type="button" class="cmb-logic-btn${grpLogic === 'or' ? ' active' : ''}" data-lcmb-logic-group="${escapeHtml(g.id)}" data-lcmb-logic="or">OR</button>
+                  <button type="button" class="cmb-logic-btn${grpLogic === 'and' ? ' active' : ''}" data-lcmb-logic-group="${escapeHtml(g.id)}" data-lcmb-logic="and">AND</button>
+                  <button type="button" class="cmb-logic-btn is-nor-btn${grpLogic === 'nor' ? ' active' : ''}" data-lcmb-logic-group="${escapeHtml(g.id)}" data-lcmb-logic="nor" title="排除含任一所選標籤的紀錄">NOR</button>
                 </div>
                 ${canDelete ? `<button type="button" class="cmb-group-del-btn" data-lcmb-del-group="${escapeHtml(g.id)}" aria-label="刪除群組" title="刪除群組">×</button>` : ''}
               </div>
@@ -1288,6 +1293,14 @@ export function createLedgerStatsUI(deps) {
       }
     }
 
+    const isNorTarget = isNorMode || (isCmb && activeGrp?.logic === 'nor');
+    const tagInputEl = $('lstatsTagInput');
+    if (tagInputEl) {
+      tagInputEl.placeholder = isNorTarget
+        ? '輸入要排除的 #標籤 後按 Enter（無標籤紀錄保留）'
+        : '輸入 #標籤 後按 Enter 加入（如 #咖啡）';
+    }
+
     renderCustomTagSuggestions(snap, data);
   }
 
@@ -1295,7 +1308,10 @@ export function createLedgerStatsUI(deps) {
     const tagChipsMount = $('lstatsTagChipsMount');
     if (!tagChipsMount) return;
     const isCmb = customState.tagMode === 'cmb';
-    const activeTargetTags = isCmb ? (ensureActiveCmbGroup()?.tags || []) : customState.tags;
+    const isNorMode = customState.tagMode === 'nor';
+    const activeGrp = isCmb ? ensureActiveCmbGroup() : null;
+    const isNorTarget = isNorMode || (isCmb && activeGrp?.logic === 'nor');
+    const activeTargetTags = isCmb ? (activeGrp?.tags || []) : customState.tags;
     const selectedMap = new Map();
     for (const tg of activeTargetTags) {
       selectedMap.set(tg.toLowerCase(), tg);
@@ -1313,8 +1329,8 @@ export function createLedgerStatsUI(deps) {
         tagChipsMount.innerHTML = matches.map((display) => {
           const inActive = selectedMap.has(display.toLowerCase());
           return `
-            <button type="button" class="custom-tag-chip${inActive ? ' active' : ''}" data-lsc-toggle-tag="${escapeHtml(display)}" title="${inActive ? '已加入，點擊移除' : `加入 #${escapeHtml(display)}`}">
-              <span>#${escapeHtml(display)}</span>
+            <button type="button" class="custom-tag-chip${inActive ? ' active' : ''}${inActive && isNorTarget ? ' is-nor-exclude' : ''}" data-lsc-toggle-tag="${escapeHtml(display)}" title="${inActive ? '已加入，點擊移除' : (isNorTarget ? `排除 #${escapeHtml(display)}` : `加入 #${escapeHtml(display)}`)}">
+              <span>${inActive && isNorTarget ? '− ' : ''}#${escapeHtml(display)}</span>
               ${inActive ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
             </button>
           `;
@@ -1335,8 +1351,8 @@ export function createLedgerStatsUI(deps) {
       for (const [k, display] of selectedMap.entries()) {
         const inRange = topRangeMap.has(k);
         chipItems.push(`
-          <button type="button" class="custom-tag-chip active${inRange ? '' : ' zero-in-range'}" data-lsc-toggle-tag="${escapeHtml(display)}" title="${inRange ? '點擊取消選取' : '此區間無紀錄，點擊取消選取'}">
-            <span>#${escapeHtml(display)}</span>
+          <button type="button" class="custom-tag-chip active${isNorMode ? ' is-nor-exclude' : ''}${inRange ? '' : ' zero-in-range'}" data-lsc-toggle-tag="${escapeHtml(display)}" title="${inRange ? '點擊取消選取' : '此區間無紀錄，點擊取消選取'}">
+            <span>${isNorMode ? '− ' : ''}#${escapeHtml(display)}</span>
             <span class="custom-tag-x" aria-hidden="true">×</span>
           </button>
         `);
@@ -1346,7 +1362,7 @@ export function createLedgerStatsUI(deps) {
         const disp = item.display || item.tag;
         if (selectedMap.has(key)) continue;
         chipItems.push(`
-          <button type="button" class="custom-tag-chip" data-lsc-toggle-tag="${escapeHtml(disp)}" title="加入 #${escapeHtml(disp)}">
+          <button type="button" class="custom-tag-chip" data-lsc-toggle-tag="${escapeHtml(disp)}" title="${isNorMode ? `排除 #${escapeHtml(disp)}` : `加入 #${escapeHtml(disp)}`}">
             <span>#${escapeHtml(disp)}</span>
           </button>
         `);
@@ -1357,8 +1373,8 @@ export function createLedgerStatsUI(deps) {
         const disp = item.display || item.tag;
         const inActiveGrp = selectedMap.has(key);
         chipItems.push(`
-          <button type="button" class="custom-tag-chip${inActiveGrp ? ' active' : ''}" data-lsc-toggle-tag="${escapeHtml(disp)}" title="${inActiveGrp ? '從目前群組移除' : '加入目前群組'}">
-            <span>#${escapeHtml(disp)}</span>
+          <button type="button" class="custom-tag-chip${inActiveGrp ? ' active' : ''}${inActiveGrp && isNorTarget ? ' is-nor-exclude' : ''}" data-lsc-toggle-tag="${escapeHtml(disp)}" title="${inActiveGrp ? '從目前群組移除' : '加入目前群組'}">
+            <span>${inActiveGrp && isNorTarget ? '− ' : ''}#${escapeHtml(disp)}</span>
             ${inActiveGrp ? '<span class="custom-tag-x" aria-hidden="true">×</span>' : ''}
           </button>
         `);
@@ -2137,7 +2153,8 @@ export function createLedgerStatsUI(deps) {
     $('lstatsTagModePills')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-lsc-tag-mode]');
       if (!btn) return;
-      const nextMode = btn.dataset.lscTagMode === 'and' ? 'and' : (btn.dataset.lscTagMode === 'cmb' ? 'cmb' : 'or');
+      const rawMode = btn.dataset.lscTagMode;
+      const nextMode = (rawMode === 'and' || rawMode === 'nor' || rawMode === 'cmb') ? rawMode : 'or';
       if (customState.tagMode === nextMode) return;
       customState.tagMode = nextMode;
       if (nextMode === 'cmb') {
@@ -2185,7 +2202,8 @@ export function createLedgerStatsUI(deps) {
       if (logicBtn) {
         e.stopPropagation();
         const gid = logicBtn.dataset.lcmbLogicGroup;
-        const nextLogic = logicBtn.dataset.lcmbLogic === 'and' ? 'and' : 'or';
+        const rawLogic = logicBtn.dataset.lcmbLogic;
+        const nextLogic = (rawLogic === 'and' || rawLogic === 'nor') ? rawLogic : 'or';
         customState.tagGroups = customState.tagGroups.map((g) => g.id === gid ? { ...g, logic: nextLogic } : g);
         onCustomFilterChanged();
         return;

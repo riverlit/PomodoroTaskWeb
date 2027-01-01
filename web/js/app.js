@@ -28,7 +28,9 @@ const UI_ICONS = {
   repeat: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 2 21 6 17 10"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 22 3 18 7 14"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
   stopwatch: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><polyline points="12 10 12 13.5 14.8 15"/><line x1="9.5" y1="3" x2="14.5" y2="3"/></svg>',
   clock: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
-  note: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>'
+  note: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>',
+  pin: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h1V3H7v2h1a1 1 0 0 1 1 1z"/></svg>',
+  moveToToday: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="12" x2="15" y2="12"/><polyline points="10.5 7.5 15 12 10.5 16.5"/><line x1="19" y1="6" x2="19" y2="18"/></svg>'
 };
 
 // ---------- App UI State ----------
@@ -72,6 +74,8 @@ let popoverState = {
 };
 let spSuppressClickUntil = 0;
 let overdueExpanded = true;
+let workedOtherExpanded = true;
+let detailOpenedAsOverdue = false;
 let toastTimer = null;
 const DISMISSED_QUALITY_KEY = 'ptw_dismissed_quality_sid';
 let dismissedQualitySessionId = (() => {
@@ -156,7 +160,7 @@ async function checkLogicalDayRollover(source = 'event') {
       mobileLedgerOverviewOverride = { ...mobileLedgerOverviewOverride, anchorDate: nextToday };
     }
     // Update copyright year if calendar year rolled over
-    const yr = String(new Date().getFullYear());
+    const yr = formatCopyrightYear();
     document.querySelectorAll('.sig-year').forEach((el) => {
       if (el.textContent !== yr) el.textContent = yr;
     });
@@ -1494,7 +1498,17 @@ function renderDateNav() {
   }
 }
 
-function renderTaskRowHtml(t, showDate) {
+function formatCompactScheduleDest(stype, sdate) {
+  if (stype === 'day' && sdate) {
+    const curY = todayStr().slice(0, 4);
+    return sdate.startsWith(`${curY}-`) ? sdate.slice(5).replace('-', '/') : sdate;
+  }
+  return formatScheduleLabel(stype, sdate);
+}
+
+function renderTaskRowHtml(t, showDate, opts = {}) {
+  const isWorkedOther = Boolean(opts && opts.isWorkedOther);
+  const dayWork = isWorkedOther ? (t._dayWorkInfo || null) : null;
   const cat = t.categoryId ? getCategoryById(t.categoryId) : null;
   const isSelected = selectedTaskId === t.id;
   const isWorkSessionActive = Boolean(
@@ -1505,6 +1519,34 @@ function renderTaskRowHtml(t, showDate) {
   const isActivePomo = Boolean(isWorkSessionActive && pomoSnap.activeTaskId === t.id);
   const isActiveRunning = Boolean(isActivePomo && pomoSnap.status === 'running');
   const isPlayDisabled = Boolean(isWorkSessionActive && !isActivePomo);
+  const stype = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
+
+  if (isWorkedOther) {
+    const firstBadge = dayWork?.isFirstDay
+      ? `<span class="worked-first-day-badge" title="此任務最早的專注／補記實作日期">首日</span>`
+      : '';
+    const durText = formatDurationShortZh(dayWork?.dayMinutes || 0);
+    const statText = dayWork && dayWork.dayPomodoros > 0
+      ? `${UI_ICONS.tomato} ${dayWork.dayPomodoros} · ${escapeHtml(durText)}`
+      : escapeHtml(durText);
+    const destText = formatCompactScheduleDest(stype, t.scheduledDate);
+    return `
+      <div class="task-item ${t.isCompleted ? 'completed' : ''} ${isSelected ? 'selected' : ''} ${isActivePomo ? 'active-pomo' : ''} worked-other-item"
+           data-task-id="${t.id}"
+           data-sched-date=""
+           data-draggable="false">
+        <div class="task-main">
+          <div class="task-title">${escapeHtml(t.title)}</div>
+          <div class="task-meta">
+            ${firstBadge}
+            <span class="worked-day-stat-badge">${statText}</span>
+            <span class="worked-dest-text">→ ${escapeHtml(destText)}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   const playBtnTitle = isActiveRunning
     ? '暫停目前專注計時'
     : (isActivePomo
@@ -1519,10 +1561,21 @@ function renderTaskRowHtml(t, showDate) {
   const pomoText = (t.completedPomodoros > 0 || (hasEst && t.estimatedPomodoros > 0))
     ? `${UI_ICONS.tomato}<span>${t.completedPomodoros}${estText}</span>`
     : '';
-  const stype = t.scheduleType || (t.scheduledDate ? 'day' : 'none');
   const canDrag = !t.isCompleted && stype === 'day' && Boolean(t.scheduledDate);
   const schedLabel = formatScheduleLabel(stype, t.scheduledDate);
   const repeatLabel = formatRepeatLabel(t.repeatRule, t.repeatInterval);
+  const isPastDay = Boolean(stype === 'day' && t.scheduledDate && t.scheduledDate < todayStr());
+
+  let rightActionBtnHtml = '';
+  if (isActivePomo) {
+    rightActionBtnHtml = `<button type="button" class="play-task-btn" data-play-id="${t.id}" title="${playBtnTitle}">${playBtnIcon}</button>`;
+  } else if (isPastDay) {
+    if (!t.isCompleted) {
+      rightActionBtnHtml = `<button type="button" class="move-today-icon-btn" data-move-today-id="${t.id}" title="延到今天" aria-label="延到今天">${UI_ICONS.moveToToday}</button>`;
+    }
+  } else if (!isZeroEst) {
+    rightActionBtnHtml = `<button type="button" class="play-task-btn" data-play-id="${t.id}" ${isPlayDisabled ? 'disabled' : ''} title="${playBtnTitle}">${playBtnIcon}</button>`;
+  }
 
   return `
     <div class="task-item ${t.isCompleted ? 'completed' : ''} ${isSelected ? 'selected' : ''} ${isActivePomo ? 'active-pomo' : ''}"
@@ -1545,7 +1598,7 @@ function renderTaskRowHtml(t, showDate) {
       </div>
       ${pomoText ? `<span class="pomo-count">${pomoText}</span>` : ''}
       <button type="button" class="copy-task-btn" data-copy-id="${t.id}" title="複製任務（預覽後按儲存才建立）">📋</button>
-      ${!isZeroEst ? `<button type="button" class="play-task-btn" data-play-id="${t.id}" ${isPlayDisabled ? 'disabled' : ''} title="${playBtnTitle}">${playBtnIcon}</button>` : ''}
+      ${rightActionBtnHtml}
     </div>
   `;
 }
@@ -1615,7 +1668,7 @@ function renderTaskList() {
       }
       html += `
         <div class="unassigned-reminder-banner">
-          <span class="reminder-icon">📌</span>
+          <span class="reminder-icon">${UI_ICONS.pin}</span>
           <span class="reminder-label">待安排提醒：</span>
           ${parts.join('<span class="reminder-sep">｜</span>')}
         </div>
@@ -1642,12 +1695,14 @@ function renderTaskList() {
   }
 
   const tasks = queryResult.tasks || [];
-  const visibleCount = tasks.length + (queryResult.overdueTasks || []).length;
+  const workedOther = (!isCustomDate && currentRange === 'daily') ? (queryResult.workedOtherTasks || []) : [];
+  const overdue = queryResult.overdueTasks || [];
+  const visibleCount = tasks.length + workedOther.length + overdue.length;
   const applyFilterBtn = document.getElementById('btnApplyMobileFilters');
   if (applyFilterBtn) {
     applyFilterBtn.textContent = `查看結果（${visibleCount} 筆）`;
   }
-  if (tasks.length === 0 && (queryResult.overdueTasks || []).length === 0) {
+  if (tasks.length === 0 && workedOther.length === 0 && overdue.length === 0) {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div></div>`;
   } else if (isCustomDate) {
     for (const t of tasks) {
@@ -1658,7 +1713,7 @@ function renderTaskList() {
     const weekUnassignedDone = tasks.filter((t) => t.scheduleType === 'week' && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
     if (weekUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span>📌 本週待安排（尚未指定日期）</span><span>${weekUnassignedActive.length} 項</span></div>`;
+      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本週待安排（尚未指定日期）</span><span>${weekUnassignedActive.length} 項</span></div>`;
       for (const t of weekUnassignedActive) html += renderTaskRowHtml(t, false);
     }
     const groups = new Map();
@@ -1681,7 +1736,7 @@ function renderTaskList() {
     const monthUnassignedDone = tasks.filter((t) => (t.scheduleType === 'month' || t.scheduleType === 'week') && t.isCompleted);
     const dayTasks = tasks.filter((t) => t.scheduleType === 'day');
     if (monthUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span>📌 本月待安排（尚未指定日期）</span><span>${monthUnassignedActive.length} 項</span></div>`;
+      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本月待安排（尚未指定日期）</span><span>${monthUnassignedActive.length} 項</span></div>`;
       for (const t of monthUnassignedActive) html += renderTaskRowHtml(t, t.scheduleType === 'week');
     }
     const groups = new Map();
@@ -1704,7 +1759,7 @@ function renderTaskList() {
     const yearUnassignedDone = tasks.filter((t) => t.scheduleType === 'year' && t.isCompleted);
     const otherYearTasks = tasks.filter((t) => t.scheduleType !== 'year');
     if (yearUnassignedActive.length > 0) {
-      html += `<div class="group-header"><span>📌 本年待安排</span><span>${yearUnassignedActive.length} 項</span></div>`;
+      html += `<div class="group-header"><span class="group-header-title">${UI_ICONS.pin} 本年待安排</span><span>${yearUnassignedActive.length} 項</span></div>`;
       for (const t of yearUnassignedActive) html += renderTaskRowHtml(t, false);
     }
     if (otherYearTasks.length > 0) {
@@ -1721,7 +1776,18 @@ function renderTaskList() {
     }
   }
 
-  const overdue = queryResult.overdueTasks || [];
+  if (workedOther.length > 0) {
+    html += `
+      <div class="group-header worked-other" id="workedOtherToggleHeader" style="cursor:pointer;">
+        <span class="group-header-title">${workedOtherExpanded ? '▾' : '▸'} ${UI_ICONS.stopwatch} 跨日實作 (${workedOther.length})</span>
+        <span>點擊展開/收合</span>
+      </div>
+    `;
+    if (workedOtherExpanded) {
+      for (const t of workedOther) html += renderTaskRowHtml(t, true, { isWorkedOther: true });
+    }
+  }
+
   if (overdue.length > 0) {
     html += `
       <div class="group-header overdue" id="overdueToggleHeader" style="cursor:pointer;">
@@ -1730,11 +1796,11 @@ function renderTaskList() {
       </div>
     `;
     if (overdueExpanded) {
-      for (const t of overdue) html += renderTaskRowHtml(t, true);
+      for (const t of overdue) html += renderTaskRowHtml(t, true, { isOverdue: true });
     }
   }
 
-  if (tasks.length > 0 || overdue.length > 0) {
+  if (tasks.length > 0 || workedOther.length > 0 || overdue.length > 0) {
     html += `<div class="list-end-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div>`;
   }
 
@@ -1760,6 +1826,14 @@ function renderTaskList() {
     });
   });
 
+  const workedOtherHeader = document.getElementById('workedOtherToggleHeader');
+  if (workedOtherHeader) {
+    workedOtherHeader.addEventListener('click', () => {
+      workedOtherExpanded = !workedOtherExpanded;
+      renderTaskList();
+    });
+  }
+
   const overdueHeader = document.getElementById('overdueToggleHeader');
   if (overdueHeader) {
     overdueHeader.addEventListener('click', () => {
@@ -1767,6 +1841,28 @@ function renderTaskList() {
       renderTaskList();
     });
   }
+
+  container.querySelectorAll('.move-today-icon-btn[data-move-today-id]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.moveTodayId);
+      const tToday = todayStr();
+      try {
+        await db.rescheduleTask(id, 'day', tToday);
+        if (selectedTaskId === id && drawerMode === 'edit') {
+          detailOpenedAsOverdue = false;
+          detailSchedule = { type: 'day', date: tToday };
+          renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+          syncQuickPostponeButtonUI();
+          detailInitialSnapshot = captureTaskDetailSnapshot();
+        }
+        await refreshTasks();
+        showToast('已延到今天 ✓', { duration: 2000 });
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+  });
 
   container.querySelectorAll('.task-cb[data-toggle-id]').forEach((cb) => {
     cb.addEventListener('click', (e) => e.stopPropagation());
@@ -2019,8 +2115,20 @@ function renderTaskList() {
 function findLoadedTask(id) {
   if (!queryResult) return null;
   return (queryResult.tasks || []).find((t) => t.id === id)
+    || (queryResult.workedOtherTasks || []).find((t) => t.id === id)
     || (queryResult.overdueTasks || []).find((t) => t.id === id)
     || null;
+}
+
+function formatCopyrightYear(year = new Date().getFullYear()) {
+  const y = Number(year) || 2027;
+  return y > 2027 ? `2027-${y}` : '2027';
+}
+
+function tomorrowStr() {
+  const d = parseYmdSafe(todayStr());
+  d.setDate(d.getDate() + 1);
+  return db.formatYmd(d);
 }
 
 function syncRepeatIntervalVisibility() {
@@ -2301,11 +2409,17 @@ async function loadDetailSessions(taskId) {
   if (summaryEl) summaryEl.classList.add('hidden');
   listEl.innerHTML = `<div class="session-item">載入紀錄中...</div>`;
   try {
-    const res = await db.listSessionsForTask(taskId);
+    const dayStartH = Number(pomoSettings?.dayStartHour) || 0;
+    const res = await db.listSessionsForTask(taskId, dayStartH);
     const sessions = res.sessions || [];
     const focusMins = res.focusMinutes || 0;
     const breakMins = res.breakMinutes || 0;
     const manualMins = res.manualMinutes || 0;
+    const activeDaysCount = res.activeDaysCount || 0;
+
+    if (selectedTaskId === taskId && drawerMode === 'edit') {
+      renderDetailActiveDays(activeDaysCount);
+    }
 
     if (summaryEl) {
       if (focusMins > 0 || breakMins > 0 || manualMins > 0) {
@@ -2412,6 +2526,63 @@ function showDrawerOverlay() {
   document.body.classList.add('drawer-sheet-open');
 }
 
+function formatCreatedAtFull(ts) {
+  if (!ts || typeof ts !== 'string') return '';
+  const m = ts.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (m) return `${m[1]} ${m[2]}`;
+  const mMin = ts.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+  if (mMin) return `${mMin[1]} ${mMin[2]}:00`;
+  const mDay = ts.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return mDay ? `${mDay[1]} 00:00:00` : '';
+}
+
+function renderDetailCreatedMeta(task) {
+  const el = document.getElementById('detailCreatedMeta');
+  if (!el) return;
+  if (!task || drawerMode !== 'edit') {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  const createdText = formatCreatedAtFull(task.createdAt);
+  if (!createdText) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = `(建立日期：${createdText})`;
+  el.classList.remove('hidden');
+}
+
+function renderDetailActiveDays(activeDaysCount = 0) {
+  const el = document.getElementById('detailActiveDays');
+  if (!el) return;
+  const days = Math.max(0, Number(activeDaysCount) || 0);
+  if (drawerMode !== 'edit' || days <= 0) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = `(實作：${days}天)`;
+  el.classList.remove('hidden');
+}
+
+function syncQuickPostponeButtonUI() {
+  const btn = document.getElementById('btnQuickPostponeTask');
+  if (!btn) return;
+  if (drawerMode !== 'edit' || !selectedTaskId || !detailOpenedAsOverdue) {
+    btn.classList.add('hidden');
+    return;
+  }
+  const tToday = todayStr();
+  const isToday = detailSchedule && detailSchedule.type === 'day' && detailSchedule.date === tToday;
+  const label = isToday ? '明天' : '今天';
+  btn.innerHTML = `${UI_ICONS.moveToToday}<span>${label}</span>`;
+  btn.dataset.target = isToday ? 'tomorrow' : 'today';
+  btn.title = `切換排定時間為${label}（需按「儲存變更」生效）`;
+  btn.classList.remove('hidden');
+}
+
 function formatCompletedAt(ts) {
   if (!ts || typeof ts !== 'string') return '';
   const m = ts.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
@@ -2483,13 +2654,17 @@ async function requestCloseDetailDrawer() {
 
 function openNewTaskDrawer() {
   selectedTaskId = null;
+  detailOpenedAsOverdue = false;
   applyDrawerModeUI('create', null);
 
   document.getElementById('detailTitle').value = '';
   document.getElementById('detailCompleted').checked = false;
+  renderDetailCreatedMeta(null);
+  renderDetailActiveDays(0);
   renderDetailCompletedAt(null);
   detailSchedule = { type: 'day', date: todayStr() };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  syncQuickPostponeButtonUI();
   const singlePosCat = [...selectedCategoryFilters].filter((id) => id > 0);
   detailCatId = singlePosCat.length === 1 ? singlePosCat[0] : null;
   detailCatExpanded = true;
@@ -2517,10 +2692,13 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
   if (!sourceTask) return;
   const keepAll = Boolean(opts.keepAll);
   selectedTaskId = null;
+  detailOpenedAsOverdue = false;
   applyDrawerModeUI('copy', null);
 
   document.getElementById('detailTitle').value = sourceTask.title;
   document.getElementById('detailCompleted').checked = false;
+  renderDetailCreatedMeta(null);
+  renderDetailActiveDays(0);
   renderDetailCompletedAt(null);
   detailSchedule = keepAll
     ? {
@@ -2529,6 +2707,7 @@ function openCopyDraftDrawer(sourceTask, opts = {}) {
       }
     : { type: 'none', date: null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  syncQuickPostponeButtonUI();
   detailCatId = sourceTask.categoryId || null;
   detailCatExpanded = false;
   renderCategoryUI();
@@ -2561,10 +2740,14 @@ async function openDetailDrawer(taskId) {
 
   document.getElementById('detailTitle').value = task.title;
   document.getElementById('detailCompleted').checked = task.isCompleted;
+  renderDetailCreatedMeta(task);
+  renderDetailActiveDays(0);
   renderDetailCompletedAt(task);
   const stype = task.scheduleType || (task.scheduledDate ? 'day' : 'none');
+  detailOpenedAsOverdue = Boolean(!task.isCompleted && stype === 'day' && task.scheduledDate && task.scheduledDate < todayStr());
   detailSchedule = { type: stype, date: task.scheduledDate || null };
   renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+  syncQuickPostponeButtonUI();
   detailCatId = task.categoryId || null;
   detailCatExpanded = false;
   renderCategoryUI();
@@ -2598,6 +2781,7 @@ function closeDetailDrawer() {
   const backdrop = document.getElementById('drawerBackdrop');
   blurActiveInside(drawer);
   selectedTaskId = null;
+  detailOpenedAsOverdue = false;
   drawerMode = 'edit';
   detailInitialSnapshot = null;
   drawer.style.transform = '';
@@ -3520,9 +3704,8 @@ function isMobileFilterDrawerOpen() {
 
 // ---------- Event Wiring ----------
 function wireEvents() {
-  // Auto-update copyright year range in signature footer
-  const curYear = new Date().getFullYear();
-  const sigYearText = curYear > 2026 ? `2026–${curYear}` : '2026';
+  // Auto-update copyright year range in signature footer (starts from 2027, half-width hyphen)
+  const sigYearText = formatCopyrightYear();
   document.querySelectorAll('.sig-year').forEach((el) => {
     el.textContent = sigYearText;
   });
@@ -4013,7 +4196,18 @@ function wireEvents() {
     openSchedulePopover(e.currentTarget, detailSchedule, (picked) => {
       detailSchedule = picked;
       renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+      syncQuickPostponeButtonUI();
     });
+  });
+
+  document.getElementById('btnQuickPostponeTask')?.addEventListener('click', () => {
+    if (drawerMode !== 'edit' || !selectedTaskId || !detailOpenedAsOverdue) return;
+    const btn = document.getElementById('btnQuickPostponeTask');
+    const isTomorrow = btn?.dataset.target === 'tomorrow';
+    const targetDate = isTomorrow ? tomorrowStr() : todayStr();
+    detailSchedule = { type: 'day', date: targetDate };
+    renderScheduleButton(document.getElementById('btnDetailSchedule'), detailSchedule);
+    syncQuickPostponeButtonUI();
   });
 
   // Search & Status filter
