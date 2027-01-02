@@ -8,10 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="番本活力">
   <title>番本活力</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=110">
-  <link rel="icon" href="./icons/favicon.svg?v=110" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=110">
-  <link rel="stylesheet" href="./css/app.css?v=110">
+  <link rel="manifest" href="./manifest.webmanifest?v=112">
+  <link rel="icon" href="./icons/favicon.svg?v=112" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=112">
+  <link rel="stylesheet" href="./css/app.css?v=112">
 </head>
 <body>
   <div class="app-shell" id="appShell" data-mobile-tab="tasks">
@@ -1246,6 +1246,14 @@
             </div>
             <div id="statsTrendChartMount"></div>
           </section>
+
+          <!-- Top Parent Projects Ranking Card (shown when >= 1 parent project has focus time in window) -->
+          <section class="stats-card stats-top-parents-card hidden" id="statsTopParentsCard" data-mobile-panel="trend">
+            <div class="stats-card-head">
+              <h4>Top 母任務投入排行 <span class="stats-card-sub">含子任務累計 · 前 5 名</span></h4>
+            </div>
+            <div id="statsTopParentsMount"></div>
+          </section>
         </div>
 
         <!-- Custom Cross-Category & `#Tag` Analysis Section (v2.2.0) -->
@@ -1466,6 +1474,6 @@
   <div class="schedule-popover hidden" id="schedulePopover"></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=110"></script>
+  <script type="module" src="./js/app.js?v=112"></script>
 </body>
 </html>

@@ -49,6 +49,7 @@ export function createStatsUI(deps) {
     activeCatSlice: -1,
     activeTagSlice: -1,
     activeTrendIdx: -1,
+    expandedTopParentKey: null,
     snapshot: null,
     computed: null
   };
@@ -494,6 +495,7 @@ export function createStatsUI(deps) {
 
     renderStatsDonuts();
     renderStatsTrend();
+    renderStatsTopParents();
   }
 
   function renderStatsDonuts() {
@@ -608,6 +610,27 @@ export function createStatsUI(deps) {
         activeIndex: statsState.activeTrendIdx
       });
     }
+  }
+
+  function renderStatsTopParents() {
+    const data = statsState.computed;
+    const card = document.getElementById('statsTopParentsCard');
+    const mount = document.getElementById('statsTopParentsMount');
+    if (!card || !mount) return;
+    const items = (data && Array.isArray(data.topParentProjects)) ? data.topParentProjects : [];
+    if (!items.length) {
+      card.classList.add('hidden');
+      mount.innerHTML = '';
+      return;
+    }
+    if (statsState.expandedTopParentKey && !items.some((it) => (it.key || String(it.taskId)) === statsState.expandedTopParentKey)) {
+      statsState.expandedTopParentKey = null;
+    }
+    card.classList.remove('hidden');
+    mount.innerHTML = statsCharts.renderTopParentProjectsHTML({
+      items,
+      expandedKey: statsState.expandedTopParentKey
+    });
   }
 
   // ---------- v2.2.0: Custom Cross-Category & `#Tag` Analysis UI ----------
@@ -1979,6 +2002,16 @@ export function createStatsUI(deps) {
         }
       });
     }
+
+    // Top Parent Projects Ranking row click -> toggle inline subtask breakdown
+    document.getElementById('statsTopParentsMount')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-toggle-parent-key]');
+      if (!btn) return;
+      const key = btn.dataset.toggleParentKey;
+      if (!key) return;
+      statsState.expandedTopParentKey = statsState.expandedTopParentKey === key ? null : key;
+      renderStatsTopParents();
+    });
 
     // Mobile Bottom Sheet swipe-down to close for Stats Modal
     const statsCardEl = document.getElementById('statsModalCard');

@@ -11792,19 +11792,19 @@ button.ledger-date-display:focus-visible {
   white-space: nowrap;
 }
 
-.detail-subtask-add-btn {
+button.btn.sm.detail-subtask-add-btn {
   flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  padding: 0 !important;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .detail-subtask-add-btn .ui-icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .detail-subtask-link-bar {
@@ -11899,8 +11899,317 @@ button.ledger-date-display:focus-visible {
     height: 15px;
   }
 
-  .detail-subtask-add-btn {
+  button.btn.sm.detail-subtask-add-btn {
     width: 40px;
     height: 40px;
+  }
+}
+
+/* ---------- Phase 7.1+ (v111): Top Parent Projects Ranking & List Pagination ---------- */
+.stats-top-parents-card {
+  margin-top: 12px;
+}
+
+.top-parents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.top-parent-item {
+  border: 1px solid #e6ece8;
+  background: #fafcfb;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.top-parent-item:hover,
+.top-parent-item.is-expanded {
+  border-color: #c2d9cb;
+}
+
+.top-parent-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 9px 11px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.14s ease;
+}
+
+.top-parent-row:hover,
+.top-parent-item.is-expanded > .top-parent-row {
+  background: #eef5f1;
+}
+
+.top-parent-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+.top-parent-children-box {
+  background: #ffffff;
+  border-top: 1px solid #e4ece7;
+  padding: 4px 10px 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.top-parent-child-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 2px;
+  border-top: 1px solid #f0f3f1;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.top-parent-child-row:first-child {
+  border-top: none;
+}
+
+.top-parent-child-row.is-zero {
+  opacity: 0.65;
+}
+
+.top-parent-child-row.is-direct .top-parent-child-title {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.top-parent-child-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.top-parent-child-icon {
+  width: 13px;
+  height: 13px;
+  color: #9aa5b1;
+  flex-shrink: 0;
+}
+
+.top-parent-child-icon.is-done {
+  color: var(--primary);
+}
+
+.top-parent-child-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-parent-child-row.is-done .top-parent-child-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.top-parent-child-sched {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.top-parent-child-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.top-parent-child-time {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #466052;
+  min-width: 34px;
+  text-align: right;
+}
+
+.top-parent-rank {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e6ece9;
+  color: #466052;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.top-parent-rank.rank-1 {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.top-parent-rank.rank-2 {
+  background: rgba(110, 158, 131, 0.25);
+  color: #2f6348;
+}
+
+.top-parent-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.top-parent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.top-parent-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.top-parent-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-parent-progress-pill {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e6f0ea;
+  color: #2f6348;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.top-parent-progress-pill.is-all-done {
+  background: #d8ecdf;
+  color: #1f5c3c;
+}
+
+.top-parent-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.top-parent-pomo {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.top-parent-pomo .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.top-parent-time {
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary-deep);
+}
+
+.top-parent-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #e9eeeb;
+  overflow: hidden;
+}
+
+.top-parent-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), #8eb89f);
+  transition: width 0.25s ease;
+}
+
+.list-load-more-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 4px 6px;
+}
+
+.list-load-more-btn {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+  font-weight: 600;
+}
+
+.list-load-more-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary-deep);
+}
+
+.list-load-all-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.list-load-all-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--text);
+}
+
+.ledger-view-mount .list-load-more-btn:hover {
+  border-color: var(--ledger);
+  color: var(--ledger-deep);
+}
+
+@media (max-width: 900px) {
+  .top-parent-title {
+    font-size: 14.5px;
+  }
+  .top-parent-time {
+    font-size: 13.5px;
+  }
+  .list-load-more-btn,
+  .list-load-all-btn {
+    height: 36px !important;
+    font-size: 13.5px !important;
+    padding: 0 14px !important;
   }
 }

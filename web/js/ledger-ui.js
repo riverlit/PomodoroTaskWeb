@@ -269,6 +269,7 @@ export function createLedgerUI(deps) {
     onLedgerDataChanged = null
   } = deps;
 
+  const LEDGER_LIST_PAGE_SIZE = 60;
   const state = {
     initialized: false,
     active: false,
@@ -287,6 +288,8 @@ export function createLedgerUI(deps) {
     remindersExpanded: true,
     categories: [],
     lastResult: null,
+    visibleLimit: LEDGER_LIST_PAGE_SIZE,
+    lastPaginationKey: '',
     // Quick add state (desktop)
     qaType: 'expense',
     qaStatus: 'actual',
@@ -4539,7 +4542,48 @@ export function createLedgerUI(deps) {
       groupMap.get(d).items.push(e);
     }
 
-    listMount.innerHTML = groups.map((g) => {
+    const paginationKey = [
+      state.range,
+      getAnchor(),
+      state.dateFrom || '',
+      state.dateTo || '',
+      state.currency || '',
+      state.search || '',
+      state.searchMode || '',
+      (state.entryTypes || []).slice().sort().join(','),
+      (state.statuses || []).slice().sort().join(','),
+      (state.categoryIds || []).slice().sort().join(','),
+      (state.tags || []).slice().sort().join(',')
+    ].join('|');
+    if (paginationKey !== state.lastPaginationKey) {
+      state.lastPaginationKey = paginationKey;
+      state.visibleLimit = LEDGER_LIST_PAGE_SIZE;
+    }
+
+    const shouldPaginate = state.range === 'all' || Boolean(res.isCustomDateRange);
+    const totalEntries = res.entries.length;
+    let shownGroups = groups;
+    let shownEntries = totalEntries;
+    if (shouldPaginate && Number.isFinite(state.visibleLimit) && totalEntries > state.visibleLimit) {
+      shownGroups = [];
+      shownEntries = 0;
+      for (const g of groups) {
+        if (shownEntries >= state.visibleLimit && shownGroups.length > 0) break;
+        shownGroups.push(g);
+        shownEntries += g.items.length;
+      }
+    }
+
+    const loadMoreHtml = (shownEntries < totalEntries)
+      ? `
+        <div class="list-load-more-bar">
+          <button type="button" class="btn sm list-load-more-btn" id="btnLoadMoreLedger">顯示更多（已顯示 ${shownEntries} / 共 ${totalEntries} 筆）</button>
+          <button type="button" class="btn sm list-load-all-btn" id="btnLoadAllLedger">展開全部</button>
+        </div>
+      `
+      : '';
+
+    listMount.innerHTML = shownGroups.map((g) => {
       // Per-day subtotal by currency
       const dayCur = new Map();
       for (const e of g.items) {
@@ -4599,7 +4643,16 @@ export function createLedgerUI(deps) {
           </div>
         </div>
       `;
-    }).join('') + '<div class="list-end-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>';
+    }).join('') + loadMoreHtml + '<div class="list-end-tagline ledger-tagline">錢錢沒有不見·它即將要翻本獲利</div>';
+
+    listMount.querySelector('#btnLoadMoreLedger')?.addEventListener('click', () => {
+      state.visibleLimit += LEDGER_LIST_PAGE_SIZE;
+      renderEntriesList(res);
+    });
+    listMount.querySelector('#btnLoadAllLedger')?.addEventListener('click', () => {
+      state.visibleLimit = Infinity;
+      renderEntriesList(res);
+    });
 
     listMount.querySelectorAll('[data-mark-paid]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {

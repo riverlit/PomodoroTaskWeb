@@ -1012,6 +1012,16 @@ export function computeStatsData({
     includeBreak
   });
 
+  // 6. Build Top Parent Projects Ranking (parents with >= 1 child, aggregating parent + all children in window)
+  const topParentProjects = buildTopParentProjects({
+    activeTasks: scopedTasks,
+    activeSessions: scopedSessions,
+    catById,
+    win,
+    dayStartHour,
+    includeBreak
+  });
+
   const combinedSecs = totalFocusSecs + totalManualSecs + (includeBreak ? totalBreakSecs : 0);
   return {
     window: win,
@@ -1031,8 +1041,176 @@ export function computeStatsData({
     categoryDrillCharts,
     hasHierarchy,
     tagCharts,
-    trend
+    trend,
+    topParentProjects
   };
+}
+
+function buildTopParentProjects({ activeTasks, activeSessions, catById, win, dayStartHour, includeBreak = false }) {
+  const parentKeyOf = (t) => {
+    if (!t) return null;
+    if (t.parentSyncId) return `s:${t.parentSyncId}`;
+    if (t.parentId != null) return `i:${t.parentId}`;
+    return null;
+  };
+  const selfKeysOf = (t) => {
+    const keys = [];
+    if (t?.syncId) keys.push(`s:${t.syncId}`);
+    if (t?.id != null) keys.push(`i:${t.id}`);
+    return keys;
+  };
+
+  const childrenByParentKey = new Map();
+  const taskById = new Map();
+  const taskBySyncId = new Map();
+  for (const t of activeTasks || []) {
+    if (!t || t.deletedAt) continue;
+    if (t.id != null) taskById.set(t.id, t);
+    if (t.syncId) taskBySyncId.set(t.syncId, t);
+    const pk = parentKeyOf(t);
+    if (pk) {
+      if (!childrenByParentKey.has(pk)) childrenByParentKey.set(pk, []);
+      childrenByParentKey.get(pk).push(t);
+    }
+  }
+
+  const parentEntries = new Map(); // canonicalKey -> entry
+  const memberIdToParentKey = new Map();
+  const memberSyncIdToParentKey = new Map();
+
+  for (const t of activeTasks || []) {
+    if (!t || t.deletedAt || parentKeyOf(t)) continue;
+    const keys = selfKeysOf(t);
+    let kids = [];
+    let matchedKey = null;
+    for (const k of keys) {
+      const list = childrenByParentKey.get(k);
+      if (list && list.length > 0) {
+        kids = list;
+        matchedKey = k;
+        break;
+      }
+    }
+    if (!matchedKey || kids.length === 0) continue;
+
+    const cat = t.categoryId != null ? catById.get(t.categoryId) : null;
+    parentEntries.set(matchedKey, {
+      key: matchedKey,
+      taskId: t.id,
+      syncId: t.syncId || null,
+      title: t.title || '(未命名)',
+      categoryName: cat ? cat.name : '',
+      categoryColor: cat ? (cat.color || '#6e9e83') : '',
+      doneChildren: kids.filter((c) => c.isCompleted).length,
+      totalChildren: kids.length,
+      focusSeconds: 0,
+      pomodoros: 0,
+      directFocusSeconds: 0,
+      directPomodoros: 0,
+      childrenList: kids.map((c) => ({
+        id: c.id,
+        syncId: c.syncId || null,
+        title: c.title || '(未命名)',
+        isCompleted: Boolean(c.isCompleted),
+        scheduleType: c.scheduleType || (c.scheduledDate ? 'day' : 'none'),
+        scheduledDate: c.scheduledDate || null,
+        focusSeconds: 0,
+        pomodoros: 0
+      }))
+    });
+
+    const registerMember = (m, childIdx) => {
+      const target = { parentKey: matchedKey, childIdx };
+      if (m.id != null) memberIdToParentKey.set(m.id, target);
+      if (m.syncId) memberSyncIdToParentKey.set(m.syncId, target);
+    };
+    registerMember(t, -1);
+    kids.forEach((c, idx) => registerMember(c, idx));
+  }
+
+  if (parentEntries.size === 0) return [];
+
+  for (const s of activeSessions || []) {
+    if (!isCountedTimeSession(s, includeBreak)) continue;
+    const ld = logicalDateOfTimestamp(s.endedAt, dayStartHour);
+    if (!isLogicalDateInWindow(ld, win)) continue;
+    const t = (s.taskId != null && taskById.get(s.taskId)) || (s.taskSyncId && taskBySyncId.get(s.taskSyncId)) || null;
+    const target = (t && t.id != null && memberIdToParentKey.get(t.id))
+      || (t && t.syncId && memberSyncIdToParentKey.get(t.syncId))
+      || (s.taskId != null && memberIdToParentKey.get(s.taskId))
+      || (s.taskSyncId && memberSyncIdToParentKey.get(s.taskSyncId))
+      || null;
+    if (!target) continue;
+    const entry = parentEntries.get(target.parentKey);
+    if (!entry) continue;
+    const secs = Math.max(0, Number(s.durationSeconds) || 0);
+    entry.focusSeconds += secs;
+    if (s.phase === 'work') entry.pomodoros += 1;
+    if (target.childIdx === -1) {
+      entry.directFocusSeconds += secs;
+      if (s.phase === 'work') entry.directPomodoros += 1;
+    } else if (entry.childrenList[target.childIdx]) {
+      entry.childrenList[target.childIdx].focusSeconds += secs;
+      if (s.phase === 'work') entry.childrenList[target.childIdx].pomodoros += 1;
+    }
+  }
+
+  const formatShortSched = (stype, sdate) => {
+    if (stype === 'day' && sdate && /^\d{4}-\d{2}-\d{2}$/.test(sdate)) {
+      return `${sdate.slice(5, 7)}/${sdate.slice(8, 10)}`;
+    }
+    if (stype === 'week' && sdate) return '本週';
+    if (stype === 'month' && sdate) return sdate.slice(5, 7) + '月';
+    if (stype === 'year' && sdate) return sdate + '年';
+    return '未排期';
+  };
+
+  const ranked = [...parentEntries.values()]
+    .filter((e) => e.focusSeconds > 0)
+    .sort((a, b) => {
+      if (b.focusSeconds !== a.focusSeconds) return b.focusSeconds - a.focusSeconds;
+      if (b.pomodoros !== a.pomodoros) return b.pomodoros - a.pomodoros;
+      return String(a.title).localeCompare(String(b.title));
+    })
+    .slice(0, 5);
+
+  const maxSecs = ranked.length > 0 ? ranked[0].focusSeconds : 0;
+  return ranked.map((e, idx) => {
+    const children = e.childrenList
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        isCompleted: c.isCompleted,
+        scheduleLabel: formatShortSched(c.scheduleType, c.scheduledDate),
+        focusSeconds: c.focusSeconds,
+        focusMinutes: Math.round(c.focusSeconds / 60),
+        pomodoros: c.pomodoros
+      }))
+      .sort((a, b) => {
+        if (b.focusSeconds !== a.focusSeconds) return b.focusSeconds - a.focusSeconds;
+        if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+        return String(a.title).localeCompare(String(b.title));
+      });
+    return {
+      key: e.key,
+      taskId: e.taskId,
+      syncId: e.syncId,
+      title: e.title,
+      categoryName: e.categoryName,
+      categoryColor: e.categoryColor,
+      doneChildren: e.doneChildren,
+      totalChildren: e.totalChildren,
+      focusSeconds: e.focusSeconds,
+      focusMinutes: Math.round(e.focusSeconds / 60),
+      pomodoros: e.pomodoros,
+      directFocusSeconds: e.directFocusSeconds,
+      directFocusMinutes: Math.round(e.directFocusSeconds / 60),
+      directPomodoros: e.directPomodoros,
+      children,
+      rank: idx + 1,
+      ratioPct: maxSecs > 0 ? Math.max(5, Math.round((e.focusSeconds / maxSecs) * 100)) : 0
+    };
+  });
 }
 
 function buildTrendSeries({ win, activeTasks, activeSessions, dayStartHour, includeBreak = false }) {
@@ -2678,6 +2856,89 @@ export function renderMultiTrendLineHTML({
         ${xLabels}
       </svg>
       ${legendHtml}
+    </div>
+  `;
+}
+
+export function renderTopParentProjectsHTML({ items = [], expandedKey = null } = {}) {
+  if (!items || items.length === 0) return '';
+  const tomatoIcon = '<svg class="ui-icon ui-icon-tomato" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5" fill="#e05a47"/><path d="M12 6.5c-1.8-2-4.2-2.2-5-1.2 1.8.4 3.2 1.3 4.2 2.4M12 6.5c1.8-2 4.2-2.2 5-1.2-1.8.4-3.2 1.3-4.2 2.4M12 6.5V3.8" fill="none" stroke="#2f9e73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const chevronRight = '<svg class="ui-icon top-parent-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
+  const chevronDown = '<svg class="ui-icon top-parent-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+  const checkIcon = '<svg class="ui-icon top-parent-child-icon is-done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  const circleIcon = '<svg class="ui-icon top-parent-child-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>';
+
+  return `
+    <div class="top-parents-list">
+      ${items.map((it) => {
+        const key = it.key || String(it.taskId);
+        const isExpanded = expandedKey != null && expandedKey === key;
+        const allDone = it.totalChildren > 0 && it.doneChildren === it.totalChildren;
+        const pomoText = it.pomodoros > 0 ? `<span class="top-parent-pomo">${tomatoIcon}${it.pomodoros}</span>` : '';
+        const catDot = it.categoryColor
+          ? `<span class="color-dot" style="background:${escapeHtml(it.categoryColor)}" title="${escapeHtml(it.categoryName || '')}"></span>`
+          : '';
+
+        let detailHtml = '';
+        if (isExpanded) {
+          const rows = [];
+          if (it.directFocusSeconds > 0) {
+            const directPomo = it.directPomodoros > 0 ? `<span class="top-parent-pomo">${tomatoIcon}${it.directPomodoros}</span>` : '';
+            rows.push(`
+              <div class="top-parent-child-row is-direct">
+                <span class="top-parent-child-dot"></span>
+                <span class="top-parent-child-title">母任務本身投入</span>
+                <div class="top-parent-child-metrics">
+                  ${directPomo}
+                  <span class="top-parent-child-time">${escapeHtml(formatMinutesShort(it.directFocusMinutes))}</span>
+                </div>
+              </div>
+            `);
+          }
+          for (const ch of it.children || []) {
+            const chPomo = ch.pomodoros > 0 ? `<span class="top-parent-pomo">${tomatoIcon}${ch.pomodoros}</span>` : '';
+            const hasTime = ch.focusSeconds > 0;
+            rows.push(`
+              <div class="top-parent-child-row${ch.isCompleted ? ' is-done' : ''}${hasTime ? '' : ' is-zero'}">
+                ${ch.isCompleted ? checkIcon : circleIcon}
+                <span class="top-parent-child-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
+                <span class="top-parent-child-sched">${escapeHtml(ch.scheduleLabel || '')}</span>
+                <div class="top-parent-child-metrics">
+                  ${chPomo}
+                  <span class="top-parent-child-time">${hasTime ? escapeHtml(formatMinutesShort(ch.focusMinutes)) : '—'}</span>
+                </div>
+              </div>
+            `);
+          }
+          detailHtml = `<div class="top-parent-children-box">${rows.join('')}</div>`;
+        }
+
+        return `
+          <div class="top-parent-item${isExpanded ? ' is-expanded' : ''}">
+            <button type="button" class="top-parent-row" data-toggle-parent-key="${escapeHtml(key)}" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${isExpanded ? '收合子任務明細' : '展開子任務投入明細'}">
+              <span class="top-parent-rank rank-${it.rank}">${it.rank}</span>
+              <div class="top-parent-main">
+                <div class="top-parent-head">
+                  <div class="top-parent-title-wrap">
+                    ${catDot}
+                    <span class="top-parent-title">${escapeHtml(it.title)}</span>
+                    <span class="top-parent-progress-pill${allDone ? ' is-all-done' : ''}">${it.doneChildren}/${it.totalChildren}</span>
+                  </div>
+                  <div class="top-parent-metrics">
+                    ${pomoText}
+                    <strong class="top-parent-time">${escapeHtml(formatMinutesShort(it.focusMinutes))}</strong>
+                    ${isExpanded ? chevronDown : chevronRight}
+                  </div>
+                </div>
+                <div class="top-parent-bar-track">
+                  <div class="top-parent-bar-fill" style="width:${it.ratioPct}%"></div>
+                </div>
+              </div>
+            </button>
+            ${detailHtml}
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }

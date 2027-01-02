@@ -82,6 +82,9 @@ let popoverState = {
 let spSuppressClickUntil = 0;
 let overdueExpanded = true;
 let workedOtherExpanded = true;
+const TASK_LIST_PAGE_SIZE = 60;
+let taskListVisibleLimit = TASK_LIST_PAGE_SIZE;
+let lastTaskListPaginationKey = '';
 let detailOpenedAsOverdue = false;
 let detailActionBusy = false;
 let expandedFamilyParents = new Set(); // parentSyncId set expanded in week/month/year/all views
@@ -1867,21 +1870,26 @@ function renderCollapsibleTaskItemsHtml(list, ctx, opts = {}) {
   const showDateOnSolo = Boolean(opts.showDateOnSolo);
   const showDateOnParent = Boolean(opts.showDateOnParent);
   const showDateOnChild = opts.showDateOnChild !== undefined ? Boolean(opts.showDateOnChild) : true;
+  const limit = (opts.limit != null && Number.isFinite(opts.limit) && opts.limit > 0) ? opts.limit : Infinity;
   let html = '';
   let count = 0;
+  let renderedCount = 0;
 
   for (const t of list) {
     if (!t.parentSyncId) {
-      const allVisibleKids = t.syncId ? getFamilyChildrenForParent(t.syncId) : [];
-      if (allVisibleKids.length > 0) {
-        html += renderFamilyCardHtml(t, allVisibleKids, {
-          collapsible: true,
-          isContextParent: false,
-          showDateOnParent,
-          showDateOnChild
-        });
-      } else {
-        html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+      if (renderedCount < limit) {
+        const allVisibleKids = t.syncId ? getFamilyChildrenForParent(t.syncId) : [];
+        if (allVisibleKids.length > 0) {
+          html += renderFamilyCardHtml(t, allVisibleKids, {
+            collapsible: true,
+            isContextParent: false,
+            showDateOnParent,
+            showDateOnChild
+          });
+        } else {
+          html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+        }
+        renderedCount += 1;
       }
       count += 1;
     } else if (inRangeParentSyncIds.has(t.parentSyncId)) {
@@ -1892,21 +1900,37 @@ function renderCollapsibleTaskItemsHtml(list, ctx, opts = {}) {
       const parent = getFamilyParentBySyncId(t.parentSyncId);
       if (parent) {
         renderedContextParents.add(t.parentSyncId);
-        const rangeKids = childrenInRangeByParent.get(t.parentSyncId) || [t];
-        html += renderFamilyCardHtml(parent, rangeKids, {
-          collapsible: true,
-          isContextParent: true,
-          showDateOnParent: false,
-          showDateOnChild
-        });
+        if (renderedCount < limit) {
+          const rangeKids = childrenInRangeByParent.get(t.parentSyncId) || [t];
+          html += renderFamilyCardHtml(parent, rangeKids, {
+            collapsible: true,
+            isContextParent: true,
+            showDateOnParent: false,
+            showDateOnChild
+          });
+          renderedCount += 1;
+        }
         count += 1;
       } else {
-        html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+        if (renderedCount < limit) {
+          html += renderTaskRowHtml(t, showDateOnSolo, { canDrag: false });
+          renderedCount += 1;
+        }
         count += 1;
       }
     }
   }
-  return { html, count };
+  return { html, count, renderedCount };
+}
+
+function renderTaskLoadMoreBarHtml(renderedCount, totalCount) {
+  if (renderedCount >= totalCount) return '';
+  return `
+    <div class="list-load-more-bar">
+      <button type="button" class="btn sm list-load-more-btn" id="btnLoadMoreTasks">顯示更多（已顯示 ${renderedCount} / 共 ${totalCount} 項）</button>
+      <button type="button" class="btn sm list-load-all-btn" id="btnLoadAllTasks">展開全部</button>
+    </div>
+  `;
 }
 
 function renderTaskList() {
@@ -2001,6 +2025,22 @@ function renderTaskList() {
   }
 
   const tasks = queryResult.tasks || [];
+  const paginationKey = [
+    currentRange,
+    anchorDate || '',
+    filterDateFrom || '',
+    filterDateTo || '',
+    statusFilter || '',
+    searchKeyword || '',
+    searchMode || '',
+    [...selectedCategoryFilters].sort().join(','),
+    [...selectedTagFilters].sort().join(',')
+  ].join('|');
+  if (paginationKey !== lastTaskListPaginationKey) {
+    lastTaskListPaginationKey = paginationKey;
+    taskListVisibleLimit = TASK_LIST_PAGE_SIZE;
+  }
+
   const workedOther = (!isCustomDate && currentRange === 'daily') ? (queryResult.workedOtherTasks || []) : [];
   const overdue = queryResult.overdueTasks || [];
   const visibleCount = tasks.length + workedOther.length + overdue.length;
@@ -2012,7 +2052,8 @@ function renderTaskList() {
     html += `<div class="empty-state">目前這個區間沒有符合條件的任務。<br><span class="desktop-only-inline">可在上方直接新增任務，或切換其他日期／分類查看。</span><span class="mobile-only-inline">可點右下角「＋」新增任務，或左右滑動切換日期查看。</span><div class="brand-tagline task-tagline">生活常有疲倦·釋出待辦重展活力</div></div>`;
   } else if (isCustomDate) {
     const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
-    html += renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true }).html;
+    const sec = renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true, limit: taskListVisibleLimit });
+    html += sec.html + renderTaskLoadMoreBarHtml(sec.renderedCount, sec.count);
   } else if (currentRange === 'weekly') {
     const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
     const weekUnassignedActive = tasks.filter((t) => t.scheduleType === 'week' && !t.isCompleted);
@@ -2092,10 +2133,10 @@ function renderTaskList() {
       }
     }
     if (otherYearTasks.length > 0) {
-      const sec = renderCollapsibleTaskItemsHtml(otherYearTasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true });
+      const sec = renderCollapsibleTaskItemsHtml(otherYearTasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true, limit: taskListVisibleLimit });
       if (sec.count > 0) {
         html += `<div class="group-header"><span>年度已排期任務</span><span>${sec.count} 項</span></div>`;
-        html += sec.html;
+        html += sec.html + renderTaskLoadMoreBarHtml(sec.renderedCount, sec.count);
       }
     }
     if (yearUnassignedDone.length > 0) {
@@ -2109,7 +2150,8 @@ function renderTaskList() {
     html += renderDailyFamilyListHtml(tasks, queryResult.rangeStart || anchorDate);
   } else {
     const ctx = { ...buildCollapsibleDisplayItems(tasks, tasks), renderedContextParents: new Set() };
-    html += renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true }).html;
+    const sec = renderCollapsibleTaskItemsHtml(tasks, ctx, { showDateOnSolo: true, showDateOnParent: true, showDateOnChild: true, limit: taskListVisibleLimit });
+    html += sec.html + renderTaskLoadMoreBarHtml(sec.renderedCount, sec.count);
   }
 
   if (workedOther.length > 0) {
@@ -2177,6 +2219,15 @@ function renderTaskList() {
       renderTaskList();
     });
   }
+
+  document.getElementById('btnLoadMoreTasks')?.addEventListener('click', () => {
+    taskListVisibleLimit += TASK_LIST_PAGE_SIZE;
+    renderTaskList();
+  });
+  document.getElementById('btnLoadAllTasks')?.addEventListener('click', () => {
+    taskListVisibleLimit = Infinity;
+    renderTaskList();
+  });
 
   container.querySelectorAll('.move-today-icon-btn[data-move-today-id]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
